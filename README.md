@@ -4,88 +4,136 @@
 
 # 纸鸢 · FileKite
 
-**面向 Windows 10 / 11 的现代原生本地文件操作工作台**  
-基于 `C#` · `.NET 10 LTS` · `WinUI 3` 构建 · 纯本机离线运行 · 零云端上传 · 零遥测
+**为 Windows 10 / 11 打造的现代原生全能文件工作台**  
+`C#` · `.NET 10 LTS` · `WinUI 3` · 100% 本地离线 · 零广告 · 零遥测
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Markio520/FileKite?color=2F6FEB&label=Release)](https://github.com/Markio520/FileKite/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Windows_10%2F11_(x64)-0078D4.svg)](https://github.com/Markio520/FileKite/releases)
-[![Framework](https://img.shields.io/badge/.NET-10.0_LTS_%7C_WinUI_3-512BD4.svg)](global.json)
+[![Stars](https://img.shields.io/github/stars/Markio520/FileKite?style=flat&color=F59E0B)](https://github.com/Markio520/FileKite/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/Markio520/FileKite/total?color=10B981&label=Downloads)](https://github.com/Markio520/FileKite/releases)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Windows-10%2F11_(x64)-0078D4.svg)](https://github.com/Markio520/FileKite/releases/latest)
 
 **简体中文** · [English](README_EN.md)
 
-[**下载免安装版 (v1.2.0)**](https://github.com/Markio520/FileKite/releases/latest) · [**更新日志**](CHANGELOG.md) · [**核心功能**](#核心功能) · [**快速构建**](#快速构建与运行) · [**开源许可**](#开源许可与致谢)
+### [⬇️ 立即下载免安装版 (v1.2.0)](https://github.com/Markio520/FileKite/releases/latest)
+
+[核心功能](#核心功能速览) · [为什么选它](#为什么选择-纸鸢--filekite) · [v1.2.0 亮点](#v120-更新亮点) · [常见问题](#常见问题) · [开发者构建](#开发者构建与源码结构)
+
+<br />
+
+<!-- 根据 GitHub 当前深浅色主题自动切换对应配色截图 -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/workbench-organize-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/workbench-space-light.png" />
+  <img alt="纸鸢 FileKite 原生 WinUI 3 工作台实拍" src="assets/screenshots/workbench-space-light.png" width="100%" />
+</picture>
 
 </div>
 
 ---
 
-## 为什么选择 纸鸢 · FileKite？
+## 核心功能速览
 
-日常整理 Windows 文件，往往需要同时安装五六个风格割裂、甚至夹带广告或云端上传的小工具。**纸鸢 · FileKite** 用一套统一的原生 WinUI 3 云母工作台把它们整合成**单个免安装离线软件**：
-
-| 常见痛点 | 传统做法 | 纸鸢 · FileKite（全离线一体化） |
-| :--- | :--- | :--- |
-| 全盘秒搜 & 快捷启动 | 单独装搜索工具 + 启动器 | 自研 NTFS MFT + SQLite 索引 + `Alt+Space` 悬浮搜索 |
-| 查找大文件与磁盘占用 | 单独装磁盘扫描工具 | MFT 极速整盘扫描 + 目录树 + 交互式矩形树图（Treemap） |
-| 清理重复文件 | 收费或易误删系统文件 | 独立查重工作台，自动跳过系统/软件目录，逐组核对原件后安全回收 |
-| 批量改名 / 建目录 / 归类 | 脚本或老旧界面工具 | 行内实时预览目标路径、跨卷 `SHA-256` 核验、支持撤回 |
-| 格式转换（图/PDF/音视频/文档） | 上传在线网站（隐私风险） | 纯本机离线引擎（Magick.NET / FFmpeg / PDFium / 按需 LibreOffice） |
-| 彻底卸载软件与残留 | 系统控制面板常留残留 | 一步弹窗自主卸载 + 官方卸载入口 + 文件占用排查与残留清理 |
+| 模块 | 核心能力 |
+| :--- | :--- |
+| **🔍 全盘秒搜 & `Alt+Space` 悬浮搜索** | 自研 NTFS MFT + SQLite 索引（USN 增量同步 + 拼音检索），全局一键唤起，支持应用收藏、最近启动与多维筛选。 |
+| **📊 磁盘空间分析（Treemap）** | MFT 极速整盘扫描，区分逻辑大小与实际占用，提供目录树、大文件排行、类型容量条与交互式矩形树图。 |
+| **🧹 独立文件查重工作台** | 精确重复查重，自动跳过系统与软件安装目录；支持切换保留原件、全屏对比、多选安全回收与跨重启指纹复用。 |
+| **📦 文件暂存区 & 空格快速预览** | 跨目录收集文件引用而不移动原件；按空格键秒看图片、PDF、文本与视频首帧，支持多图并排对比。 |
+| **🗂️ 批量复制与自动归类整理** | 保留层级、子目录平铺、按类型/日期/后缀/前缀自动建夹（优先读取 EXIF/MP4 拍摄时间），跨卷移动强制 `SHA-256` 核验并支持撤回。 |
+| **✏️ 批量创建与改名** | 混合多层目录树与模板文件批量创建；规则改名与逐项自定义改名，行内实时预览目标路径并支持持久恢复。 |
+| **🔄 100% 本地离线格式转换** | 内置 `Magick.NET`、`PDFium`、`PdfPig`、`FFmpeg`，按需下载私有 `LibreOffice` 引擎，图片/PDF/音视频/文档全离线互转。 |
+| **🗑️ 一步弹窗软件卸载与清理** | 集成适配 `BCUninstaller`，支持通用自主卸载、官方向导/静默卸载、文件占用排查与卸载后残留清理；压缩包内置 `卸载 FileKite.exe`。 |
 
 ---
 
-## 界面实拍
+## 为什么选择 纸鸢 · FileKite？
 
-### 深色「炭黑微光」工作台 · 批量复制与自动分类预览
-![深色工作台：复制与整理](assets/screenshots/workbench-organize-dark.png)
+日常整理 Windows 文件，往往需要同时安装五六个风格割裂、甚至夹带广告或云端上传的工具。**FileKite** 用一套原生 WinUI 3 云母工作台把它们整合成**单个免安装离线软件**：
 
-### 浅色「沙白画廊」工作台 · 磁盘空间分析与交互式矩形树图
-![浅色工作台：磁盘空间分析](assets/screenshots/workbench-space-light.png)
+| 常见场景 | 传统做法 | 纸鸢 · FileKite |
+| :--- | :--- | :--- |
+| 全盘秒搜 + 快捷启动 | 分别装搜索工具和启动器 | 自研 MFT 索引 + `Alt+Space` 悬浮搜索一步到位 |
+| 清理大文件与磁盘占用 | 单独装磁盘分析软件 | 原生目录树 + 交互式矩形树图 + 安全回收站 |
+| 查找重复文件 | 收费或容易误删系统文件 | 自动排除系统/软件目录，逐组核对原件后回收 |
+| 图片/PDF/音视频/文档转换 | 上传在线网站（隐私泄露风险） | 纯本机离线引擎，断网同样可用 |
+| 批量改名与文件整理 | 命令行脚本或老旧界面 | 行内实时目标预览 + `SHA-256` 核验 + 一键撤回 |
+| 卸载软件与清理残留 | 控制面板常留目录与注册表 | 一步弹窗核对目录/登记/残留 + 进程占用排查 |
 
-### 多套原生云母配色、国风纸鸢图标与本地离线引擎管理
-| 8 套深浅色主题与 5 款应用图标 | 纯本机离线转换与卸载引擎管理 |
+---
+
+## 更多界面实拍
+
+| 8 套深浅色云母主题与 5 款纸鸢图标 | 纯本机离线引擎管理 |
 | :---: | :---: |
 | ![外观主题与图标](assets/screenshots/settings-themes-icons.png) | ![本机离线引擎管理](assets/screenshots/settings-offline-engines.png) |
+
+| 深色「炭黑微光」· 批量整理预览 | 浅色「沙白画廊」· 空间矩形树图 |
+| :---: | :---: |
+| ![深色工作台](assets/screenshots/workbench-organize-dark.png) | ![浅色工作台](assets/screenshots/workbench-space-light.png) |
 
 ---
 
 ## v1.2.0 更新亮点
 
 - **`Alt+Space` 悬浮搜索**：全局一键唤起，支持常用应用收藏、最近启动、文件类型筛选与快捷操作。
-- **独立文件查重工作台**：三栏核对体验，支持精确重复查重、自定义保留原件、全屏对比与安全回收；整盘扫描自动跳过系统目录与已识别软件运行位置。
-- **资源管理器右键集成**：在任意文件、文件夹或磁盘空白处右键，直接发送到暂存、改名、转换或空间分析。
-- **软件卸载一步弹窗与通用自主卸载**：双击软件即可在弹窗内一步核对安装目录、卸载登记与可选残留，自动排查文件占用，卸载后可继续检查残留。
-- **全局视觉统一与启动更新提醒**：统一全软件顶栏、表头、右栏卡片与底部执行区；首次启动自动展示 GitHub 正式版更新说明（支持跳过当前版本、断网静默）；便携压缩包内置「`卸载 FileKite.exe`」。
-- 完整更新记录见 [**CHANGELOG.md**](CHANGELOG.md)。
+- **独立文件查重工作台**：三栏核对体验，支持精确重复查重、自定义保留原件、全屏对比与安全回收；整盘扫描自动跳过系统目录与软件运行位置。
+- **资源管理器右键集成**：在任意文件、文件夹或磁盘右键，直接发送到暂存、改名、转换或空间分析。
+- **一步弹窗自主卸载**：双击软件即可在弹窗内核对安装目录、卸载登记与可选残留，自动排查文件占用。
+- **全局样式统一 & 内置卸载程序**：统一全软件顶栏、表头、侧栏卡片与底部执行区；首次开窗自动展示 GitHub 正式版更新说明（可跳过当前版本、断网静默）；便携包内置 **`卸载 FileKite.exe`**。
+- 完整历史见 [**CHANGELOG.md**](CHANGELOG.md)。
 
 ---
 
-## 核心功能
+## 快速上手（普通用户）
 
-- **全盘秒搜与多维筛选**：自研 NTFS MFT + SQLite 共享索引（含 USN 日志增量同步与拼音检索），支持按名称、文件类型、大小区间、修改日期筛选及常用条件保存。
-- **磁盘空间分析**：MFT 快速整盘扫描，区分逻辑大小与磁盘实际分配空间，提供目录树、大文件排行、文件类型彩色容量条与交互式矩形树图（Treemap）。
-- **独立文件查重**：按视频、图片、压缩与安装包、大文件、文档、其他分类展示，支持多选、切换保留原件、整组安全回收与跨重启指纹缓存复用。
-- **文件暂存区与空格快速预览**：跨目录收集文件引用而不改动磁盘原件；按空格键快速预览图片、PDF、文本与音视频首帧，支持多图并排对比。
-- **复制与整理**：支持保留目录层级、子目录扁平提取（撞名自动附加来源文件夹名）、按类型/日期/后缀/文件名前缀自动建夹归类（优先解析 EXIF / MP4 真实拍摄时间）、仅复刻空目录结构；跨卷移动强制执行临时文件写入与 `SHA-256` 全量核验，支持一键撤回移动。
-- **批量创建与改名**：统一三栏工作区，支持混合多层目录树与有效模板文件批量创建，以及前后缀、替换、序号补零、日期组合与逐项自定义改名，行内实时预览目标路径并支持持久恢复。
-- **本地离线格式转换**：内置 `Magick.NET`、`PDFium`、`PdfPig` 与 `FFmpeg`（LGPL shared），支持常见图片、PDF 拆合、音视频转码与提取；按需在「设置 → 引擎管理」中一键下载私有 `LibreOffice` 引擎完成 Office / ODF 文档互转与导出 PDF，断网可用。
-- **软件卸载与清理**：集成适配 `BCUninstaller`（Apache-2.0）核心识别与残留扫描能力，支持一步弹窗自主卸载、官方静默/向导卸载、拖拽文件清理、进程占用检测（Restart Manager）与按需提权清理。
-- **现代原生工作台体验**：云母（Mica）分层材质、GPU 圆形波纹切色、左侧分组导航与单行融合顶栏自由切换、8 套深浅配色、简繁英三语界面与 5 款内置应用图标。
+无需安装 `.NET` 或配置环境，解压即用：
+1. 前往 [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest) 下载 `FileKite-v1.2.0-win-x64.zip`；
+2. **完整解压**压缩包到任意目录，直接双击 **`FileKite.exe`** 启动；
+3. 如需卸载，双击同目录的 **`卸载 FileKite.exe`** 即可自动清理开机自启、右键菜单与程序文件（可选清除本地配置与索引）。
 
 ---
 
-## 下载即用（普通用户）
+## 常见问题
 
-无需安装 `.NET` 或配置环境：
-1. 前往 [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest) 下载最新的 `FileKite-v1.2.0-win-x64.zip`；
-2. **完整解压**压缩包到任意目录，直接双击 **`FileKite.exe`** 即可启动；
-3. 如需彻底移除，直接双击同目录下的 **`卸载 FileKite.exe`** 即可自动清理开机自启、右键菜单与程序文件（可选清除本地配置与索引）；
-4. 首次启动若出现 Windows SmartScreen 提示，点击「更多信息 → 仍要运行」即可。
+- **Q：为什么首次运行可能弹出 Windows SmartScreen 蓝色提示？**  
+  A：本项目为个人开源免费软件，尚未购买昂贵的商业 EV 代码签名证书。你可以在 [Releases](https://github.com/Markio520/FileKite/releases/latest) 页面核对 SHA-256 校验值，或直接从源码自行编译；确认无误后点击「更多信息 → 仍要运行」即可。
+- **Q：真的完全离线、不上传我的文件吗？**  
+  A：是的。搜索索引、查重、空间扫描、预览与格式转换全部在本机完成，不收集任何遥测数据。联网仅发生在两处：你主动下载可选 `LibreOffice` 引擎时，以及检查 GitHub 正式版更新时（断网自动静默，也可在设置中关闭）。
+- **Q：解压后移动文件夹位置有影响吗？**  
+  A：请保持根目录的 `FileKite.exe` 与 `app/` 子文件夹在同一目录下即可自由移动；如果你开启了开机自启或右键菜单，移动后在设置里重新开关一次即可更新路径。
 
 ---
 
-## 项目结构
+## 开发者构建与源码结构
+
+<details>
+<summary><b>展开查看：环境要求、编译命令与项目目录结构</b></summary>
+
+### 环境要求
+- **系统**：Windows 10（1809+）或 Windows 11（推荐 x64）
+- **SDK**：`.NET 10 SDK`（受控版本见 [global.json](global.json)）
+
+首次编译时，构建脚本会自动拉取并校验固定 SHA-256 的 `BCUninstaller 6.3` 源码包与 `FFmpeg` LGPL 构建包至本地忽略目录 `artifacts/dependencies/`。
+
+```powershell
+# 1. 检查本地 .NET SDK 与构建工具链
+.\scripts\check-environment.ps1
+
+# 2. 编译解决方案（Debug 或 Release）
+.\scripts\build.ps1 -Configuration Release -Architecture x64
+
+# 3. 以非打包自包含模式直接启动应用
+.\scripts\run.ps1 -Configuration Release -Architecture x64 -Unpackaged
+
+# 4. 运行自动化回归测试套件
+.\scripts\test.ps1
+
+# 5. 生成免安装便携发布包 (.zip，含 FileKite.exe 与 卸载 FileKite.exe)
+.\scripts\package-release.ps1 -Version 1.2.0 -Architecture x64
+```
+
+### 项目结构
 
 ```text
 FileKite/
@@ -104,38 +152,26 @@ FileKite/
 └── third-party/                         # 第三方开源许可证原文、NOTICE 与对应源码获取说明
 ```
 
-> **兼容性说明**：为兼容早期版本的用户配置与本地数据目录，解决方案内部工程名与命名空间沿用 `FileAssistant`。
+> 为兼容早期版本的用户配置与本地数据目录，解决方案内部工程名与命名空间沿用 `FileAssistant`。
+
+</details>
 
 ---
 
-## 快速构建与运行（开发者）
+## Star History
 
-- **系统要求**：Windows 10（1809+）或 Windows 11（推荐 x64）
-- **SDK 要求**：`.NET 10 SDK`（受控版本见 [global.json](global.json)）
-
-首次编译时，构建脚本会自动拉取并校验固定 SHA-256 的 `BCUninstaller 6.3` 源码包与 `FFmpeg` LGPL 构建包至本地忽略目录 `artifacts/dependencies/`。
-
-```powershell
-# 1. 检查本地 .NET SDK 与构建工具链
-.\scripts\check-environment.ps1
-
-# 2. 编译解决方案（Debug 或 Release）
-.\scripts\build.ps1 -Configuration Release -Architecture x64
-
-# 3. 以非打包自包含模式直接启动应用
-.\scripts\run.ps1 -Configuration Release -Architecture x64 -Unpackaged
-
-# 4. 运行自动化回归测试套件
-.\scripts\test.ps1
-
-# 5. 生成瘦身后的免安装便携发布包 (.zip，含 FileKite.exe 与 卸载 FileKite.exe)
-.\scripts\package-release.ps1 -Version 1.2.0 -Architecture x64
-```
+<a href="https://www.star-history.com/#Markio520/FileKite&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Markio520/FileKite&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Markio520/FileKite&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Markio520/FileKite&type=Date" width="100%" />
+ </picture>
+</a>
 
 ---
 
 ## 开源许可与致谢
 
 - 本项目自有源代码采用 **[Apache License 2.0](LICENSE)** 开源许可（Copyright 2026 Markio520）。
-- 应用内集成或调用的第三方开源组件（包括 `BCUninstaller`、`Magick.NET`、`PDFium`、`PdfPig`、`FFmpeg`、`LibreOffice`、`SQLite`、`Windows App SDK` 等）均保留其各自的开源许可证与版权声明，详见 [third-party/README.md](third-party/README.md) 与 [third-party/SOURCE-ACCESS.md](third-party/SOURCE-ACCESS.md)。
-- 如果这个项目帮你省下了时间，欢迎点一颗 **Star ⭐** 支持持续更新！
+- 应用内集成或调用的第三方开源组件（`BCUninstaller`、`Magick.NET`、`PDFium`、`PdfPig`、`FFmpeg`、`LibreOffice`、`SQLite`、`Windows App SDK` 等）均保留其各自的开源许可证与版权声明，详见 [third-party/README.md](third-party/README.md) 与 [third-party/SOURCE-ACCESS.md](third-party/SOURCE-ACCESS.md)。
+- 如果这个项目帮到了你，欢迎点一颗 **Star ⭐** 支持持续更新！
