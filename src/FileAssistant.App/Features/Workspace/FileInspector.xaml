@@ -25,7 +25,7 @@
                         </Border>
 
                         <!-- Multi-Select Batch Summary Card -->
-                        <Border Style="{StaticResource WorkspaceBentoCardStyle}" Visibility="{x:Bind ViewModel.HasMultipleSelection, Mode=OneWay}">
+                        <Border x:Name="MultipleSelectionCard" x:Load="{x:Bind ViewModel.HasMultipleSelection, Mode=OneWay}" Style="{StaticResource WorkspaceBentoCardStyle}">
                             <StackPanel Spacing="8">
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -33,12 +33,12 @@
                                     <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.SelectedTotalSizeLabel, Mode=OneWay}" FontSize="13" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceAccentBrush}" />
                                 </Grid>
                                 <TextBlock Text="{x:Bind ViewModel.MultiSelectionBreakdown, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
-                                <Button controls:WorkspaceLocalization.Content="复制所选项完整路径" HorizontalAlignment="Stretch" FontSize="12" Padding="10,5" Click="CopySelectedPaths_Click" />
+                                <Button controls:WorkspaceLocalization.Content="复制所选项完整路径" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="CopySelectedPaths_Click" />
                             </StackPanel>
                         </Border>
 
                         <!-- Single / Active File Preview & Metadata -->
-                        <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay}">
+                        <StackPanel x:Name="SelectionDetails" x:Load="{x:Bind ViewModel.HasSelection, Mode=OneWay}" Spacing="12">
                             <preview:FilePreviewView File="{x:Bind ViewModel.PreviewFile, Mode=OneWay}" Glyph="{x:Bind ViewModel.PreviewGlyph, Mode=OneWay}" PreviewHeight="188" />
 
                             <StackPanel Spacing="4">
@@ -48,9 +48,9 @@
 
                             <Grid ColumnSpacing="6" Visibility="{x:Bind ViewModel.HasSingleSelection, Mode=OneWay}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <Button controls:WorkspaceLocalization.Content="打开" HorizontalAlignment="Stretch" FontSize="12" Padding="8,5" Click="OpenPreview_Click" />
-                                <Button Grid.Column="1" controls:WorkspaceLocalization.Content="所在文件夹" HorizontalAlignment="Stretch" FontSize="12" Padding="8,5" Click="RevealPreview_Click" />
-                                <Button Grid.Column="2" controls:WorkspaceLocalization.Tip="复制路径" controls:WorkspaceLocalization.Name="复制完整路径" Padding="8,5" Click="CopySelectedPaths_Click">
+                                <Button controls:WorkspaceLocalization.Content="打开" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="OpenPreview_Click" />
+                                <Button Grid.Column="1" controls:WorkspaceLocalization.Content="所在文件夹" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="RevealPreview_Click" />
+                                <Button Grid.Column="2" Style="{StaticResource WorkspaceToolbarButtonStyle}" Padding="8,5" controls:WorkspaceLocalization.Tip="复制路径" controls:WorkspaceLocalization.Name="复制完整路径" Click="CopySelectedPaths_Click">
                                     <FontIcon Glyph="&#xE8C8;" FontSize="13" />
                                 </Button>
                             </Grid>

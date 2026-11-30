@@ -138,7 +138,7 @@ internal sealed partial class Probe
 
     private static async Task InspectKeys(SettingsDialog dialog)
     {
-        var button = WithId<Button>(dialog, "Settings.Shortcut.ToggleWindow");
+        var button = WithId<Button>(dialog, "Settings.Shortcut.GlobalSearch");
         var caps = Elements((FrameworkElement)button.Content).OfType<Border>().Where(b => b.Child is TextBlock).ToArray();
         var labels = caps.Select(b => ((TextBlock)b.Child).Text).ToArray();
         Require(labels.SequenceEqual(["Alt", "Space"]) && caps.All(cap => cap.ActualWidth >= 23 && cap.ActualHeight >= 22),

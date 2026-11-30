@@ -1,0 +1,458 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="FileAssistant.App.Features.Duplicates.DuplicateView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:c="using:FileAssistant.App.Controls"
+    xmlns:d="using:FileAssistant.App.Features.Duplicates"
+    Foreground="{ThemeResource WorkspaceTextBrush}"
+    AllowDrop="True"
+    DragOver="Workspace_DragOver"
+    Drop="Workspace_Drop">
+    <UserControl.Resources>
+        <Style x:Key="Muted" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{ThemeResource WorkspaceSecondaryBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style x:Key="DupColHeaderStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0,4" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{ThemeResource WorkspaceSecondaryBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+        </Style>
+        <Style x:Key="DupListRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource WorkspaceListItemStyle}">
+            <Setter Property="MinHeight" Value="54" />
+            <Setter Property="Margin" Value="6,1" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style x:Key="DupGalleryItemStyle" TargetType="GridViewItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,10,10" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style x:Key="DupCopyItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource WorkspaceListItemStyle}">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,0,5" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style x:Key="NavFilterButtonStyle" TargetType="Button">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Padding" Value="9,5" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style x:Key="QuickChipStyle" TargetType="Button" BasedOn="{StaticResource WorkspaceToolbarButtonStyle}">
+            <Setter Property="CornerRadius" Value="15" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid x:Name="Surface" Style="{StaticResource WorkspacePageLayoutStyle}" Background="Transparent" PreviewKeyDown="PageKey">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Unified Single-Row Top Toolbar -->
+        <Grid x:Name="TaskToolbar" Style="{StaticResource WorkspaceTaskToolbarStyle}" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <c:SelectionDropDown x:Name="Mode" Style="{StaticResource WorkspaceToolbarSelectorStyle}" MinWidth="124" VerticalAlignment="Center" AutomationProperties.Name="查重模式" SelectionCommitted="ModeChanged" />
+
+            <StackPanel x:Name="SimilarityPanel" Grid.Column="1" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" VerticalAlignment="Center">
+                <Slider x:Name="Similarity" Minimum="50" Maximum="100" Value="88" Width="82" StepFrequency="1" VerticalAlignment="Center" AutomationProperties.Name="最低相似度" />
+                <TextBlock x:Name="Percent" Text="88%" FontSize="12" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+            </StackPanel>
+
+            <TextBox x:Name="SearchFilterBox" Grid.Column="2" Style="{StaticResource WorkspaceToolbarFieldStyle}" PlaceholderText="输入目录路径，或扫描后筛选文件名..." KeyDown="ScopeBox_KeyDown" TextChanged="SearchFilterBox_TextChanged" VerticalAlignment="Center" AutomationProperties.Name="查重范围或结果筛选" />
+
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" Background="{ThemeResource WorkspaceSubtleBrush}" CornerRadius="7" Padding="2" VerticalAlignment="Center" AutomationProperties.Name="切换列表或画廊视图">
+                <ToggleButton x:Name="ListViewToggle" Style="{StaticResource WorkspaceToolbarModeStyle}" IsChecked="True" Padding="8,4" MinWidth="32" Click="ListViewToggle_Click" ToolTipService.ToolTip="扁平列表视图" AutomationProperties.Name="列表视图">
+                    <FontIcon Glyph="&#xE8FD;" FontSize="13" />
+                </ToggleButton>
+                <ToggleButton x:Name="GalleryViewToggle" Style="{StaticResource WorkspaceToolbarModeStyle}" Padding="8,4" MinWidth="32" Click="GalleryViewToggle_Click" ToolTipService.ToolTip="视觉画廊视图" AutomationProperties.Name="画廊视图">
+                    <FontIcon Glyph="&#xF0E2;" FontSize="13" />
+                </ToggleButton>
+            </StackPanel>
+
+            <Button x:Name="ChangeScopeButton" Grid.Column="4" Style="{StaticResource WorkspaceToolbarButtonStyle}" Content="更改范围" Click="ChangeScope_Click" Visibility="Collapsed" VerticalAlignment="Center" />
+
+            <Button x:Name="BrowseButton" Grid.Column="5" Style="{StaticResource WorkspaceToolbarButtonStyle}" Click="BrowseClicked" VerticalAlignment="Center" AutomationProperties.Name="选择查重目录">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE710;" FontSize="12" />
+                    <TextBlock Text="添加目录" />
+                </StackPanel>
+            </Button>
+
+            <ProgressBar x:Name="Progress" Grid.ColumnSpan="6" IsIndeterminate="True" Visibility="Collapsed" Height="2" VerticalAlignment="Bottom" Margin="-16,0,-16,-8" IsHitTestVisible="False" />
+        </Grid>
+
+        <!-- Unified 3-Pane Body (ResizablePane for Right + 10px Splitter Gap for Left) -->
+        <c:ResizablePane x:Name="RightResizablePane" Grid.Row="1" DefaultPaneWidth="320" WidthPreferenceKey="Duplicates.Inspector" MinimumContentWidth="540">
+            <c:ResizablePane.MainContent>
+                <Grid x:Name="MainArea">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="LeftColumn" Width="204" />
+                        <ColumnDefinition x:Name="LeftGapColumn" Width="10" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- LEFT PANE: Scope before scan / Category & Location after scan (No sort controls here!) -->
+                    <Border x:Name="LeftPane" Grid.ColumnSpan="2" Margin="0,0,5,0" Style="{StaticResource WorkspaceSurfaceStyle}" Background="{ThemeResource WorkspacePaneBrush}" BorderThickness="0" CornerRadius="0,0,0,11">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Border x:Name="LeftHeader" Style="{StaticResource WorkspacePaneHeaderStyle}">
+                                <Grid>
+                                    <TextBlock x:Name="LeftPaneTitle" Text="扫描范围" Style="{StaticResource WorkspacePaneTitleStyle}" />
+                                    <Button HorizontalAlignment="Right" Style="{StaticResource WorkspaceIconButtonStyle}" Click="ToggleLeftPane_Click" AutomationProperties.Name="收起左栏" ToolTipService.ToolTip="收起左栏" Content="" ContentTemplate="{StaticResource WorkspaceLeftPaneIconTemplate}" />
+                                </Grid>
+                            </Border>
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8,6">
+                                <StackPanel Spacing="2">
+                                    <!-- Before Scan: Local Drives + Common Folders -->
+                                    <StackPanel x:Name="LeftScopePanel" Spacing="2">
+                                        <TextBlock Text="本地磁盘" Style="{StaticResource WorkspaceNavGroupHeaderStyle}" Margin="8,4,8,4" />
+                                        <StackPanel x:Name="DriveNavList" Spacing="2" />
+                                        <TextBlock Text="常用位置" Style="{StaticResource WorkspaceNavGroupHeaderStyle}" Margin="8,10,8,4" />
+                                        <StackPanel x:Name="CommonFolderNavList" Spacing="2" />
+                                    </StackPanel>
+
+                                    <!-- After Scan: File Categories + Involved Roots -->
+                                    <StackPanel x:Name="LeftFilterPanel" Spacing="2" Visibility="Collapsed">
+                                        <TextBlock Text="文件类型" Style="{StaticResource WorkspaceNavGroupHeaderStyle}" Margin="8,4,8,4" />
+                                        <StackPanel x:Name="CategoryNavList" Spacing="2" />
+                                        <TextBlock Text="涉及位置" Style="{StaticResource WorkspaceNavGroupHeaderStyle}" Margin="8,10,8,4" />
+                                        <StackPanel x:Name="LocationNavList" Spacing="2" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="LeftCollapsed" Style="{StaticResource WorkspaceCollapsedPaneStyle}" CornerRadius="0,0,0,11" Visibility="Collapsed">
+                        <Button Style="{StaticResource WorkspaceIconButtonStyle}" VerticalAlignment="Top" HorizontalAlignment="Center" Click="ToggleLeftPane_Click" AutomationProperties.Name="展开左栏" ToolTipService.ToolTip="展开左栏" Content="" ContentTemplate="{StaticResource WorkspaceLeftPaneIconTemplate}" />
+                    </Border>
+
+                    <c:ResizeHandle x:Name="LeftResize" Grid.Column="1" Canvas.ZIndex="20" ResizeRequested="LeftPane_Resize" ResetRequested="LeftPane_ResetRequested" AutomationProperties.Name="调整左栏宽度" />
+
+                    <!-- CENTER PANE -->
+                    <Border x:Name="CenterSurface" Grid.Column="1" Grid.ColumnSpan="2" Margin="5,0,0,0" Style="{StaticResource WorkspaceSurfaceStyle}" Background="Transparent" Padding="0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <!-- Center Header Bar (Summary + Sort Dropdown) -->
+                            <Grid x:Name="CenterHeader" Style="{StaticResource WorkspacePathBarStyle}" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="CenterSummary" Text="选择或拖入目录，开始文件查重" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <StackPanel x:Name="SortBar" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <TextBlock Text="排序" Style="{StaticResource Muted}" VerticalAlignment="Center" />
+                                    <c:SelectionDropDown x:Name="SortMenu" Style="{StaticResource WorkspaceToolbarSelectorStyle}" MinWidth="122" SelectionCommitted="SortMenu_Changed" AutomationProperties.Name="排序方式" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Center Main Stage -->
+                            <Grid Grid.Row="1">
+                                <!-- State 1: Scheme A Centered Drop Guidance (Default Before Scan) -->
+                                <ScrollViewer x:Name="EmptyStage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="18" Padding="24,32" MaxWidth="540">
+                                        <Border Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1.5" CornerRadius="12" Padding="28,32">
+                                            <StackPanel Spacing="11" HorizontalAlignment="Center">
+                                                <Border Width="48" Height="48" CornerRadius="12" Background="{ThemeResource WorkspaceSubtleBrush}" HorizontalAlignment="Center">
+                                                    <FontIcon Glyph="&#xE8B7;" FontSize="22" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                </Border>
+                                                <TextBlock x:Name="EmptyTitle" Text="拖入文件夹或磁盘，开始文件查重" FontSize="15.5" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" />
+                                                <TextBlock x:Name="EmptySubtitle" Text="复用本机共享索引，纯本地校验文件内容与相似图片，不上传也不改动原件" Style="{StaticResource Muted}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="420" />
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,6,0,0">
+                                                    <Button x:Name="EmptyScanButton" Content="开始查重" Click="StartScan_Click" Style="{StaticResource WorkspaceToolbarAccentStyle}" />
+                                                    <Button Content="+ 选择文件夹" Click="BrowseClicked" Style="{StaticResource WorkspaceToolbarButtonStyle}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                            <TextBlock Text="快速选择常用位置" Style="{StaticResource Muted}" HorizontalAlignment="Center" />
+                                            <StackPanel x:Name="QuickChipsRow" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="6" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </ScrollViewer>
+
+                                <!-- State 2: Mode 1 Flat List (NO "第1组/第2组" box wrappers!) -->
+                                <Grid x:Name="ListStage" Visibility="Collapsed">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+                                    <Grid Padding="20,6,20,6" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="0,0,0,1" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="72" />
+                                            <ColumnDefinition Width="86" />
+                                            <ColumnDefinition Width="88" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button x:Name="ColName" Content="重复文件" Tag="name" Style="{StaticResource DupColHeaderStyle}" Click="ColumnSort_Click" />
+                                        <Button x:Name="ColCount" Grid.Column="1" Content="副本数" Tag="count" Style="{StaticResource DupColHeaderStyle}" Click="ColumnSort_Click" />
+                                        <Button x:Name="ColSize" Grid.Column="2" Content="单份大小" Tag="size" Style="{StaticResource DupColHeaderStyle}" Click="ColumnSort_Click" />
+                                        <Button x:Name="ColReclaim" Grid.Column="3" Content="可释放 ↓" Tag="reclaim" Style="{StaticResource DupColHeaderStyle}" Click="ColumnSort_Click" />
+                                    </Grid>
+                                    <ListView x:Name="ResultList" Grid.Row="1" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" ItemContainerStyle="{StaticResource DupListRowStyle}" SelectionChanged="Groups_SelectionChanged" ContextRequested="GroupContextRequested" DoubleTapped="ResultList_DoubleTapped">
+                                        <ListView.ItemsPanel>
+                                            <ItemsPanelTemplate><ItemsStackPanel CacheLength="0.5" /></ItemsPanelTemplate>
+                                        </ListView.ItemsPanel>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="d:DuplicateGroupRow">
+                                                <Grid Padding="14,7" ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="72" />
+                                                        <ColumnDefinition Width="86" />
+                                                        <ColumnDefinition Width="88" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid ColumnSpacing="10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="34" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Width="34" Height="34" CornerRadius="7" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+                                                            <Grid>
+                                                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="15" Foreground="{ThemeResource WorkspaceSecondaryBrush}" Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
+                                                                <Image Stretch="UniformToFill" Source="{x:Bind Thumbnail, Mode=OneWay}" Visibility="{x:Bind PictureVisibility, Mode=OneWay}" />
+                                                            </Grid>
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                            <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource WorkspaceTextBrush}" />
+                                                            <TextBlock Text="{x:Bind SubLine, Mode=OneWay}" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind CopyCountText}" VerticalAlignment="Center" FontSize="12.5" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                    <TextBlock Grid.Column="2" Text="{x:Bind SingleSizeText, Mode=OneWay}" VerticalAlignment="Center" FontSize="12.5" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                    <TextBlock Grid.Column="3" Text="{x:Bind ReclaimText, Mode=OneWay}" VerticalAlignment="Center" FontSize="12.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceTextBrush}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </Grid>
+
+                                <!-- State 3: Mode 3 Visual Gallery Grid -->
+                                <GridView x:Name="GalleryStage" Visibility="Collapsed" Padding="14,12,4,12" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" ItemContainerStyle="{StaticResource DupGalleryItemStyle}" SelectionChanged="Groups_SelectionChanged" ContextRequested="GroupContextRequested" DoubleTapped="ResultList_DoubleTapped">
+                                    <GridView.ItemTemplate>
+                                        <DataTemplate x:DataType="d:DuplicateGroupRow">
+                                            <Border Width="184" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="10">
+                                                <Grid>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="106" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
+                                                    <Grid Background="{ThemeResource WorkspaceSubtleBrush}" CornerRadius="9,9,0,0">
+                                                        <FontIcon Glyph="{x:Bind Glyph}" FontSize="30" Foreground="{ThemeResource WorkspaceSecondaryBrush}" Visibility="{x:Bind IconVisibility, Mode=OneWay}" />
+                                                        <Image Stretch="UniformToFill" Source="{x:Bind Thumbnail, Mode=OneWay}" Visibility="{x:Bind PictureVisibility, Mode=OneWay}" />
+                                                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="7" Padding="7,2" CornerRadius="10" Background="{ThemeResource WorkspaceDialogBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+                                                            <TextBlock Text="{x:Bind GalleryBadge, Mode=OneWay}" FontSize="10.5" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceTextBrush}" />
+                                                        </Border>
+                                                    </Grid>
+                                                    <StackPanel Grid.Row="1" Padding="10,8" Spacing="3">
+                                                        <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource WorkspaceTextBrush}" />
+                                                        <TextBlock Text="{x:Bind SubLine, Mode=OneWay}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </GridView.ItemTemplate>
+                                </GridView>
+
+                                <!-- State 4: Cleanup Receipt -->
+                                <StackPanel x:Name="ReceiptStage" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" Padding="24">
+                                    <FontIcon Glyph="&#xE73E;" FontSize="40" Foreground="{ThemeResource WorkspaceSuccessBrush}" />
+                                    <TextBlock x:Name="ReceiptTitle" Text="清理完成" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="ReleasedText" FontSize="30" FontFamily="Consolas" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="RemovedText" Style="{StaticResource Muted}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="可在 Windows 回收站核对和还原文件。" Style="{StaticResource Muted}" HorizontalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,4,0,0">
+                                        <Button Content="返回查重" Click="ReceiptDone_Click" Style="{StaticResource WorkspaceToolbarAccentStyle}" />
+                                        <Button Content="打开回收站核对" Click="OpenBin_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Center Footer Bar (Pagination + Status) -->
+                            <Grid Grid.Row="2" Height="38" Padding="14,0" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="0,1,0,0" ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="StatusText" Text="仅移入回收站 · 可保留原件或回收整组" Style="{StaticResource Muted}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                                <StackPanel x:Name="GroupPager" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <Button x:Name="PreviousPageBtn" Content="‹" Click="PreviousPage_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" Height="26" MinHeight="26" Padding="8,0" AutomationProperties.Name="上一页" />
+                                    <TextBlock x:Name="PageLabel" Style="{StaticResource Muted}" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+                                    <Button x:Name="NextPageBtn" Content="›" Click="NextPage_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" Height="26" MinHeight="26" Padding="8,0" AutomationProperties.Name="下一页" />
+                                </StackPanel>
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </c:ResizablePane.MainContent>
+
+            <!-- RIGHT PANE: Rules before scan / Selected File Preview & Copies after scan + Fixed Footer -->
+            <c:ResizablePane.PaneContent>
+                <Border Style="{StaticResource WorkspaceSurfaceStyle}" Background="{ThemeResource WorkspacePaneBrush}" BorderThickness="0" CornerRadius="0,0,11,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Border x:Name="RightHeader" Style="{StaticResource WorkspacePaneHeaderStyle}">
+                            <Grid>
+                                <TextBlock x:Name="RightPaneTitle" Text="查重规则" Style="{StaticResource WorkspacePaneTitleStyle}" />
+                                <Button HorizontalAlignment="Right" Style="{StaticResource WorkspaceIconButtonStyle}" Click="ToggleRightPane_Click" AutomationProperties.Name="收起右栏" ToolTipService.ToolTip="收起右栏" Content="" ContentTemplate="{StaticResource WorkspaceRightPaneIconTemplate}" />
+                            </Grid>
+                        </Border>
+
+                        <ListView x:Name="CopiesList" Grid.Row="1" Padding="14,12" HorizontalContentAlignment="Stretch"
+                                  SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" ItemContainerStyle="{StaticResource DupCopyItemStyle}"
+                                  SelectionChanged="Copies_SelectionChanged" ContextRequested="CopyContextRequested"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollMode="Disabled"
+                                  AutomationProperties.Name="当前文件的所有副本">
+                            <ListView.ItemsPanel>
+                                <ItemsPanelTemplate><ItemsStackPanel CacheLength="0.25" /></ItemsPanelTemplate>
+                            </ListView.ItemsPanel>
+                            <ListView.Header>
+                                <StackPanel Spacing="12">
+                                    <!-- Rules Card (Always accessible; primary card before scan, compact after scan) -->
+                                    <Border x:Name="RulesCard" Style="{StaticResource WorkspaceBentoCardStyle}">
+                                        <StackPanel Spacing="10">
+                                            <TextBlock Text="保留与过滤规则" Style="{StaticResource WorkspaceSectionLabelStyle}" />
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <TextBlock Text="自动保留" Style="{StaticResource Muted}" VerticalAlignment="Center" />
+                                                <c:SelectionDropDown x:Name="KeepRule" Grid.Column="1" HorizontalAlignment="Stretch" Style="{StaticResource WorkspaceToolbarSelectorStyle}" SelectionCommitted="RuleChanged" AutomationProperties.Name="保留规则" />
+                                            </Grid>
+                                            <CheckBox x:Name="IncludeSmall" Content="包含小于 100 KB 的小文件" FontSize="12.5" Foreground="{ThemeResource WorkspaceTextBrush}" Click="ChangeFilter_Click" />
+                                            <TextBlock Text="跳过系统、软件安装和常见依赖目录。整盘扫描也跳过用户应用数据。" Style="{StaticResource Muted}" FontSize="11.5" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+    
+                                    <!-- Scope Summary Card (Before Scan) -->
+                                    <Border x:Name="ScopeInfoCard" Style="{StaticResource WorkspaceBentoCardStyle}">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="当前查重目标" Style="{StaticResource WorkspaceSectionLabelStyle}" />
+                                            <TextBlock x:Name="ScopeSummaryText" Text="尚未选择目录" Style="{StaticResource Muted}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+    
+                                    <!-- Selected File Preview + Copies Decision List (After Scan) -->
+                                    <StackPanel x:Name="InspectorPanel" Spacing="10" Visibility="Collapsed">
+                                        <Border Style="{StaticResource WorkspaceBentoCardStyle}" Padding="10">
+                                            <StackPanel Spacing="8">
+                                                <Grid x:Name="HeroPreviewBox" Height="112" Background="{ThemeResource WorkspaceSubtleBrush}" CornerRadius="7">
+                                                    <FontIcon x:Name="HeroIcon" Glyph="&#xE8A5;" FontSize="34" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                    <Image x:Name="HeroImage" Stretch="Uniform" Visibility="Collapsed" />
+                                                    <Button Content="全屏对比 (Space)" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6" Padding="8,3" MinHeight="24" FontSize="11" Click="CompareClicked" Style="{StaticResource WorkspaceToolbarButtonStyle}" />
+                                                </Grid>
+                                                <TextBlock x:Name="HeroName" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock x:Name="HeroMeta" Style="{StaticResource Muted}" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Grid ColumnSpacing="8" Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="CopiesCaption" Text="所有副本" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="点击副本徽章设为保留原件，右键可回收整组" />
+                                            <Button x:Name="CleanThisGroupBtn" Grid.Column="1" Content="清理本组" Padding="8,3" MinHeight="26" FontSize="11.5" Click="CleanSingleGroup_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ListView.Header>
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="d:DuplicateCopyRow">
+                                    <Grid Padding="9,7" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="8" ToolTipService.ToolTip="{x:Bind Path}" AutomationProperties.Name="{x:Bind Path}">
+                                        <StackPanel Spacing="4">
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Button Visibility="{x:Bind KeepBadge, Mode=OneWay}" Background="{ThemeResource OpSuccessSoftBrush}"
+                                                        Foreground="{ThemeResource WorkspaceSuccessBrush}" Padding="6,2" CornerRadius="10" MinHeight="19" MinWidth="0"
+                                                        FontSize="11" FontWeight="SemiBold" BorderThickness="0" Style="{StaticResource WorkspaceToolbarButtonStyle}"
+                                                        Content="★ 保留原件" Tag="{x:Bind}" Click="KeepBadge_Click" AutomationProperties.Name="取消保留原件" ToolTipService.ToolTip="取消保留原件" />
+                                                <Button Visibility="{x:Bind RemoveBadge, Mode=OneWay}" Background="{ThemeResource WorkspaceSubtleBrush}"
+                                                        Foreground="{ThemeResource WorkspaceSecondaryBrush}" Padding="6,2" CornerRadius="10" MinHeight="19" MinWidth="0"
+                                                        FontSize="11" BorderThickness="0" Style="{StaticResource WorkspaceToolbarButtonStyle}"
+                                                        Content="副本" Tag="{x:Bind}" Click="KeepBadge_Click" AutomationProperties.Name="设为保留原件" ToolTipService.ToolTip="设为保留原件" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind Modified}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                            </Grid>
+                                            <TextBlock Text="{x:Bind Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind ShortDirectory}" FontSize="11.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{x:Bind SizeText}" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                <TextBlock Text="{x:Bind Dimensions}" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" Visibility="{x:Bind DimensionsVisibility}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+
+                        <!-- Unified Fixed Bottom Operation Footer (Same height & style as Copy / Rename / Convert) -->
+                        <Border Grid.Row="2" Style="{StaticResource WorkspaceOperationFooterStyle}">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="FooterSummary" Text="待选择扫描范围" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                <Button x:Name="PrimaryActionButton" Grid.Column="1" Content="开始查重" Click="PrimaryAction_Click" Style="{StaticResource WorkspacePrimaryActionStyle}" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Border>
+            </c:ResizablePane.PaneContent>
+        </c:ResizablePane>
+
+        <!-- Fullscreen Side-by-Side Compare Overlay -->
+        <Grid x:Name="Expanded" Grid.RowSpan="3" Visibility="Collapsed" Padding="18" Background="{ThemeResource WorkspaceDialogBrush}" Canvas.ZIndex="40">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBlock Text="全屏并排对比" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Button x:Name="CloseExpanded" Content="收起 (Esc)" HorizontalAlignment="Right" Click="CompareClicked" Style="{StaticResource WorkspaceToolbarButtonStyle}" />
+            <Grid x:Name="LargePair" Grid.Row="1" ColumnSpacing="16" Margin="0,14,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -2,7 +2,7 @@ using FileAssistant.Core.Features.SpaceAnalysis;
 
 namespace FileAssistant.Core.Features.Cleanup;
 
-public enum CleanupOperation { ListSoftware, UninstallSoftware, ScanResidue, RemoveResidue, PlanFiles, RunFiles, FindLocks, CloseLocks }
+public enum CleanupOperation { ListSoftware, UninstallSoftware, ScanResidue, RemoveResidue, PlanFiles, RunFiles, FindLocks, CloseLocks, PlanDirectUninstall, RunDirectUninstall }
 public enum CleanupMethod { Recycle, Permanent }
 public enum CleanupStatus { Succeeded, Failed, Cancelled, Partial, NeedsAttention }
 public enum ResidueKind { File, Directory, RegistryKey, RegistryValue }
@@ -13,10 +13,14 @@ public sealed record InstalledSoftware(string Id, string Name, string Publisher,
 {
     public string QuietUninstallString { get; init; } = "";
     public bool CanUninstallQuietly => CanUninstall && QuietUninstallString.Length > 0;
+    public bool CanOpenUninstallWizard { get; init; } = CanUninstall;
+    public bool CanDirectUninstall { get; init; }
 }
 
 public sealed record CleanupResidue(string Id, ResidueKind Kind, string Path, string? ValueName,
     int Confidence, string Reason, string Fingerprint, string SoftwareId);
+
+public sealed record DirectUninstallPlan(string InstallPath, CleanupResidue? InstallDirectory, CleanupResidue Registration);
 
 public sealed record CleanupNode(string RelativePath, SpaceStamp Stamp, long Length);
 public sealed record CleanupRoot(string Path, IReadOnlyList<CleanupNode> Nodes)
@@ -35,6 +39,7 @@ public sealed record CleanupRequest(CleanupOperation Operation)
     public string[] Paths { get; init; } = [];
     public InstalledSoftware? Software { get; init; }
     public CleanupPlan? Plan { get; init; }
+    public DirectUninstallPlan? DirectPlan { get; init; }
     public CleanupMethod Method { get; init; }
     public CleanupResidue[] Residues { get; init; } = [];
     public CleanupLock[] Locks { get; init; } = [];
@@ -48,11 +53,13 @@ public sealed record CleanupResponse
     public InstalledSoftware[] Software { get; init; } = [];
     public CleanupResidue[] Residues { get; init; } = [];
     public CleanupPlan? Plan { get; init; }
+    public DirectUninstallPlan? DirectPlan { get; init; }
     public CleanupResult[] Results { get; init; } = [];
     public CleanupLock[] Locks { get; init; } = [];
     public string[] Warnings { get; init; } = [];
     public string Error { get; init; } = "";
     public bool Cancelled { get; init; }
+    public bool SoftwareRegistrationRemoved { get; init; }
 }
 
 public interface ICleanupService

@@ -32,7 +32,7 @@ public sealed partial class WorkspacePage : Page
     private const double MinimumExpandedRailWidth = 156;
     private const double MaximumExpandedRailWidth = 320;
     private const double CompactRailWidth = 56;
-    private static readonly string[] PageOrder = ["workspace", "search", "convert", "naming", "organize", "space", "cleanup", "outputs"];
+    private static readonly string[] PageOrder = ["workspace", "search", "convert", "naming", "organize", "space", "duplicates", "cleanup", "outputs"];
 
     public UIElement TitleBarElement => WorkspaceTitleBar;
     public WorkspaceViewModel ViewModel => App.Workspace;
@@ -43,6 +43,7 @@ public sealed partial class WorkspacePage : Page
 
     private SettingsDialog? settingsDialog;
     private SpaceAnalysisView? spacePanel;
+    private Duplicates.DuplicateView? duplicatePanel;
     private Cleanup.CleanupView? cleanupPanel;
     private readonly DropTargetHighlight navDropHighlight = new();
     private readonly DispatcherQueueTimer navTransitionTimer;
@@ -72,11 +73,14 @@ public sealed partial class WorkspacePage : Page
     private bool wasRunningJobs;
     private bool isShowingTaskDone;
     private UIElement? hoveredDropNav;
-    private Point? lastThemeClickOrigin;
 
     public WorkspacePage()
     {
         InitializeComponent();
+        // When staging is the startup view, create it before the first layout pass.
+        // Other startup modules can leave the file list uninstantiated until navigation.
+        if (StartupPage() == "workspace" && FindName(nameof(StagingPanel)) is UIElement staging)
+            staging.Visibility = Visibility.Visible;
         LeftRailResizeHandle.Translation = new System.Numerics.Vector3(0, 0, 12);
         ApplyBrand(App.Preferences.Current);
 
@@ -140,16 +144,6 @@ public sealed partial class WorkspacePage : Page
         foreach (var btn in AllNavigationButtons) WorkspaceMotion.AttachTactilePress(btn, 0.968f);
         foreach (var chrome in new UIElement[] { TitlePinButton, NavModeToggleButton, TitleAppearanceButton, TitleSettingsButton, LeftTasksButton, TopTasksButton })
             WorkspaceMotion.AttachTactilePress(chrome, 0.94f);
-        foreach (var themeOption in new UIElement[] { ThemeLightItem, ThemeCharcoalItem, ThemeSystemItem })
-        {
-            themeOption.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, args) =>
-            {
-                if (App.Window?.Content is UIElement root)
-                {
-                    try { lastThemeClickOrigin = args.GetCurrentPoint(root).Position; } catch (Exception) { }
-                }
-            }), handledEventsToo: true);
-        }
 
         Loaded += (_, _) =>
         {
@@ -169,8 +163,7 @@ public sealed partial class WorkspacePage : Page
             if (!initialModuleApplied)
             {
                 initialModuleApplied = true;
-                var s = App.Preferences.Current;
-                NavigateTo(s.StartupModule == "last" ? s.LastModule : s.StartupModule);
+                NavigateTo(StartupPage());
             }
             UpdateAppearanceGlyph();
             ApplyAlwaysOnTop(App.Preferences.Current.AlwaysOnTop);
@@ -224,15 +217,21 @@ public sealed partial class WorkspacePage : Page
 
     private ToggleButton[] AllNavigationButtons =>
     [
-        LeftWorkspaceNav, LeftSearchNav, LeftConversionNav, LeftNamingNav, LeftCopyNav, LeftSpaceNav, LeftCleanupNav, LeftOutputsNav,
-        TopWorkspaceNav, TopSearchNav, TopConversionNav, TopNamingNav, TopCopyNav, TopSpaceNav, TopCleanupNav, TopOutputsNav
+        LeftWorkspaceNav, LeftSearchNav, LeftConversionNav, LeftNamingNav, LeftCopyNav, LeftSpaceNav, LeftDuplicateNav, LeftCleanupNav, LeftOutputsNav,
+        TopWorkspaceNav, TopSearchNav, TopConversionNav, TopNamingNav, TopCopyNav, TopSpaceNav, TopDuplicateNav, TopCleanupNav, TopOutputsNav
     ];
 
     private void Navigation_Click(object sender, RoutedEventArgs e) => NavigateTo((string)((ToggleButton)sender).Tag);
 
+    private static string StartupPage()
+    {
+        var settings = App.Preferences.Current;
+        return settings.StartupModule == "last" ? settings.LastModule : settings.StartupModule;
+    }
+
     private void NavigateTo(string page)
     {
-        if (StagingPanel is null) return;
+        if (SpaceHost is null) return;
         var prevIndex = Array.IndexOf(PageOrder, currentPage);
         var nextIndex = Array.IndexOf(PageOrder, page);
         var changed = !string.Equals(currentPage, page, StringComparison.Ordinal);
@@ -248,18 +247,19 @@ public sealed partial class WorkspacePage : Page
         var outputs = page is "outputs";
         var naming = page is "naming";
         var space = page is "space";
+        var duplicates = page is "duplicates";
         var cleanup = page is "cleanup";
 
         // FindName realizes the deferred XAML once, including its declarative event handlers.
         var deferredPanel = page switch
         {
-            "search" => nameof(SearchPanel), "organize" => nameof(CopyPanel),
+            "workspace" => nameof(StagingPanel), "search" => nameof(SearchPanel), "organize" => nameof(CopyPanel),
             "convert" => nameof(ConversionPanel), "naming" => nameof(NamingPanel),
             "outputs" => nameof(OutputsPanel), _ => null
         };
         if (deferredPanel is not null) FindName(deferredPanel);
         if (!searching) SearchPanel?.Deactivate();
-        StagingPanel.Visibility = page is "workspace" ? Visibility.Visible : Visibility.Collapsed;
+        if (StagingPanel is not null) StagingPanel.Visibility = page is "workspace" ? Visibility.Visible : Visibility.Collapsed;
         if (NamingPanel is not null) NamingPanel.Visibility = naming ? Visibility.Visible : Visibility.Collapsed;
         if (CopyPanel is not null) CopyPanel.Visibility = copying ? Visibility.Visible : Visibility.Collapsed;
         if (SearchPanel is not null) SearchPanel.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
@@ -274,6 +274,14 @@ public sealed partial class WorkspacePage : Page
         }
         SpaceHost.Visibility = space ? Visibility.Visible : Visibility.Collapsed;
         spacePanel?.SetActive(space);
+
+        if (duplicates && duplicatePanel is null)
+        {
+            duplicatePanel = new Duplicates.DuplicateView();
+            DuplicateHost.Content = duplicatePanel;
+        }
+        DuplicateHost.Visibility = duplicates ? Visibility.Visible : Visibility.Collapsed;
+        duplicatePanel?.SetVisible(duplicates);
 
         if (cleanup && cleanupPanel is null)
         {
@@ -300,6 +308,7 @@ public sealed partial class WorkspacePage : Page
                 "organize" => CopyPanel,
                 "outputs" => OutputsPanel,
                 "space" => SpaceHost,
+                "duplicates" => DuplicateHost,
                 "cleanup" => CleanupHost,
                 _ => StagingPanel
             };
@@ -311,9 +320,9 @@ public sealed partial class WorkspacePage : Page
     private void UpdateSlidingIndicators(bool animate)
     {
         if (!IsLoaded) return;
-        var leftTarget = new[] { LeftWorkspaceNav, LeftSearchNav, LeftConversionNav, LeftNamingNav, LeftCopyNav, LeftSpaceNav, LeftCleanupNav, LeftOutputsNav }
+        var leftTarget = new[] { LeftWorkspaceNav, LeftSearchNav, LeftConversionNav, LeftNamingNav, LeftCopyNav, LeftSpaceNav, LeftDuplicateNav, LeftCleanupNav, LeftOutputsNav }
             .FirstOrDefault(b => Equals(b.Tag, currentPage));
-        var topTarget = new[] { TopWorkspaceNav, TopSearchNav, TopConversionNav, TopNamingNav, TopCopyNav, TopSpaceNav, TopCleanupNav }
+        var topTarget = new[] { TopWorkspaceNav, TopSearchNav, TopConversionNav, TopNamingNav, TopCopyNav, TopSpaceNav, TopDuplicateNav, TopCleanupNav }
             .FirstOrDefault(b => Equals(b.Tag, currentPage));
 
         LeftSlidingPill.Opacity = leftTarget is not null && leftTarget.ActualHeight > 0 ? 1 : 0;
@@ -410,72 +419,16 @@ public sealed partial class WorkspacePage : Page
 
     private void RailCollapse_Click(object sender, RoutedEventArgs e) => ToggleLeftRail();
 
-    private void AppearanceFlyout_Opening(object sender, object e)
+    private async void TitleAppearance_Click(object sender, RoutedEventArgs e)
     {
-        var presenterStyle = new Style(typeof(FlyoutPresenter));
-        presenterStyle.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, ActualTheme));
-        presenterStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4)));
-        presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8)));
-        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 188d));
-        presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, WorkspaceMaterials.ThemeBrush(ActualTheme, "WorkspacePopupBrush")));
-        presenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, WorkspaceMaterials.ThemeBrush(ActualTheme, "WorkspaceBorderBrush")));
-        AppearanceMenuFlyout.FlyoutPresenterStyle = presenterStyle;
-
-        var settings = App.Preferences.Current;
-        var lightPreset = SettingsDialog.EffectivePaletteForMode(settings, light: true);
-        var darkPreset = SettingsDialog.EffectivePaletteForMode(settings, light: false);
-        ThemeLightLabel.Text = SettingsDialog.FormatModeMenuLabel(settings, light: true);
-        ThemeCharcoalLabel.Text = SettingsDialog.FormatModeMenuLabel(settings, light: false);
-        ThemeSystemLabel.Text = InterfaceText.Get("跟随系统", "System", settings.Language);
-
-        if (Application.Current.Resources.TryGetValue("Palette_" + lightPreset.Id, out var lpObj) && lpObj is WorkspacePalette lp)
+        var next = ActualTheme == ElementTheme.Light ? WorkspaceAppearance.CharcoalGlass : WorkspaceAppearance.Light;
+        if (App.Window is MainWindow main && main.Content is UIElement root)
         {
-            ThemeLightSwatch.Background = new SolidColorBrush(lp.Window);
-            ThemeLightSwatch.BorderBrush = new SolidColorBrush(lp.Accent);
+            var origin = TitleAppearanceButton.TransformToVisual(root)
+                .TransformPoint(new Point(TitleAppearanceButton.ActualWidth / 2, TitleAppearanceButton.ActualHeight / 2));
+            await main.SwitchAppearanceWithRippleAsync(next, origin);
         }
-        if (Application.Current.Resources.TryGetValue("Palette_" + darkPreset.Id, out var dpObj) && dpObj is WorkspacePalette dp)
-        {
-            ThemeCharcoalSwatch.Background = new SolidColorBrush(dp.Window);
-            ThemeCharcoalSwatch.BorderBrush = new SolidColorBrush(dp.Accent);
-        }
-
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ThemeLightItem, ThemeLightLabel.Text);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ThemeCharcoalItem, ThemeCharcoalLabel.Text);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ThemeSystemItem, ThemeSystemLabel.Text);
-
-        var current = Appearance.Style;
-        ThemeLightItem.IsChecked = current == WorkspaceAppearance.Light;
-        ThemeCharcoalItem.IsChecked = current == WorkspaceAppearance.CharcoalGlass;
-        ThemeSystemItem.IsChecked = current == WorkspaceAppearance.System;
-    }
-
-    private async void AppearanceMenu_Click(object sender, RoutedEventArgs e)
-    {
-        var origin = lastThemeClickOrigin;
-        lastThemeClickOrigin = null;
-        if (origin is null && App.Window?.Content is UIElement root && TitleAppearanceButton.ActualWidth > 0)
-        {
-            try
-            {
-                origin = TitleAppearanceButton.TransformToVisual(root)
-                    .TransformPoint(new Point(TitleAppearanceButton.ActualWidth * 0.5, TitleAppearanceButton.ActualHeight * 0.5));
-            }
-            catch (Exception) { }
-        }
-
-        AppearanceMenuFlyout.Hide();
-        if (sender is ToggleButton { Tag: string raw } && Enum.TryParse<WorkspaceAppearance>(raw, out var next))
-        {
-            if (App.Window is MainWindow main)
-                await main.SwitchAppearanceWithRippleAsync(next, origin);
-            else
-                Appearance.Style = next;
-        }
-
-        var current = Appearance.Style;
-        ThemeLightItem.IsChecked = current == WorkspaceAppearance.Light;
-        ThemeCharcoalItem.IsChecked = current == WorkspaceAppearance.CharcoalGlass;
-        ThemeSystemItem.IsChecked = current == WorkspaceAppearance.System;
+        else Appearance.Style = next;
     }
 
     private async void Settings_Click(object sender, RoutedEventArgs e)
@@ -652,7 +605,7 @@ public sealed partial class WorkspacePage : Page
         RailCollapseButton.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Right;
         Controls.WorkspaceLocalization.SetTip(RailCollapseButton, compact ? "展开工作区侧栏" : "收起工作区侧栏");
 
-        foreach (var button in new ButtonBase[] { LeftWorkspaceNav, LeftSearchNav, LeftConversionNav, LeftNamingNav, LeftCopyNav, LeftSpaceNav, LeftCleanupNav, LeftOutputsNav, LeftTasksButton })
+        foreach (var button in new ButtonBase[] { LeftWorkspaceNav, LeftSearchNav, LeftConversionNav, LeftNamingNav, LeftCopyNav, LeftSpaceNav, LeftDuplicateNav, LeftCleanupNav, LeftOutputsNav, LeftTasksButton })
         {
             button.Padding = compact ? new Thickness(8, 6, 8, 6) : new Thickness(10, 6, 10, 6);
             button.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
@@ -986,6 +939,7 @@ public sealed partial class WorkspacePage : Page
             "convert" => "加入格式转换并打开",
             "naming" => "加入批量改名并打开",
             "organize" => "加入复制与整理并打开",
+            "duplicates" => "在文件查重中打开并扫描",
             "cleanup" => "加入清理清单并打开",
             _ => "加入文件暂存区并打开"
         };
@@ -1040,6 +994,14 @@ public sealed partial class WorkspacePage : Page
                 case "organize":
                     NavigateTo("organize");
                     await CopyViewModel.QueueImportPathsAsync(paths, token);
+                    break;
+                case "duplicates":
+                    var firstDir = paths.FirstOrDefault(Directory.Exists);
+                    var firstFile = firstDir is null ? paths.FirstOrDefault(File.Exists) : null;
+                    if (firstDir is not null || firstFile is not null)
+                        OpenDuplicates(firstDir, firstFile);
+                    else
+                        NavigateTo("duplicates");
                     break;
                 case "cleanup":
                     if (!App.Cleanup.IsBusy) App.Cleanup.AddPaths(paths, navigate: true);

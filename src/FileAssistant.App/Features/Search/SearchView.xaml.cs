@@ -229,6 +229,8 @@ public sealed partial class SearchView : UserControl
         }
         menu.Items.Add(Item(target.File.IsFolder ? "打开文件夹" : "打开文件", "\uE8E5", () => ViewModel.OpenFile(target), selection.Length == 1));
         menu.Items.Add(Item("打开所在文件夹", "\uED25", () => ViewModel.OpenLocation(target), selection.Length == 1));
+        menu.Items.Add(Item(target.File.IsFolder ? "在此目录查重" : "查找相同副本", "\uE721",
+            () => App.ShowDuplicates(target.File.IsFolder ? target.File.FullPath : null, target.File.IsFolder ? null : target.File.FullPath), selection.Length == 1));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Item("复制完整路径", "\uE8C8", () => ViewModel.CopySelection(selection, false)));
         menu.Items.Add(Item("复制文件名", "\uE8A5", () => ViewModel.CopySelection(selection, true)));

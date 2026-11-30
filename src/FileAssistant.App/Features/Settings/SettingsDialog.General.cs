@@ -22,10 +22,13 @@ public sealed partial class SettingsDialog
             [
                 ("last", T("上次关闭时停留的模块", "Last opened module")), ("workspace", T("文件暂存区", "Staging area")),
                 ("search", T("搜索与筛选", "Search & filter")), ("convert", T("格式转换", "Format conversion")),
-                ("space", T("空间分析", "Space analysis")), ("organize", T("复制与整理", "Copy & organize")),
+                ("space", T("空间分析", "Space analysis")), ("duplicates", T("文件查重", "Duplicate files")),
+                ("organize", T("复制与整理", "Copy & organize")),
                 ("naming", T("创建与改名", "Create & rename")), ("cleanup", T("卸载与清理", "Uninstall & cleanup")),
                 ("outputs", T("文件输出区", "Outputs"))
             ], glyph: "\uE80F");
+            SwitchRow(cards, T("资源管理器右键菜单", "File Explorer context menu"), s => s.ExplorerMenu, (s, v) => s with { ExplorerMenu = v },
+                T("Windows 11 可在“显示更多选项”中展开纸鸢菜单", "On Windows 11, open Show more options to see the FileKite menu."), "\uE8B7");
             SwitchRow(cards, T("开机自动启动", "Start at sign-in"), s => s.StartAtLogin, (s, v) => s with { StartAtLogin = v },
                 T("登录 Windows 后在系统托盘中启动", "Start quietly in the system tray when you sign in to Windows."), "\uE945");
         });

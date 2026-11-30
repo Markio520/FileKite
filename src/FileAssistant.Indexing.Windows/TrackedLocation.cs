@@ -68,7 +68,8 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
         finally { writer.Release(); }
     }
 
-    public async Task UpdateAsync(IStreamingSpaceScanner scanner, IProgress<SpaceScanProgress>? progress, CancellationToken token, bool force = false, bool preferPrecision = false, bool background = false)
+    public async Task UpdateAsync(IStreamingSpaceScanner scanner, IProgress<SpaceScanProgress>? progress, CancellationToken token,
+        bool force = false, bool preferPrecision = false, bool background = false, bool refreshWithoutJournal = false)
     {
         if (preferPrecision) lock (queueLock) backgroundScan?.Cancel();
         await writer.WaitAsync(token).ConfigureAwait(false);
@@ -93,7 +94,9 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             }
 
             var head = journalDisabled ? null : journal.Head(root);
-            bool rebuild = force || current is null || identity != currentIdentity || (head is { } h ? !cursor.HasValue || !h.Contains(cursor.Value) : !initialized || cursor.HasValue);
+            bool rebuild = force || current is null || identity != currentIdentity || (head is { } h
+                ? !cursor.HasValue || !h.Contains(cursor.Value)
+                : refreshWithoutJournal || !initialized || cursor.HasValue);
             // Upgrade an ordinary search cache once on the first foreground drive scan.
             // A declined/unavailable helper persists its fallback notice with the generation.
             rebuild |= preferPrecision && current is { Method: "目录扫描", Notice.Length: 0 } &&

@@ -11,8 +11,9 @@
     <ApplicationManifest>$(AppProject)\obj\$(ReleaseTree)\x64\Release\$(TargetFramework)\win-x64\Manifests\app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="FileAssistant.App;FileAssistant.Core;FileAssistant.Infrastructure;FileAssistant.Indexing;FileAssistant.Indexing.Windows;CommunityToolkit.Mvvm;Microsoft.WinUI;Microsoft.InteractiveExperiences.Projection;WinRT.Runtime">
+    <Reference Include="FileAssistant.App;FileAssistant.Core;FileAssistant.Infrastructure;FileAssistant.Indexing;FileAssistant.Indexing.Windows;CommunityToolkit.Mvvm;Microsoft.WinUI;Microsoft.InteractiveExperiences.Projection;WinRT.Runtime;SQLitePCLRaw.batteries_v2;SQLitePCLRaw.provider.e_sqlite3">
       <HintPath>$(WorkbenchBuild)\%(Identity).dll</HintPath>
     </Reference>
+    <None Include="$(WorkbenchBuild)\FileAssistant.App.pri" Link="FileAssistant.Settings.UiProbe.pri" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

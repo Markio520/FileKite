@@ -1,7 +1,7 @@
 ﻿namespace FileAssistant.Core.Features.Search;
 
 public enum SearchScope { Everything, Folder, Batch }
-public enum SearchKind { All, Images, Documents, Archives, Video, Audio, Folders, Files, Executables }
+public enum SearchKind { All, Images, Documents, Archives, Video, Audio, Folders, Files, Executables, Applications, Media }
 public enum SearchSort { Name, Path, Size, Modified }
 
 public readonly record struct SearchDirectoryUsage(long? Bytes, bool Partial = false, bool Volume = false);
@@ -11,9 +11,20 @@ public sealed record SearchFile(string FullPath, bool IsFolder, long? Size, Date
     public bool IsReparsePoint { get; init; }
     public bool IsHiddenOrSystem { get; init; }
     public SearchDirectoryUsage? DirectoryUsage { get; init; }
+    public static SearchFile FromAttributes(string path, FileAttributes attributes, long? size, DateTimeOffset? modified)
+    {
+        bool folder = (attributes & FileAttributes.Directory) != 0;
+        return new(path, folder, folder ? null : size, modified)
+        {
+            IsHiddenOrSystem = (attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0,
+            IsReparsePoint = (attributes & FileAttributes.ReparsePoint) != 0
+        };
+    }
+
     internal ReadOnlySpan<char> NameSpan => IsFolder && FullPath.Length == 3 && FullPath[1] == ':' && Path.EndsInDirectorySeparator(FullPath)
         ? FullPath.AsSpan() : Path.GetFileName(FullPath.AsSpan().TrimEnd("\\/"));
     public string Name => NameSpan.ToString();
+    public int CompareNameTo(SearchFile other) => NameSpan.CompareTo(other.NameSpan, StringComparison.OrdinalIgnoreCase);
     public string Directory => Path.GetDirectoryName(FullPath.TrimEnd('\\', '/')) ?? FullPath;
     public string Extension => IsFolder ? string.Empty : Path.GetExtension(NameSpan).TrimStart('.').ToString().ToLowerInvariant();
 }

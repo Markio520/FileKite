@@ -15,6 +15,8 @@ public static class SearchRules
         SearchKind.Video => "mp4;mov;mkv;avi;wmv;webm;m4v",
         SearchKind.Audio => "mp3;wav;flac;aac;m4a;ogg;opus;wma;aiff;aif",
         SearchKind.Executables => "exe;msi;com;bat;cmd",
+        SearchKind.Applications => "exe;lnk;bat;cmd;msi",
+        SearchKind.Media => Extensions(SearchKind.Video) + ";" + Extensions(SearchKind.Audio),
         _ => string.Empty
     };
 

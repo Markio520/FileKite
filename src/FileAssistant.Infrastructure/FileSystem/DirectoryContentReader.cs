@@ -15,12 +15,7 @@ public sealed class DirectoryContentReader : IDirectoryContentReader
         foreach (var entry in new DirectoryInfo(path).EnumerateDirectories())
         {
             token.ThrowIfCancellationRequested();
-            var attributes = entry.Attributes;
-            folders.Add(new(entry.FullName, true, null, entry.LastWriteTimeUtc)
-            {
-                IsReparsePoint = (attributes & FileAttributes.ReparsePoint) != 0,
-                IsHiddenOrSystem = (attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0
-            });
+            folders.Add(SearchFile.FromAttributes(entry.FullName, entry.Attributes, null, entry.LastWriteTimeUtc));
         }
         token.ThrowIfCancellationRequested();
         return folders.OrderBy(item => item.FullPath, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -33,9 +28,8 @@ public sealed class DirectoryContentReader : IDirectoryContentReader
         foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos())
         {
             token.ThrowIfCancellationRequested();
-            var folder = (entry.Attributes & FileAttributes.Directory) != 0;
-            items.Add(new(entry.FullName, folder, folder ? null : ((FileInfo)entry).Length, entry.LastWriteTimeUtc)
-                { IsReparsePoint = (entry.Attributes & FileAttributes.ReparsePoint) != 0 });
+            items.Add(SearchFile.FromAttributes(entry.FullName, entry.Attributes,
+                entry is FileInfo file ? file.Length : null, entry.LastWriteTimeUtc));
         }
         token.ThrowIfCancellationRequested();
         return items.OrderByDescending(x => x.IsFolder).ThenBy(x => x.FullPath, StringComparer.OrdinalIgnoreCase).ToArray();

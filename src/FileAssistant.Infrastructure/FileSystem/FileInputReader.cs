@@ -40,7 +40,7 @@ public sealed class FileInputReader : IFileInputReader
                 var attributes = File.GetAttributes(path);
                 var folder = (attributes & FileAttributes.Directory) != 0;
                 FileSystemInfo info = folder ? new DirectoryInfo(path) : new FileInfo(path);
-                var file = new SearchFile(path, folder, folder ? null : ((FileInfo)info).Length, info.LastWriteTimeUtc);
+                var file = SearchFile.FromAttributes(path, attributes, folder ? null : ((FileInfo)info).Length, info.LastWriteTimeUtc);
                 items.Add(new(path, FileImportStatus.Ready, folder ? "按文件夹本身加入，不展开内部文件。" : "文件可用。", file));
             }
             catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)

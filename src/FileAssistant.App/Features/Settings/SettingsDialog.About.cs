@@ -12,7 +12,7 @@ public sealed partial class SettingsDialog
 {
     private void BuildAbout()
     {
-        AddSection("版本与运行环境", "Version & environment", "纸鸢 FileKite Markio 作者 关于 软件 版本 环境 检查更新 GitHub 仓库 反馈 Issues .NET Windows App SDK WinUI 3 SQLite author specifications release feedback",
+        AddSection("版本与运行环境", "Version & environment", "纸鸢 FileKite Markio 作者 关于 软件 版本 环境 检查更新 更新公告 更新日志 QQ群 交流群 1135467486 GitHub 仓库 反馈 Issues .NET Windows App SDK WinUI 3 SQLite author specifications release feedback",
             cards =>
         {
             var name = Label(InterfaceText.Brand, "SettingHeading");
@@ -33,6 +33,18 @@ public sealed partial class SettingsDialog
                 try
                 {
                     var result = await SettingsOperations.QueryUpdateAsync();
+                    if (!result.Failed && result.UpdateAvailable && result.Release is { } release)
+                    {
+                        var notes = App.FormatReleaseNotes(release);
+                        Hide();
+                        await Task.Delay(80);
+                        var choice = await UpdateAnnouncementDialog.ShowAsync(themeRoot, SettingsOperations.AppVersion, release, notes);
+                        if (choice.SkipThisVersion)
+                            await App.SavePreferenceAsync(current => current with { SkippedUpdateVersion = release.Version.ToString() });
+                        if (choice.VisitReleasePage)
+                            await Launcher.LaunchUriAsync(release.Page);
+                        return;
+                    }
                     HyperlinkButton? action = null;
                     if (result.ReleaseUrl is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out var uri))
                     {
@@ -54,14 +66,39 @@ public sealed partial class SettingsDialog
                 }
             });
             check.Style = LocalStyle("SettingPrimaryButton");
+
+            var changelogBtn = ActionButton(T("更新公告", "Release notes"), async () =>
+            {
+                var currentVer = Version.TryParse(SettingsOperations.AppVersion, out var parsed) ? parsed : new Version(1, 2, 0);
+                var previewRelease = new Core.Settings.PublishedRelease(currentVer, new Uri(SettingsOperations.ReleasesUrl), "");
+                var notes = App.FormatReleaseNotes(previewRelease);
+                Hide();
+                await Task.Delay(80);
+                var choice = await UpdateAnnouncementDialog.ShowAsync(themeRoot, SettingsOperations.AppVersion, previewRelease, notes);
+                if (choice.VisitReleasePage)
+                    await Launcher.LaunchUriAsync(previewRelease.Page);
+            });
+
+            var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            headerActions.Children.Add(changelogBtn);
+            headerActions.Children.Add(check);
+
             var image = new Image { Width = 46, Height = 46 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(image, "Settings.About.Icon");
             Bind(s => AppIconAssets.SetImage(image, s.AppIcon));
-            var header = Card(Pair(Leading(image, titles), check, 370), 84);
+            var header = Card(Pair(Leading(image, titles), headerActions, 410), 84);
             header.Padding = new(17, 13, 17, 13);
             cards.Children.Add(header);
             SwitchRow(cards, T("启动时自动检查更新提醒", "Check for updates at startup"), s => s.CheckUpdatesAtStartup, (s, v) => s with { CheckUpdatesAtStartup = v },
-                T("开启后仅查询发布版本信息", "When enabled, the app checks published version information."));
+                T("首次打开主窗口时检查 GitHub 正式版，离线时不提示", "Checks GitHub when the main window first opens. No reminder while offline."));
+            Row(cards, T("官方交流 QQ 群", "Official QQ Group"), ActionButton(T("复制群号", "Copy group ID"), () =>
+            {
+                const string qqGroup = "1135467486";
+                var data = new DataPackage(); data.SetText(qqGroup);
+                Clipboard.SetContent(data);
+                Notify(T("已复制官方 QQ 群号", "QQ Group ID copied"), qqGroup, InfoBarSeverity.Success);
+                return Task.CompletedTask;
+            }), T("群号：1135467486 · 欢迎交流使用技巧与反馈建议", "Group ID: 1135467486 · Share feedback and tips"));
             Row(cards, T("运行环境规格", "Runtime specifications"), ActionButton(T("复制规格信息", "Copy specifications"), () =>
             {
                 var data = new DataPackage(); data.SetText(SettingsOperations.RuntimeDetails);

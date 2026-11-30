@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using FileAssistant.Core.Features.Cleanup;
 using FileAssistant.Infrastructure.Cleanup;
@@ -6,12 +7,11 @@ using UninstallTools;
 using UninstallTools.Factory;
 using UninstallTools.Junk;
 using UninstallTools.Junk.Containers;
-using UninstallTools.Uninstaller;
 
 namespace FileAssistant.CleanupHost;
 
 /// <summary>BCU supplies discovery and matching. Our adapter owns review, execution and result verification.</summary>
-internal sealed class BcuSoftwareEngine
+internal sealed partial class BcuSoftwareEngine
 {
     private static List<ApplicationUninstallerEntry> ReadEntries(IProgress<CleanupProgress> progress, CancellationToken token)
     {
@@ -33,37 +33,133 @@ internal sealed class BcuSoftwareEngine
         var isProtected = entry.IsProtected || entry.SystemComponent || entry.IsUpdate;
         if (!string.IsNullOrEmpty(entry.InstallLocation))
         {
-            try { CleanupPathPolicy.Check(entry.InstallLocation); }
+            try { CleanupPathPolicy.Check(entry.InstallLocation, allowMissingAncestors: true); }
             catch { isProtected = true; }
         }
-        var quiet = isProtected ? "" : QuietCommand(entry);
+        var product = MsiProduct(entry);
+        var wizard = product is Guid code ? MsiCommand(code, false) : entry.UninstallString ?? "";
+        var quiet = isProtected ? "" : QuietCommand(entry, product);
+        if (StartInfo(quiet, entry.InstallLocation, quiet: true) is null) quiet = "";
+        var canOpenWizard = !isProtected && !string.Equals(wizard.Trim(), quiet.Trim(), StringComparison.OrdinalIgnoreCase) &&
+            StartInfo(wizard, entry.InstallLocation, quiet: false) is not null;
         var software = new InstalledSoftware(entry.RegistryPath ?? "", entry.DisplayName ?? "", entry.Publisher ?? "",
             entry.DisplayVersion ?? "", entry.InstallLocation ?? "", Math.Max(0, entry.EstimatedSize.GetKbSize()) * 1024,
-            entry.UninstallerKind.ToString(), isProtected,
-            !isProtected && (entry.UninstallPossible || quiet.Length > 0 || entry.UninstallerKind == UninstallerType.Msiexec && entry.BundleProviderKey != Guid.Empty),
-            "", entry.UninstallString ?? "", entry.RegistryKeyName ?? "")
-            { QuietUninstallString = quiet };
+            entry.UninstallerKind.ToString(), isProtected, canOpenWizard || quiet.Length > 0,
+            "", wizard, entry.RegistryKeyName ?? "")
+            { QuietUninstallString = quiet, CanOpenUninstallWizard = canOpenWizard,
+                CanDirectUninstall = !isProtected && DirectDirectory(entry) is not null };
         return software with { Fingerprint = RegistryCleanup.Hash(software) };
     }
 
-    private static string QuietCommand(ApplicationUninstallerEntry entry)
+    private static Guid? MsiProduct(ApplicationUninstallerEntry entry)
     {
-        if (entry.UninstallerKind == UninstallerType.Msiexec && entry.BundleProviderKey != Guid.Empty &&
-            (string.IsNullOrWhiteSpace(entry.UninstallString) || ApplicationEntryTools.PathPointsToMsiExec(entry.UninstallString)))
-            return $"\"{Path.Combine(Environment.SystemDirectory, "msiexec.exe")}\" /x {entry.BundleProviderKey:B} /qn /norestart";
-        if (!string.IsNullOrWhiteSpace(entry.QuietUninstallString))
+        if (entry.UninstallerKind != UninstallerType.Msiexec) return null;
+        if (!string.IsNullOrWhiteSpace(entry.UninstallString))
         {
-            // A malformed command or document association could open interactive shell UI.
-            if (!ProcessStartCommand.TryParse(entry.QuietUninstallString, out var command) || string.IsNullOrWhiteSpace(command.FileName)) return "";
-            var extension = Path.GetExtension(command.FileName).ToLowerInvariant();
-            return extension is "" or ".exe" or ".com" or ".cmd" or ".bat" ? entry.QuietUninstallString : "";
+            // BCU also uses its MSI label for bundled vendor launchers from Package Cache.
+            if (!ProcessStartCommand.TryParse(entry.UninstallString, out var command) ||
+                !Path.GetFileName(command.FileName).Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetFileName(command.FileName).Equals("msiexec", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetExtension(command.FileName).Equals(".msi", StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (GuidTools.TryExtractGuid(command.Arguments, out var product)) return product;
         }
+        return entry.BundleProviderKey == Guid.Empty ? null : entry.BundleProviderKey;
+    }
+
+    private static string MsiCommand(Guid product, bool quiet) =>
+        $"\"{Path.Combine(Environment.SystemDirectory, "msiexec.exe")}\" /x {product:B}{(quiet ? " /qn" : "")} /norestart";
+
+    private static string QuietCommand(ApplicationUninstallerEntry entry, Guid? product)
+    {
+        if (product is Guid code) return MsiCommand(code, true);
+        if (!string.IsNullOrWhiteSpace(entry.QuietUninstallString)) return entry.QuietUninstallString;
         if (entry.UninstallerKind == UninstallerType.InnoSetup && !string.IsNullOrWhiteSpace(entry.UninstallerFullFilename))
             return $"\"{entry.UninstallerFullFilename}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART";
         if (entry.UninstallerKind == UninstallerType.Nsis && !string.IsNullOrWhiteSpace(entry.UninstallerFullFilename) &&
             string.Equals(entry.UninstallString?.Trim().Trim('"'), entry.UninstallerFullFilename, StringComparison.OrdinalIgnoreCase))
             return $"\"{entry.UninstallerFullFilename}\" /S";
         return "";
+    }
+
+    private static ProcessStartInfo? StartInfo(string text, string? installLocation, bool quiet)
+    {
+        if (!quiet && Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) &&
+            uri.Scheme == "steam" && uri.Host == "uninstall" && uint.TryParse(uri.AbsolutePath.TrimStart('/'), out _))
+            return new(text.Trim()) { UseShellExecute = true };
+        if (!ProcessStartCommand.TryParse(text, out var command) || string.IsNullOrWhiteSpace(command.FileName)) return null;
+        var executable = Environment.ExpandEnvironmentVariables(command.FileName);
+        var extension = Path.GetExtension(executable);
+        if (extension.Length == 0) executable += ".exe";
+        else if (extension.ToLowerInvariant() is not (".exe" or ".com" or ".cmd" or ".bat")) return null;
+        if (Path.IsPathFullyQualified(executable))
+        {
+            if (!File.Exists(executable)) return null;
+        }
+        else
+        {
+            if (executable != Path.GetFileName(executable)) return null;
+            var system = Path.Combine(Environment.SystemDirectory, executable);
+            var installed = Path.Combine(installLocation ?? "", executable);
+            if (File.Exists(system)) executable = system;
+            else if (Path.IsPathFullyQualified(installed) && File.Exists(installed)) executable = installed;
+        }
+        return new(executable, command.Arguments)
+        {
+            UseShellExecute = true,
+            WorkingDirectory = Path.IsPathFullyQualified(executable) ? Path.GetDirectoryName(executable)! : Environment.SystemDirectory
+        };
+    }
+
+    private static bool RegistrationExists(string path)
+    {
+        using var key = RegistryTools.OpenRegistryKey(path);
+        return key is not null;
+    }
+
+    private static string? StageNsisUninstaller(InstalledSoftware software, ProcessStartInfo start, bool quiet)
+    {
+        if (software.InstallerType != nameof(UninstallerType.Nsis) ||
+            !Path.IsPathFullyQualified(start.FileName) ||
+            !Path.GetFileNameWithoutExtension(start.FileName).Contains("uninst", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(start.Arguments.Trim(), quiet ? "/S" : "", StringComparison.Ordinal))
+            return null;
+        if (quiet && (!ProcessStartCommand.TryParse(software.UninstallString, out var wizard) ||
+            !string.IsNullOrWhiteSpace(wizard.Arguments) ||
+            !string.Equals(Environment.ExpandEnvironmentVariables(wizard.FileName), start.FileName, StringComparison.OrdinalIgnoreCase)))
+            return null;
+
+        var originalDirectory = Path.GetDirectoryName(start.FileName)!;
+        if (Path.GetFileName(originalDirectory).Equals("uninstall", StringComparison.OrdinalIgnoreCase))
+            return null;
+        try { CleanupPathPolicy.Check(start.FileName); }
+        catch (IOException) { return null; }
+        catch (Win32Exception) { return null; }
+
+        // Like BCU's NSIS launcher, run a temporary copy with the original $INSTDIR.
+        // The helper can then wait for the actual uninstaller instead of its short-lived bootstrap process.
+        var staging = Directory.CreateTempSubdirectory("FileKite-Nsis-");
+        var copy = Path.Combine(staging.FullName, Path.GetFileName(start.FileName));
+        try { File.Copy(start.FileName, copy); }
+        catch
+        {
+            RemoveNsisCopy(copy);
+            throw;
+        }
+        start.FileName = copy;
+        start.Arguments = (quiet ? "/S " : "") + "_?=" + originalDirectory;
+        return copy;
+    }
+
+    private static void RemoveNsisCopy(string copy)
+    {
+        try
+        {
+            File.Delete(copy);
+            Directory.Delete(Path.GetDirectoryName(copy)!);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     public CleanupResponse Uninstall(InstalledSoftware selected, bool quiet, IProgress<CleanupProgress> progress, CancellationToken token)
@@ -74,34 +170,84 @@ internal sealed class BcuSoftwareEngine
         if (current.Fingerprint != selected.Fingerprint || !current.CanUninstall)
             throw new IOException("软件登记已变化或不允许卸载，请刷新后重新选择。");
         // Use a fresh, verified registry entry, never a command supplied in the IPC request.
-        if (quiet)
-        {
-            if (!current.CanUninstallQuietly) throw new IOException("此软件未提供后台卸载方式。");
-            entry.QuietUninstallString = current.QuietUninstallString;
-        }
-        else if (entry.UninstallerKind == UninstallerType.Msiexec && entry.BundleProviderKey != Guid.Empty)
-            entry.UninstallString = $"\"{Path.Combine(Environment.SystemDirectory, "msiexec.exe")}\" /x {entry.BundleProviderKey:B} /norestart";
+        if (quiet ? !current.CanUninstallQuietly : !current.CanOpenUninstallWizard)
+            throw new IOException(quiet ? "后台卸载程序不可用。请选择可用的卸载向导。" : "未找到可用的卸载向导。");
+        var start = StartInfo(quiet ? current.QuietUninstallString : current.UninstallString, current.InstallLocation, quiet)
+            ?? throw new IOException("找不到已登记的卸载程序，请刷新后重试。");
+        var hadInstallDirectory = Directory.Exists(current.InstallLocation);
         token.ThrowIfCancellationRequested();
         progress.Report(new(quiet ? "正在后台卸载软件" : "请在软件的卸载向导中完成操作", 0, 0, entry.DisplayName));
-        using var process = entry.RunUninstaller(quiet, false, safeMode: true);
-        if (process is null) return Result(CleanupStatus.NeedsAttention, "已交给系统处理。完成后请刷新软件列表，再检查残留。");
-        while (!process.WaitForExit(200))
-            if (token.IsCancellationRequested) return Result(CleanupStatus.NeedsAttention, "已停止等待。卸载程序可能仍在运行，请稍后刷新软件列表。");
-        if (process.ExitCode == 1602) return Result(CleanupStatus.Cancelled, "卸载程序已取消操作。");
-        if (process.ExitCode is not (0 or 3010 or 1641))
-            return Result(CleanupStatus.NeedsAttention, $"卸载程序已退出，返回码 {process.ExitCode}。请刷新并核实结果。");
-        var exists = ReadEntries(progress, CancellationToken.None).Any(item => string.Equals(item.RegistryPath, selected.Id, StringComparison.OrdinalIgnoreCase));
-        return Result(exists ? CleanupStatus.NeedsAttention : CleanupStatus.Succeeded,
-            exists ? "卸载程序已退出，软件登记仍存在。它可能仍有后续进程，请完成后刷新。" :
-            process.ExitCode is 3010 or 1641 ? "软件登记已移除；卸载程序提示需要重启。可继续检查残留。" : "软件登记已移除。可继续检查残留。");
+        int? exitCode;
+        string? nsisCopy = null;
+        bool stillRunning = false;
+        try
+        {
+            nsisCopy = StageNsisUninstaller(current, start, quiet);
+            token.ThrowIfCancellationRequested();
+            using var process = Process.Start(start);
+            while (process is not null && !process.WaitForExit(200))
+                if (token.IsCancellationRequested)
+                {
+                    stillRunning = true;
+                    return Result(CleanupStatus.Cancelled, "已停止等待。卸载程序可能仍在运行，完成后请刷新软件列表。");
+                }
+            exitCode = process?.ExitCode;
+            stillRunning = process is null;
+        }
+        catch (Win32Exception error)
+        {
+            return error.NativeErrorCode switch
+            {
+                1223 => Result(CleanupStatus.Cancelled, "已取消 Windows 的卸载授权。"),
+                5 or 740 => Result(CleanupStatus.Failed, "Windows 未授予运行卸载程序所需的权限。"),
+                2 or 3 => Result(CleanupStatus.Failed, "找不到已登记的卸载程序。可以尝试此软件提供的其他卸载方式。"),
+                _ => Result(CleanupStatus.Failed, "无法启动卸载程序。"+ error.Message)
+            };
+        }
+        finally
+        {
+            if (nsisCopy is not null && !stillRunning) RemoveNsisCopy(nsisCopy);
+        }
 
-        CleanupResponse Result(CleanupStatus status, string message)
+        bool exitedNormally = exitCode is null or 0 or 3010 or 1641;
+        bool registrationRemoved = !RegistrationExists(current.Id);
+        if (!registrationRemoved && exitedNormally)
+        {
+            progress.Report(new("正在核对软件登记是否已移除", 0, 0, entry.DisplayName));
+            // Some launchers return before the process performing the removal updates the registry.
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed < TimeSpan.FromSeconds(5) && !token.WaitHandle.WaitOne(200))
+                if (registrationRemoved = !RegistrationExists(current.Id)) break;
+        }
+        if (registrationRemoved)
+        {
+            if (exitCode is 3010 or 1641)
+                return Result(CleanupStatus.Succeeded, "软件登记已移除。卸载程序提示需要重启，可检查残留。", true);
+            if (!exitedNormally && exitCode is not (1605 or 1614))
+                return Result(CleanupStatus.Partial, $"软件登记已移除，卸载程序返回 {exitCode}。请核对软件残留。", true);
+            return Result(CleanupStatus.Succeeded, "软件登记已移除，可检查残留。", true);
+        }
+        if (token.IsCancellationRequested)
+            return Result(CleanupStatus.Cancelled, "已停止核对。卸载完成后请刷新软件列表。");
+        if (nsisCopy is not null && exitCode == 1)
+            return Result(CleanupStatus.Cancelled, "卸载向导已取消，软件登记仍在。");
+        return exitCode switch
+        {
+            1602 => Result(CleanupStatus.Cancelled, "卸载程序已取消操作。"),
+            1605 or 1614 => Result(CleanupStatus.NeedsAttention, $"安装程序报告产品已不存在（{exitCode}），但软件登记仍在。请核对卸载向导。"),
+            1618 => Result(CleanupStatus.NeedsAttention, "Windows Installer 正在处理其他安装或卸载（1618）。完成后可重试。"),
+            3010 or 1641 => Result(CleanupStatus.NeedsAttention, "卸载程序提示需要重启。重启后请刷新软件列表。"),
+            null or 0 => Result(CleanupStatus.NeedsAttention, "软件登记仍在。若卸载程序还在运行，完成后请刷新软件列表。"),
+            _ => Result(CleanupStatus.Failed, $"卸载程序返回 {exitCode}，软件登记仍在。")
+        };
+
+        CleanupResponse Result(CleanupStatus status, string message, bool registrationGone = false)
         {
             string[] removed = [];
-            if (!string.IsNullOrWhiteSpace(selected.InstallLocation))
-                try { if (FileCleanupEngine.IsGone(CleanupPathPolicy.Normalize(selected.InstallLocation))) removed = [selected.InstallLocation]; }
+            if (hadInstallDirectory)
+                try { if (FileCleanupEngine.IsGone(CleanupPathPolicy.Normalize(current.InstallLocation))) removed = [current.InstallLocation]; }
                 catch (Exception) { /* An inaccessible path is not proof that it was removed. */ }
-            return new() { Results = [new(selected.Name, status, message, removed)] };
+            return new() { Results = [new(current.Name, status, message, removed)], SoftwareRegistrationRemoved = registrationGone };
         }
     }
 
@@ -109,10 +255,16 @@ internal sealed class BcuSoftwareEngine
     {
         if (selected.IsProtected || selected.Fingerprint != RegistryCleanup.Hash(selected with { Fingerprint = "" }))
             throw new IOException("软件信息无效或受保护，请重新选择。");
-        var all = ReadEntries(progress, token);
         // A live registration must be uninstalled first. Retain the selected snapshot for matching after it disappears.
-        if (all.Any(entry => string.Equals(entry.RegistryPath, selected.Id, StringComparison.OrdinalIgnoreCase)))
+        if (RegistrationExists(selected.Id))
             throw new IOException("此软件仍在已安装列表中。请先完成卸载并刷新，再检查残留。");
+        var all = ReadEntries(progress, token);
+        return ScanCandidates(selected, all, progress, token);
+    }
+
+    private static CleanupResponse ScanCandidates(InstalledSoftware selected, List<ApplicationUninstallerEntry> all,
+        IProgress<CleanupProgress> progress, CancellationToken token)
+    {
         var target = new ApplicationUninstallerEntry
         {
             DisplayName = selected.Name, Publisher = selected.Publisher, DisplayVersion = selected.Version,

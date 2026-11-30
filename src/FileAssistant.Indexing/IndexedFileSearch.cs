@@ -89,7 +89,7 @@ public static class IndexedFileSearch
                 SearchSort.Path => names.Compare(x.Directory, y.Directory),
                 SearchSort.Size => Nullable.Compare(x.Size, y.Size),
                 SearchSort.Modified => Nullable.Compare(x.Modified, y.Modified),
-                _ => names.Compare(x.Name, y.Name)};
+                _ => x.CompareNameTo(y)};
             if (value != 0)
                 return request.Descending ? -Math.Sign(value) : value;
             value = names.Compare(x.FullPath, y.FullPath);
@@ -137,10 +137,9 @@ public static class IndexedFileSearch
                         using var row = root.ExecuteReader();
                         row.Read();
                         var stamp = row.GetInt64(0);
-                        var file = new SearchFile(info.Root, true, null, stamp is > 0 and <= 2650467743999999999 ? new DateTimeOffset(DateTime.FromFileTimeUtc(stamp)) : null)
-                        {
-                            IsReparsePoint = ((FileAttributes)row.GetInt32(1) & FileAttributes.ReparsePoint) != 0
-                        };
+                        var attributes = (FileAttributes)row.GetInt32(1);
+                        var file = SearchFile.FromAttributes(info.Root, attributes, null,
+                            stamp is > 0 and <= 2650467743999999999 ? new DateTimeOffset(DateTime.FromFileTimeUtc(stamp)) : null);
                         if (match.Matches(file))
                         {
                             RootItem = file;
@@ -176,7 +175,8 @@ public static class IndexedFileSearch
                         && extensions[0].Length <= 8 && IndexStore.HasPackedNames(db, tx))
                         extension = extensions[0].ToUpperInvariant();
                 }
-                if (!folder.HasValue && request.Sort == SearchSort.Name && !request.Descending && (term != null || extension != null) && (long)take + offset <= 4096)
+                if (!folder.HasValue && request.Sort == SearchSort.Name && !request.Descending && (term != null || extension != null) &&
+                    take <= 4096 && (!namesOnly || (long)take + offset <= 4096))
                 {
                     var pinyin = term != null && request.PinyinSearch && SearchPinyin.IsQuery(term);
                     long visibleTotal = (long)info.Files + info.Folders - (visibility?.Count ?? 0) - (rootVisible ? 1 : 0);
@@ -292,10 +292,8 @@ public static class IndexedFileSearch
             if (reader is null || !reader.Read())
                 return false;
             var attr = (FileAttributes)reader.GetInt32(1);
-            Current = new(reader.GetString(0), (attr & FileAttributes.Directory) != 0, reader.IsDBNull(2) ? null : reader.GetInt64(2), reader.IsDBNull(3) ? null : new DateTimeOffset(DateTime.FromFileTimeUtc(reader.GetInt64(3))))
-            {
-                IsReparsePoint = (attr & FileAttributes.ReparsePoint) != 0
-            };
+            Current = SearchFile.FromAttributes(reader.GetString(0), attr, reader.IsDBNull(2) ? null : reader.GetInt64(2),
+                reader.IsDBNull(3) ? null : new DateTimeOffset(DateTime.FromFileTimeUtc(reader.GetInt64(3))));
             return true;
         }
 

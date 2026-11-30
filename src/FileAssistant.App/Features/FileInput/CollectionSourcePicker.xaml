@@ -397,7 +397,6 @@
                     <CheckBox
                         x:Name="PreserveCheck"
                         Content="保留目录结构"
-                        IsChecked="True"
                         MinWidth="0"
                         MinHeight="22"
                         Padding="6,0,0,0"

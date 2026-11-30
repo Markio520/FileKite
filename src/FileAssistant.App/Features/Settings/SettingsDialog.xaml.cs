@@ -438,11 +438,8 @@ public sealed partial class SettingsDialog : ContentDialog
         Microsoft.UI.Xaml.Controls.Primitives.ButtonBase? action = null)
     {
         if (!opened) return;
-        MessageBar.Title = title;
-        MessageBar.Message = message;
-        MessageBar.Severity = severity;
-        MessageBar.ActionButton = action;
-        MessageBar.IsOpen = true;
+        MessageBar.IsOpen = false;
+        WorkspaceToast.Show(XamlRoot, ActualTheme, title, message, severity, action);
     }
 
     private async Task<bool> ConfirmAsync(string title, string details, string accept)

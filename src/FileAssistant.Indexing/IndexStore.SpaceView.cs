@@ -1,4 +1,5 @@
 ﻿using System.Collections;
+using System.Collections.Concurrent;
 using FileAssistant.Core.Features.SpaceAnalysis;
 using Microsoft.Data.Sqlite;
 
@@ -18,6 +19,7 @@ public sealed partial class IndexStore
             var info = ReadInfo(db, tx) ?? throw new InvalidDataException("索引尚未建立。");
             if (info.Method == NameIndexMethod) throw new InvalidOperationException("正在核对空间占用。");
             var view = new SpaceDatabaseView(db, tx, info, requestedRoot, token, indexCacheBytes);
+            _ = view[0];
             return view.Metadata.WithEntries(view);
         }
         catch
@@ -42,9 +44,9 @@ public sealed partial class IndexStore
         private readonly int[]? mappedIds;
         private readonly bool mapsGaps;
         private readonly object sync = new();
-        private readonly Dictionary<int, (SpaceEntry Entry, string Path)> cache = [];
+        private readonly ConcurrentDictionary<int, (SpaceEntry Entry, string Path)> cache = new();
         private readonly Queue<int> recent = [];
-        private bool disposed;
+        private volatile bool disposed;
         public SpaceScanMetadata Metadata { get; }
         public string Generation { get; }
         public int Count { get; }
@@ -207,22 +209,27 @@ public sealed partial class IndexStore
             }
         }
 
-        private (SpaceEntry Entry, string Path) Row(int id) => Read(() =>
+        private (SpaceEntry Entry, string Path) Row(int id)
         {
-            if (cache.TryGetValue(id, out var found))
-                return found;
-            using var cmd = Cmd("SELECT " + Columns + ",(SELECT prefix FROM live_dirs WHERE live_dirs.id=entries.parent) FROM entries WHERE id=$p0", Internal(id));
-            using var r = cmd.ExecuteReader();
-            if (!r.Read())
-                throw new InvalidDataException("文件记录不存在。");
-            var e = GetEntry(r);
-            var value = (e with { Parent = id == 0 ? -1 : External(e.Parent) }, id == 0 ? root : r.GetString(14) + e.Name);
-            if (cache.Count >= 512)
-                cache.Remove(recent.Dequeue());
-            recent.Enqueue(id);
-            cache.Add(id, value);
-            return value;
-        });
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (cache.TryGetValue(id, out var found)) return found;
+            return Read(() =>
+            {
+                if (cache.TryGetValue(id, out var saved)) return saved;
+                using var cmd = Cmd("SELECT " + Columns + ",(SELECT prefix FROM live_dirs WHERE live_dirs.id=entries.parent) FROM entries WHERE id=$p0", Internal(id));
+                using var r = cmd.ExecuteReader();
+                if (!r.Read()) throw new InvalidDataException("文件记录不存在。");
+                var entry = GetEntry(r);
+                var value = (entry with { Parent = id == 0 ? -1 : External(entry.Parent) }, id == 0 ? root : r.GetString(14) + entry.Name);
+                if (id != 0)
+                {
+                    if (recent.Count >= 511) cache.TryRemove(recent.Dequeue(), out _);
+                    recent.Enqueue(id);
+                }
+                cache.TryAdd(id, value);
+                return value;
+            });
+        }
         public SpaceEntry this[int id] => Row(id).Entry;
         public string PathOf(int id) => Row(id).Path;
         public bool HasFolders(int id) => Read(() =>
@@ -239,6 +246,26 @@ public sealed partial class IndexStore
                 found.Add(External(r.GetInt32(0)));
             return found.ToArray();
         });
+        public SpaceFolderPage Folders(int parent, int offset, int limit, CancellationToken token, bool logical = false) => Read(() =>
+        {
+            int id = Internal(parent);
+            using var count = Cmd("SELECT count(*) FROM entries WHERE parent=$p0 AND kind=1", id);
+            var total = Convert.ToInt32(count.ExecuteScalar());
+            var rows = new List<SpaceFolderItem>(Math.Min(limit, Math.Max(0, total - offset)));
+            var order = logical ? "max(logical,0)" : "counted";
+            using var cmd = Cmd($"""
+                SELECT {Columns},EXISTS(SELECT 1 FROM entries child WHERE child.parent=e.id AND child.kind=1)
+                FROM entries e WHERE e.parent=$p0 AND e.kind=1
+                ORDER BY {order} DESC,e.name COLLATE WINORD,e.id LIMIT $p1 OFFSET $p2
+                """, id, limit, offset);
+            using (var reader = cmd.ExecuteReader())
+                while (reader.Read())
+                {
+                    token.ThrowIfCancellationRequested();
+                    rows.Add(new(External(reader.GetInt32(0)), GetEntry(reader) with { Parent = parent }, reader.GetBoolean(14)));
+                }
+            return new SpaceFolderPage(rows.ToArray(), total, this[parent].TotalBytes(logical));
+        }, token);
         public int? Find(string path) => Read<int?>(() =>
         {
             if (string.Equals(path, root, StringComparison.OrdinalIgnoreCase))

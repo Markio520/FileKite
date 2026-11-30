@@ -5,6 +5,31 @@ namespace FileAssistant.App.Tests;
 public sealed class WorkspacePageResourceTests
 {
     [Fact]
+    public void DuplicateFinderIsAStandaloneWorkspaceWithUnifiedThreePaneLayout()
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "StartupXaml");
+        var space = XElement.Load(Path.Combine(directory, "SpaceAnalysisView.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        Assert.DoesNotContain(space.Descendants(), e => (string?)e.Attribute(x + "Name") == "DuplicateHost");
+
+        var workspace = XElement.Load(Path.Combine(directory, "WorkspacePage.xaml"));
+        Assert.Contains(workspace.Descendants(), e => (string?)e.Attribute(x + "Name") == "LeftDuplicateNav" && (string?)e.Attribute("Tag") == "duplicates");
+        Assert.Contains(workspace.Descendants(), e => (string?)e.Attribute(x + "Name") == "TopDuplicateNav" && (string?)e.Attribute("Tag") == "duplicates");
+        Assert.Contains(workspace.Descendants(), e => (string?)e.Attribute(x + "Name") == "DuplicateHost" && e.Name.LocalName == "ContentPresenter");
+
+        var duplicate = XElement.Load(Path.Combine(directory, "DuplicateView.xaml"));
+        Assert.Equal("UserControl", duplicate.Name.LocalName);
+        Assert.Contains(duplicate.Descendants(), e => (string?)e.Attribute(x + "Name") == "LeftPane");
+        Assert.Contains(duplicate.Descendants(), e => (string?)e.Attribute(x + "Name") == "RightResizablePane");
+        foreach (var name in new[] { "ResultList", "GalleryStage", "CopiesList" })
+        {
+            var list = Assert.Single(duplicate.Descendants(), e => (string?)e.Attribute(x + "Name") == name);
+            Assert.Equal("Extended", (string?)list.Attribute("SelectionMode"));
+            Assert.NotNull(list.Attribute("ContextRequested"));
+        }
+    }
+
+    [Fact]
     public void Outputs_uses_the_same_navigation_and_file_list_styles_as_the_workspace()
     {
         var directory = Path.Combine(AppContext.BaseDirectory, "StartupXaml");
@@ -453,7 +478,7 @@ public sealed class WorkspacePageResourceTests
         Assert.Contains("用新文件去转换", copyXaml);
         Assert.Contains("新文件加入暂存区", copyXaml);
 
-        // Scheme A Task Queue entry & unified Light/Dark appearance menu
+        // Task entry and one-click light/dark switch in the title bar.
         var page = XElement.Load(Path.Combine(appRoot, "Features/Workspace/WorkspacePage.xaml"));
         XNamespace ui = page.Name.Namespace;
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
@@ -466,11 +491,9 @@ public sealed class WorkspacePageResourceTests
         Assert.Contains(taskStyle.Elements(ui + "Setter"), s => (string?)s.Attribute("Property") == "Background" && (string?)s.Attribute("Value") == "Transparent");
         Assert.Contains(taskStyle.Elements(ui + "Setter"), s => (string?)s.Attribute("Property") == "FontSize" && (string?)s.Attribute("Value") == "13");
 
-        var lightLabel = page.Descendants(ui + "TextBlock").Single(t => (string?)t.Attribute(x + "Name") == "ThemeLightLabel");
-        var darkLabel = page.Descendants(ui + "TextBlock").Single(t => (string?)t.Attribute(x + "Name") == "ThemeCharcoalLabel");
-        XNamespace controlsNs = "using:FileAssistant.App.Controls";
-        Assert.Equal("浅色（沙白画廊）", (string?)lightLabel.Attribute(controlsNs + "WorkspaceLocalization.Text"));
-        Assert.Equal("深色（炭黑微光）", (string?)darkLabel.Attribute(controlsNs + "WorkspaceLocalization.Text"));
+        var appearance = page.Descendants(ui + "Button").Single(b => (string?)b.Attribute(x + "Name") == "TitleAppearanceButton");
+        Assert.Equal("TitleAppearance_Click", (string?)appearance.Attribute("Click"));
+        Assert.Null(appearance.Element(ui + "Button.Flyout"));
 
         var taskPanelXaml = File.ReadAllText(Path.Combine(appRoot, "Features/Workspace/WorkspaceTaskPanel.xaml"));
         Assert.Contains("x:Key=\"TaskFilterSegmentStyle\"", taskPanelXaml);
@@ -524,9 +547,9 @@ public sealed class WorkspacePageResourceTests
         var buildProps = File.ReadAllText(Path.Combine(dir!.FullName, "Directory.Build.props"));
         var appxManifest = File.ReadAllText(Path.Combine(appRoot, "Package.appxmanifest"));
         var settingsOpsCs = File.ReadAllText(Path.Combine(appRoot, "Features/Settings/SettingsOperations.cs"));
-        Assert.Contains("<Version>1.1.0</Version>", buildProps);
+        Assert.Contains("<Version>1.2.0</Version>", buildProps);
         Assert.Contains("<Authors>Markio</Authors>", buildProps);
-        Assert.Contains("Version=\"1.1.0.0\"", appxManifest);
+        Assert.Contains("Version=\"1.2.0.0\"", appxManifest);
         Assert.Contains("Publisher=\"CN=Markio\"", appxManifest);
         Assert.Contains("record UpdateCheckResult", settingsOpsCs);
         Assert.Contains("前往下载 ↗", aboutCs);

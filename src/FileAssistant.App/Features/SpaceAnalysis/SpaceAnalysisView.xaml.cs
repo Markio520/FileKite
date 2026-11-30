@@ -635,6 +635,14 @@ public sealed partial class SpaceAnalysisView : UserControl
         ScopeBox.Text = volume.Root;
         await ScanFromInputAsync(true);
     }
+    internal async Task ScanFromExplorerAsync(string folder)
+    {
+        await model.WaitForScanAsync(App.InputStopping);
+        App.InputStopping.ThrowIfCancellationRequested();
+        ScopeBox.Text = folder;
+        await ScanFromInputAsync();
+    }
+
     private async Task ScanFromInputAsync(bool precise = false)
     {
         var scope = ReadScope();

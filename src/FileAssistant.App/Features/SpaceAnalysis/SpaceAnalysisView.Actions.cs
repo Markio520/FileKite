@@ -52,6 +52,9 @@ public sealed partial class SpaceAnalysisView
             selected.Length == 1 && !entry.IsSkipped && !entry.IsCloud);
         Add("在资源管理器中定位", "\uED25", () => model.Reveal(id), selected.Length == 1);
         Add("复制完整路径", "\uE8C8", () => model.CopyPaths(selected));
+        Add(entry.IsDirectory ? "在此目录查重" : "查找相同副本", "\uE721",
+            () => App.ShowDuplicates(entry.IsDirectory ? snapshot.PathOf(id) : null, entry.IsDirectory ? null : snapshot.PathOf(id)),
+            selected.Length == 1 && !entry.IsCloud && !entry.IsSkipped);
         if (model.View == SpaceView.LargeFiles && !entry.IsDirectory)
             Add("在目录内容中显示", "\uE8B7", () => model.Browse(entry.Parent, id), selected.Length == 1);
         menu.Items.Add(new MenuFlyoutSeparator());

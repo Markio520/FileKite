@@ -1,0 +1,47 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using Microsoft.Win32;
+
+internal static class NsisLauncher
+{
+    private static int Main(string[] args)
+    {
+        const string installMarker = " _?=";
+        string command = Environment.CommandLine;
+        int marker = command.IndexOf(installMarker, StringComparison.Ordinal);
+        string install = marker < 0
+            ? AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar)
+            : command.Substring(marker + installMarker.Length);
+        var fixture = Directory.GetParent(install);
+        Guid id;
+        if (Path.GetFileName(install) != "NSIS install with spaces" || fixture == null ||
+            fixture.Parent == null || fixture.Parent.Name != "FileAssistant-CleanupIntegration" ||
+            !Guid.TryParseExact(fixture.Name, "N", out id))
+            return 3;
+
+        string keyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\FileAssistant-CleanupFixture-" + fixture.Name;
+        using (var key = Registry.CurrentUser.OpenSubKey(keyPath))
+            if (key == null || (string)key.GetValue("DisplayName") != "FileAssistant Cleanup Fixture " + fixture.Name)
+                return 4;
+
+        if (marker < 0 && Array.IndexOf(args, "--worker") < 0)
+        {
+            using (var worker = Process.Start(new ProcessStartInfo
+            {
+                FileName = typeof(NsisLauncher).Assembly.Location,
+                Arguments = "--worker",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }))
+                return worker == null ? 5 : 0;
+        }
+
+        if (File.Exists(Path.Combine(fixture.FullName, "nsis-cancel.flag"))) return 1;
+        Thread.Sleep(7000);
+        Registry.CurrentUser.DeleteSubKeyTree(keyPath, false);
+        File.WriteAllText(Path.Combine(fixture.FullName, "nsis-finished.flag"), marker >= 0 ? "direct" : "detached");
+        return 0;
+    }
+}

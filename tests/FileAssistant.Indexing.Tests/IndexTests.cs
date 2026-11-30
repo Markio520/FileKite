@@ -242,6 +242,10 @@ public sealed class IndexTests : IDisposable
         var first = Path.Combine(Scope, "a", "b", "foo");
         File.WriteAllBytes(first, new byte[32678]);
         if (!CreateHardLinkW(Path.Combine(Scope, "别名"), first, 0)) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        // The first materialization of a new empty NTFS directory can clear a transient attribute.
+        // Visit the fixture once so both scans read the same directory state.
+        foreach (var directory in Directory.EnumerateDirectories(Scope, "*", SearchOption.AllDirectories))
+            _ = Directory.EnumerateFileSystemEntries(directory).Any();
         var scanner = new SpaceScanner();
         var reference = scanner.Scan(Scope, null, default);
         scanner.ScanTo(Scope, null, default, (header, count, rows) =>

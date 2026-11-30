@@ -5,6 +5,7 @@
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" /><PackageReference Include="CommunityToolkit.Mvvm" />
     <ProjectReference Include="../../src/FileAssistant.Core/FileAssistant.Core.csproj" />
     <Using Include="Xunit" />
+    <Compile Include="../../src/FileAssistant.App/Features/Launcher/LauncherSearch.cs" Link="Sources/LauncherSearch.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/CreateOrRename/NamingViewModel.CreationFiles.cs" Link="Sources/NamingViewModel.CreationFiles.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/CreateOrRename/NamingViewModel.CreationActions.cs" Link="Sources/NamingViewModel.CreationActions.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/CreateOrRename/NamingViewModel.CreationTargets.cs" Link="Sources/NamingViewModel.CreationTargets.cs" />
@@ -55,7 +56,7 @@
     <Compile Include="../../src/FileAssistant.App/Features/Tasks/ProcessingJobsViewModel.cs" Link="Sources/ProcessingJobsViewModel.cs" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="../../src/FileAssistant.App/App.xaml;../../src/FileAssistant.App/Features/Workspace/WorkspacePage.xaml;../../src/FileAssistant.App/Features/CreateOrRename/NamingOptionsView.xaml;../../src/FileAssistant.App/Features/CreateOrRename/NamingCreationPreviewView.xaml;../../src/FileAssistant.App/Features/CreateOrRename/NamingDirectoryTreeView.xaml;../../src/FileAssistant.App/Features/Convert/ConversionOptionsView.xaml;../../src/FileAssistant.App/Features/FileInput/FileInputView.xaml;../../src/FileAssistant.App/Features/Outputs/OutputsView.xaml"
+    <None Include="../../src/FileAssistant.App/App.xaml;../../src/FileAssistant.App/Features/Workspace/WorkspacePage.xaml;../../src/FileAssistant.App/Features/SpaceAnalysis/SpaceAnalysisView.xaml;../../src/FileAssistant.App/Features/Duplicates/DuplicateView.xaml;../../src/FileAssistant.App/Features/CreateOrRename/NamingOptionsView.xaml;../../src/FileAssistant.App/Features/CreateOrRename/NamingCreationPreviewView.xaml;../../src/FileAssistant.App/Features/CreateOrRename/NamingDirectoryTreeView.xaml;../../src/FileAssistant.App/Features/Convert/ConversionOptionsView.xaml;../../src/FileAssistant.App/Features/FileInput/FileInputView.xaml;../../src/FileAssistant.App/Features/Outputs/OutputsView.xaml"
           Link="StartupXaml/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../src/FileAssistant.App/Resources/*.xaml"
           Link="StartupXaml/Resources/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

@@ -28,9 +28,15 @@ internal static class FileInputSources
 
     public static async Task<IReadOnlyList<string>> ReadAsync(DataPackageView data)
     {
+        var paths = await ReadPathsAsync(data);
+        return paths as IReadOnlyList<string> ?? paths.ToArray();
+    }
+
+    public static async Task<IEnumerable<string>> ReadPathsAsync(DataPackageView data)
+    {
         if (data.Contains(StandardDataFormats.StorageItems))
             return (await data.GetStorageItemsAsync()).Select(item =>
-                string.IsNullOrWhiteSpace(item.Path) ? $"<无本地路径：{item.Name}>" : item.Path).ToArray();
+                string.IsNullOrWhiteSpace(item.Path) ? $"<无本地路径：{item.Name}>" : item.Path);
         if (data.Contains(StandardDataFormats.Text))
             return (await data.GetTextAsync()).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return [];

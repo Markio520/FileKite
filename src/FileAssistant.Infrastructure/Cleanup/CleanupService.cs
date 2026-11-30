@@ -56,6 +56,10 @@ public sealed class CleanupService(string helperPath) : ICleanupService
                 }
             }
         }
+        catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode == 1223)
+        {
+            throw new IOException("已取消 Windows 管理员授权，未执行操作。", error);
+        }
         catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
     }
 

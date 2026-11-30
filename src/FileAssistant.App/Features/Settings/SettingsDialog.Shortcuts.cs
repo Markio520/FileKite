@@ -23,8 +23,10 @@ public sealed partial class SettingsDialog
         {
             ShortcutRow(cards, ShortcutAction.ToggleWindow, T("呼出 / 隐藏主窗口", "Show or hide the main window"),
                 T("驻留系统托盘时，在任意界面唤起或收起工作区", "Bring the workspace forward or hide it from anywhere while it is in the tray."));
-            ShortcutRow(cards, ShortcutAction.GlobalSearch, T("全局秒开全盘搜索", "Open global file search"),
-                T("唤醒主窗口并定位到搜索关键词输入框", "Show the main window and focus the file search box."));
+            ShortcutRow(cards, ShortcutAction.GlobalSearch, T("全局悬浮搜索", "Open floating search"),
+                T("在任意界面搜索并打开文件或应用", "Search and open files or apps from anywhere."));
+            ChoiceRow(cards, T("悬浮搜索默认筛选", "Default floating search filter"), s => s.LauncherDefault, (s, v) => s with { LauncherDefault = v },
+                Enum.GetValues<Core.Features.Launcher.LauncherFilter>().Select(v => (v, T(FloatingSearch.LauncherWindow.FilterLabel(v), v.ToString()))).ToArray());
             ChoiceRow(cards, T("将外部文件拖入托盘图标时默认送入", "When dropping files on the tray icon"), s => s.DropTarget,
                 (s, v) => s with { DropTarget = v },
             [

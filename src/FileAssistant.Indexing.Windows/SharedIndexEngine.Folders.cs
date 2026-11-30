@@ -91,11 +91,8 @@ public sealed partial class SharedIndexEngine
                     progress?.Report(new(examined, request.Folder));
                 try
                 {
-                    var folder = (item.Attributes & FileAttributes.Directory) != 0;
-                    var row = new SearchFile(item.FullName, folder, folder ? null : ((FileInfo)item).Length, item.LastWriteTimeUtc)
-                    {
-                        IsReparsePoint = (item.Attributes & FileAttributes.ReparsePoint) != 0
-                    };
+                    var row = SearchFile.FromAttributes(item.FullName, item.Attributes,
+                        item is FileInfo file ? file.Length : null, item.LastWriteTimeUtc);
                     if (!visible(row) || !matches.Matches(row))
                         continue;
                     hits++;

@@ -15,12 +15,14 @@ public sealed partial class SpaceAnalysisView
     private const double MaximumFolderWidth = 430;
     private readonly Dictionary<int, TreeViewNode> folderNodes = [];
     private readonly Dictionary<int, FolderBranch> folderBranches = [];
+    private readonly SemaphoreSlim folderReader = new(1);
+    private CancellationTokenSource folderLifetime = new();
     private bool changingTree;
 
-    private sealed class FolderBranch(int[] children)
+    private sealed class FolderBranch
     {
-        public int[] Children { get; } = children;
         public int Loaded { get; set; }
+        public bool Loading { get; set; }
     }
 
     private void RebuildTree(SpaceSnapshot? snapshot)
@@ -28,6 +30,9 @@ public sealed partial class SpaceAnalysisView
         changingTree = true;
         try
         {
+            folderLifetime.Cancel();
+            folderLifetime.Dispose();
+            folderLifetime = new();
             Folders.RootNodes.Clear();
             folderNodes.Clear();
             folderBranches.Clear();
@@ -43,7 +48,14 @@ public sealed partial class SpaceAnalysisView
     private TreeViewNode CreateFolderNode(SpaceSnapshot snapshot, int id)
     {
         var entry = snapshot.Entries[id];
-        var share = Percentage(entry.TotalBytes(model.LogicalSize), snapshot.Entries[Math.Max(0, entry.Parent)].TotalBytes(model.LogicalSize));
+        var hasChildren = id == 0 ? snapshot.Folders > 1 : snapshot.HasFolders(id);
+        return CreateFolderNode(snapshot, new(id, entry, hasChildren), snapshot.Entries[Math.Max(0, entry.Parent)].TotalBytes(model.LogicalSize));
+    }
+
+    private TreeViewNode CreateFolderNode(SpaceSnapshot snapshot, SpaceFolderItem item, long parentBytes)
+    {
+        var (id, entry, hasChildren) = item;
+        var share = Percentage(entry.TotalBytes(model.LogicalSize), parentBytes);
         bool physicalVolume = !model.LogicalSize && id == 0 && snapshot.IsWholeVolume;
         var size = physicalVolume ? SpaceLabels.Size(snapshot.Volume!.UsedBytes) : model.LogicalSize ? SpaceLabels.Logical(entry) : SpaceLabels.Allocated(entry);
         var label = physicalVolume ? $"{entry.Name} · 磁盘已用 {size}" :
@@ -52,7 +64,7 @@ public sealed partial class SpaceAnalysisView
         var node = new TreeViewNode
         {
             Content = new SpaceFolderRow(id, entry.Name, size, share, label),
-            HasUnrealizedChildren = snapshot.HasFolders(id)
+            HasUnrealizedChildren = hasChildren
         };
         folderNodes.Add(id, node);
         return node;
@@ -60,29 +72,55 @@ public sealed partial class SpaceAnalysisView
 
     private void LoadChildren(SpaceSnapshot snapshot, int id)
     {
-        var node = folderNodes[id];
         if (!folderBranches.TryGetValue(id, out var branch))
+            folderBranches[id] = branch = new();
+        if (branch.Loading) return;
+        branch.Loading = true;
+        _ = ReadChildrenAsync(snapshot, id, folderNodes[id], branch, model.LogicalSize, folderLifetime.Token);
+    }
+
+    private async Task ReadChildrenAsync(SpaceSnapshot snapshot, int id, TreeViewNode node, FolderBranch branch,
+        bool logical, CancellationToken token)
+    {
+        try
         {
-            var ordered = snapshot.Children(id).Where(child => snapshot.Entries[child].IsDirectory)
-                .OrderByDescending(child => snapshot.Entries[child].TotalBytes(model.LogicalSize))
-                .ThenBy(child => snapshot.Entries[child].Name, StringComparer.OrdinalIgnoreCase).ToArray();
-            folderBranches[id] = branch = new(ordered);
+            SpaceFolderPage result;
+            await folderReader.WaitAsync(token);
+            try { result = await Task.Run(() => SpaceQueries.Folders(snapshot, id, branch.Loaded, TreeBatch, token, logical), token); }
+            finally { folderReader.Release(); }
+            if (token.IsCancellationRequested || !ReferenceEquals(snapshot, shownSnapshot)) return;
+
+            changingTree = true;
+            try
+            {
+                if (node.Children.LastOrDefault()?.Content is SpaceFolderRow { More: true })
+                    node.Children.RemoveAt(node.Children.Count - 1);
+                foreach (var child in result.Items)
+                {
+                    if (!folderNodes.TryGetValue(child.Id, out var row)) row = CreateFolderNode(snapshot, child, result.ParentBytes);
+                    else node.Children.Remove(row);
+                    node.Children.Insert(branch.Loaded++, row);
+                }
+                if (branch.Loaded < result.Total)
+                {
+                    var label = $"显示更多目录（剩 {result.Total - branch.Loaded:N0}）";
+                    node.Children.Add(new() { Content = new SpaceFolderRow(id, label, "", 0, label, More: true) });
+                }
+                node.HasUnrealizedChildren = false;
+                if (folderNodes.TryGetValue(model.Folder, out var selected)) Folders.SelectedNode = selected;
+            }
+            finally { changingTree = false; }
         }
-        var limit = Math.Min(branch.Loaded + TreeBatch, branch.Children.Length);
-        if (node.Children.LastOrDefault()?.Content is SpaceFolderRow { More: true })
-            node.Children.RemoveAt(node.Children.Count - 1);
-        for (var i = branch.Loaded; i < limit; i++)
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error)
         {
-            var child = branch.Children[i];
-            if (!folderNodes.ContainsKey(child)) node.Children.Add(CreateFolderNode(snapshot, child));
+            if (!token.IsCancellationRequested && ReferenceEquals(snapshot, shownSnapshot))
+            {
+                if (branch.Loaded == 0) folderBranches.Remove(id);
+                model.ShowMessage("无法显示子目录。" + error.Message);
+            }
         }
-        branch.Loaded = limit;
-        if (limit < branch.Children.Length)
-        {
-            var label = $"显示更多目录（剩 {branch.Children.Length - limit:N0}）";
-            node.Children.Add(new() { Content = new SpaceFolderRow(id, label, "", 0, label, More: true) });
-        }
-        node.HasUnrealizedChildren = false;
+        finally { branch.Loading = false; }
     }
 
     private void ShowFolder(SpaceSnapshot snapshot, int id)

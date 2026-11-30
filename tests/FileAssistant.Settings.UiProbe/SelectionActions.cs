@@ -30,6 +30,12 @@ internal sealed partial class Probe
 
     private static async Task CheckSelectionActions(FrameworkElement root, WorkspacePage workspace)
     {
+        await Until(() => Elements(workspace).OfType<FrameworkElement>().Any(e => e.Name == "OutputsPanel" && e.IsLoaded),
+            "The requested startup module did not load.");
+        var stagingField = typeof(WorkspacePage).GetField("StagingPanel", InstancePrivate)
+            ?? throw new InvalidOperationException("Could not inspect the generated XAML staging field.");
+        Require(stagingField.GetValue(workspace) is null,
+            "Starting on outputs eagerly loaded the staging file list.");
         await Preferences.UpdateAsync(s => s with { Mode = AppearanceMode.Light, Animations = true });
         var fixture = Directory.CreateDirectory(Path.Combine(profile, "selection-fixture"));
         var paths = new[] { "pick-1.txt", "pick-2.txt", "pick-3.txt", "keep.txt" }
@@ -101,6 +107,22 @@ internal sealed partial class Probe
         await SavePng(input, "selection-bar");
         await PreviewSelection();
         await Transfer("加入暂存", Workspace, null);
+        InvokeButton((ToggleButton)workspace.FindName("LeftWorkspaceNav"));
+        var staging = (FileInputView)workspace.FindName("StagingPanel");
+        var stagedList = (ListView)staging.FindName("FileList");
+        await Until(() => staging.IsLoaded && staging.Visibility == Visibility.Visible && stagedList.Items.Count == picked.Count,
+            "The staging view did not show files transferred before its first visit.");
+        var inspector = (FileInspector)staging.FindName("Inspector");
+        bool Shows(string name) => Elements(inspector).Any(element => element.Name == name);
+        stagedList.SelectedItems.Add(stagedList.Items[0]);
+        await Until(() => Shows("SelectionDetails") && Elements(inspector).OfType<TextBlock>().Any(t => picked.Contains(t.Text)),
+            "The first selection did not load its preview and path.");
+        stagedList.SelectedItems.Add(stagedList.Items[1]);
+        await Until(() => Shows("MultipleSelectionCard"), "The multi-selection summary did not open.");
+        stagedList.SelectedItems.Clear();
+        await Until(() => !Shows("SelectionDetails") && !Shows("MultipleSelectionCard"), "Clearing the selection left the preview open.");
+        InvokeButton(navigate);
+        await Settle(root);
         await Transfer("转格式", Conversion.Input, "ConversionPanel");
         await Transfer("复制整理", CopyInput, "CopyPanel");
         await ClickAction("✕");

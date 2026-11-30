@@ -673,6 +673,8 @@ public sealed class LiveIndexTests : IDisposable
     {
         var root = Root("空间");
         var child = Directory.CreateDirectory(Path.Join(root, "子目录")).FullName;
+        Directory.CreateDirectory(Path.Join(child, "分组甲", "子组"));
+        Directory.CreateDirectory(Path.Join(child, "分组乙"));
         for (int i = 0; i < 44; i++)
             File.WriteAllBytes(Path.Combine(child, $"资源{i:D2}." + (i % 3 == 0 ? "png" : "mp4")), new byte[4097 + i * 189]);
         File.WriteAllText(Path.Combine(root, "在外层.txt"), "内容");
@@ -686,6 +688,15 @@ public sealed class LiveIndexTests : IDisposable
         Assert.Equal(reference.Children(0).Select(reference.PathOf).Order(), view.Children(0).Select(view.PathOf).Order());
         foreach (var logical in new[] { false, true })
         {
+            foreach (var offset in new[] { 0, 1, 2 })
+            {
+                var expectedFolders = SpaceQueries.Folders(reference, 0, offset, 1, default, logical);
+                var folders = SpaceQueries.Folders(view, 0, offset, 1, default, logical);
+                Assert.Equal(expectedFolders.Total, folders.Total);
+                Assert.Equal(expectedFolders.ParentBytes, folders.ParentBytes);
+                Assert.Equal(expectedFolders.Items.Select(item => (item.Entry.Name, item.HasChildren)),
+                    folders.Items.Select(item => (item.Entry.Name, item.HasChildren)));
+            }
             Assert.Equal(SpaceQueries.Types(reference, default, logical), SpaceQueries.Types(view, default, logical));
             var expectedMap = SpaceQueries.Map(reference, 0, default, logical);
             var map = SpaceQueries.Map(view, 0, default, logical);

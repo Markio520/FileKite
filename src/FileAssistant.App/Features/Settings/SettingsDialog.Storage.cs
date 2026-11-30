@@ -37,6 +37,7 @@ public sealed partial class SettingsDialog
 
             var engineSize = Label("…", "SettingCaption");
             var previewSize = Label("…", "SettingCaption");
+            engineSize.VerticalAlignment = previewSize.VerticalAlignment = VerticalAlignment.Center;
             var indexSize = Label("…", "SettingCaption");
             var legacySize = Label("…", "SettingCaption");
             var configurationSize = Label("…", "SettingCaption");
@@ -52,10 +53,10 @@ public sealed partial class SettingsDialog
 
             var manage = ActionButton(T("管理引擎", "Manage engines"), () => { Navigate("engines"); return Task.CompletedTask; });
             cards.Children.Add(StorageCard(engine, T("本地数据目录中的 FFmpeg 与按需文档组件", "FFmpeg and document components installed in the data folder."),
-                0, Flow(8, engineSize, manage)));
+                0, StorageAction(engineSize, manage)));
             var clearPreview = ActionButton(T("清理缓存", "Clear cache"), () => ClearStorageAsync(false));
             cards.Children.Add(StorageCard(preview, T("清理后，下次浏览文件时会重新生成预览", "Previews are regenerated the next time you browse those files."),
-                1, Flow(8, previewSize, clearPreview)));
+                1, StorageAction(previewSize, clearPreview)));
             string retentionTitle = T("恢复备份保留时间", "Recovery backup retention");
             var retention = Select(retentionTitle, s => s.BackupRetentionDays, days => Save(s => s with { BackupRetentionDays = days }),
             [
@@ -144,6 +145,16 @@ public sealed partial class SettingsDialog
         });
     }
 
+    private static Grid StorageAction(TextBlock size,Button action)
+    {
+        var row=new Grid { ColumnSpacing=8, VerticalAlignment=VerticalAlignment.Center };
+        row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        action.MinWidth=76;
+        Grid.SetColumn(action,1);
+        row.Children.Add(size);row.Children.Add(action);
+        return row;
+    }
     private static Border Dot(int color) => new() { Width = 8, Height = 8, Background = ColorBrush(StorageColors[color]), CornerRadius = new(2) };
     private Border StorageCard(string title, string description, int color, FrameworkElement action, double inlineAt = 405)
         => Card(Pair(Leading(Dot(color), Texts(title, description)), action, inlineAt), 54);

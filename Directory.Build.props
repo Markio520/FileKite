@@ -9,9 +9,9 @@
   </PropertyGroup>
   <!-- Packaging modes generate different resource indexes and must not share intermediates. -->
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FileAssistant.App'">
-    <Version>1.1.0</Version>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <FileVersion>1.1.0.0</FileVersion>
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
     <Authors>Markio</Authors>
     <Company>Markio</Company>
     <Copyright>Copyright © Markio</Copyright>

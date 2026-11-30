@@ -3,7 +3,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid>
         <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-        <ScrollViewer x:Name="BodyScroll" Padding="16,18,16,20" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="BodyScroll" Padding="14,12,14,16" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <ContentControl x:Name="BodySurface" Content="{x:Bind Body, Mode=OneWay}" IsTabStop="False" HorizontalContentAlignment="Stretch" />
         </ScrollViewer>
         <ContentPresenter Grid.Row="1" Content="{x:Bind Footer, Mode=OneWay}" HorizontalContentAlignment="Stretch" />

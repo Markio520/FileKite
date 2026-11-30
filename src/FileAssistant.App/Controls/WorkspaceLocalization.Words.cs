@@ -103,7 +103,7 @@ public sealed partial class WorkspaceLocalization
         ["深色（深海松石）"] = "Dark (Deep Ocean)",
         ["深色（暗夜苔原）"] = "Dark (Night Forest)",
         ["深色（暖咖暗室）"] = "Dark (Warm Espresso)",
-        ["切换外观材质"] = "Change appearance",
+        ["切换浅色或深色"] = "Toggle light or dark mode",
         ["切换为单行融合顶栏"] = "Switch to top navigation",
         ["切换左侧工作区或单行融合顶栏"] = "Toggle side or top navigation",
         ["清除筛选"] = "Clear filters",

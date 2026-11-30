@@ -71,6 +71,12 @@ public sealed class AppPreferences(ISettingsStore store)
     public static AppSettings Parse(string json)
     {
         var value = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? throw new JsonException("设置文档为空。");
+        if (value.Shortcuts is { ToggleWindow: "Alt+Space", GlobalSearch: "Ctrl+Shift+F" })
+        {
+            using var document = JsonDocument.Parse(json);
+            if (!document.RootElement.TryGetProperty(nameof(AppSettings.LauncherDefault), out _))
+                value = value with { Shortcuts = value.Shortcuts with { ToggleWindow = "Ctrl+Shift+F", GlobalSearch = "Alt+Space" } };
+        }
         Validate(value);
         return value;
     }
@@ -87,7 +93,7 @@ public sealed class AppPreferences(ISettingsStore store)
             || s.Palette is not ("charcoal" or "ocean" or "forest" or "espresso" or "sand" or "frost" or "linen" or "studio")
             || (s.StartupModule != "last" && !IsModule(s.StartupModule)) || !IsModule(s.LastModule)
             || !Enum.IsDefined(s.Language) || !Enum.IsDefined(s.CloseAction) || !Enum.IsDefined(s.DoubleClick)
-            || !Enum.IsDefined(s.Units) || !Enum.IsDefined(s.Mode) || !Enum.IsDefined(s.Density)
+            || !Enum.IsDefined(s.LauncherDefault) || !Enum.IsDefined(s.Units) || !Enum.IsDefined(s.Mode) || !Enum.IsDefined(s.Density)
             || !Enum.IsDefined(s.DropTarget) || !Enum.IsDefined(s.OutputLocation) || !Enum.IsDefined(s.Completion)
             || !Enum.IsDefined(s.ConversionConflict) || !Enum.IsDefined(s.NamingConflict) || !Enum.IsDefined(s.CopyLayout)
             || !Enum.IsDefined(s.TextEncoding) || !Enum.IsDefined(s.Playback))
@@ -101,5 +107,5 @@ public sealed class AppPreferences(ISettingsStore store)
         }
     }
 
-    public static bool IsModule(string? value) => value is "workspace" or "search" or "convert" or "organize" or "naming" or "space" or "cleanup" or "outputs";
+    public static bool IsModule(string? value) => value is "workspace" or "search" or "convert" or "organize" or "naming" or "space" or "duplicates" or "cleanup" or "outputs";
 }

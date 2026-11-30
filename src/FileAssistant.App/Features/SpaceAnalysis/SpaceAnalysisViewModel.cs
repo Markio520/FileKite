@@ -183,6 +183,11 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
 
     public IReadOnlyList<SpaceDrive> GetDrives() => scanner.GetDrives();
 
+    internal async Task WaitForScanAsync(CancellationToken token)
+    {
+        while (IsBusy) await activeOperation.WaitAsync(token);
+    }
+
     public Task ScanAsync(string root,bool rescan=false)
     {
         if (IsBusy) return activeOperation;

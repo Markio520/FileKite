@@ -129,6 +129,7 @@ public interface IIndexedSpaceView : IReadOnlyList<SpaceEntry>, IDisposable
     string? Generation => null;
     bool HasFolders(int id);
     int[] Children(int id);
+    SpaceFolderPage Folders(int parent, int offset, int limit, CancellationToken token, bool logical = false);
     int? Find(string path);
     string PathOf(int id);
     SpaceQueryResult List(int folder, SpaceView view, SpaceFilter filter, SpaceSort sort, bool descending, CancellationToken token, bool logical = false);
@@ -138,7 +139,7 @@ public interface IIndexedSpaceView : IReadOnlyList<SpaceEntry>, IDisposable
 
 public sealed class SpaceSnapshot : IDisposable
 {
-    private readonly Lazy<(int[] First, int[] Next, bool[] HasFolders)> tree;
+    private readonly Lazy<(int[] First, int[] Next, System.Collections.BitArray HasFolders)> tree;
 
     public SpaceSnapshot(string root, IReadOnlyList<SpaceEntry> entries, int files, int folders, SpaceVolume? volume,
         IReadOnlyDictionary<SpaceIssueKind, int> issueCounts, IReadOnlyList<SpaceIssue> issues, TimeSpan elapsed, bool cancelled)
@@ -157,11 +158,11 @@ public sealed class SpaceSnapshot : IDisposable
         tree = new(() => IndexChildren(entries));
     }
 
-    private static (int[] First, int[] Next, bool[] HasFolders) IndexChildren(IReadOnlyList<SpaceEntry> entries)
+    private static (int[] First, int[] Next, System.Collections.BitArray HasFolders) IndexChildren(IReadOnlyList<SpaceEntry> entries)
     {
         var firstChild = new int[entries.Count];
         var nextSibling = new int[entries.Count];
-        var hasFolders = new bool[entries.Count];
+        var hasFolders = new System.Collections.BitArray(entries.Count);
         Array.Fill(firstChild, -1);
         Array.Fill(nextSibling, -1);
         for (var i = entries.Count - 1; i > 0; i--)
@@ -268,8 +269,7 @@ public sealed class SpaceSnapshot : IDisposable
     public SearchFile FileOf(int index)
     {
         var entry = Entries[index];
-        return new(PathOf(index), entry.IsDirectory, entry.IsDirectory || entry.LogicalBytes < 0 ? null : entry.LogicalBytes, entry.Modified)
-        { IsReparsePoint = entry.Stamp.IsReparsePoint };
+        return SearchFile.FromAttributes(PathOf(index), entry.Stamp.Attributes, entry.LogicalBytes < 0 ? null : entry.LogicalBytes, entry.Modified);
     }
 
     public int[] CollapseSelection(IEnumerable<int> indices)

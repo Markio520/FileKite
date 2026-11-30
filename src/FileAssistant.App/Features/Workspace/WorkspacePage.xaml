@@ -83,43 +83,6 @@
             </Setter>
         </Style>
 
-        <Style x:Key="AppearanceMenuOptionStyle" TargetType="ToggleButton">
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="MinHeight" Value="{StaticResource SelectionDropDownMinHeight}" />
-            <Setter Property="Padding" Value="12,6" />
-            <Setter Property="Margin" Value="0,1" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="UseSystemFocusVisuals" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Grid>
-                            <VisualStateManager.VisualStateGroups>
-                                <VisualStateGroup x:Name="CommonStates">
-                                    <VisualState x:Name="Normal" />
-                                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="OptRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundPointerOver}" /></VisualState.Setters></VisualState>
-                                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="OptRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundPressed}" /></VisualState.Setters></VisualState>
-                                    <VisualState x:Name="Checked"><VisualState.Setters><Setter Target="OptRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundSelected}" /><Setter Target="OptContent.FontWeight" Value="SemiBold" /><Setter Target="OptPill.Opacity" Value="1" /></VisualState.Setters></VisualState>
-                                    <VisualState x:Name="CheckedPointerOver"><VisualState.Setters><Setter Target="OptRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundSelectedPointerOver}" /><Setter Target="OptContent.FontWeight" Value="SemiBold" /><Setter Target="OptPill.Opacity" Value="1" /></VisualState.Setters></VisualState>
-                                    <VisualState x:Name="CheckedPressed"><VisualState.Setters><Setter Target="OptRoot.Background" Value="{ThemeResource ComboBoxItemBackgroundSelectedPressed}" /><Setter Target="OptContent.FontWeight" Value="SemiBold" /><Setter Target="OptPill.Opacity" Value="1" /></VisualState.Setters></VisualState>
-                                    <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="OptRoot.Opacity" Value="0.45" /></VisualState.Setters></VisualState>
-                                </VisualStateGroup>
-                            </VisualStateManager.VisualStateGroups>
-                            <Border x:Name="OptRoot" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
-                                <ContentPresenter x:Name="OptContent" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
-                                    Foreground="{TemplateBinding Foreground}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" />
-                            </Border>
-                            <Border x:Name="OptPill" Width="3" Height="16" CornerRadius="1.5" Background="{ThemeResource SelectionIndicatorBrush}"
-                                HorizontalAlignment="Left" VerticalAlignment="Center" Opacity="0" IsHitTestVisible="False" />
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
     </Page.Resources>
 
     <Grid>
@@ -254,6 +217,9 @@
                                     <ToggleButton x:Name="TopSpaceNav" Tag="space" Style="{StaticResource TitleBarIntegratedTabStyle}" Click="Navigation_Click" controls:WorkspaceLocalization.Name="空间分析" controls:WorkspaceLocalization.Tip="空间分析">
                                         <StackPanel Orientation="Horizontal" Spacing="5"><FontIcon Glyph="&#xE9D9;" FontSize="13" /><TextBlock controls:WorkspaceLocalization.Text="空间分析" /></StackPanel>
                                     </ToggleButton>
+                                    <ToggleButton x:Name="TopDuplicateNav" Tag="duplicates" Style="{StaticResource TitleBarIntegratedTabStyle}" Click="Navigation_Click" AllowDrop="True" DragOver="NavTarget_DragOver" DragLeave="NavTarget_DragLeave" Drop="NavTarget_Drop" controls:WorkspaceLocalization.Name="文件查重" controls:WorkspaceLocalization.Tip="文件查重（支持直接拖入目录）">
+                                        <StackPanel Orientation="Horizontal" Spacing="5"><FontIcon Glyph="&#xF413;" FontSize="13" /><TextBlock controls:WorkspaceLocalization.Text="文件查重" /></StackPanel>
+                                    </ToggleButton>
                                     <ToggleButton x:Name="TopCleanupNav" Tag="cleanup" Style="{StaticResource TitleBarIntegratedTabStyle}" Click="Navigation_Click" AllowDrop="True" DragOver="NavTarget_DragOver" DragLeave="NavTarget_DragLeave" Drop="NavTarget_Drop" controls:WorkspaceLocalization.Name="卸载与清理" controls:WorkspaceLocalization.Tip="卸载与清理（支持直接拖入待清理文件）">
                                         <StackPanel Orientation="Horizontal" Spacing="5"><FontIcon Glyph="&#xE74D;" FontSize="13" /><TextBlock controls:WorkspaceLocalization.Text="卸载清理" /></StackPanel>
                                     </ToggleButton>
@@ -302,37 +268,8 @@
                         <FontIcon x:Name="NavModeGlyph" Glyph="&#xE8A9;" FontSize="14" />
                     </Button>
 
-                    <Button x:Name="TitleAppearanceButton" Style="{StaticResource TitleBarChromeIconStyle}" controls:WorkspaceLocalization.Name="切换外观材质" controls:WorkspaceLocalization.Tip="切换外观材质">
+                    <Button x:Name="TitleAppearanceButton" Style="{StaticResource TitleBarChromeIconStyle}" Click="TitleAppearance_Click" controls:WorkspaceLocalization.Name="切换浅色或深色" controls:WorkspaceLocalization.Tip="切换浅色或深色">
                         <FontIcon x:Name="TitleAppearanceIcon" Glyph="&#xE706;" FontSize="14" />
-                        <Button.Flyout>
-                            <Flyout x:Name="AppearanceMenuFlyout" Placement="BottomEdgeAlignedRight" Opening="AppearanceFlyout_Opening"
-                                FlyoutPresenterStyle="{StaticResource SelectionDropDownPresenterStyle}">
-                                <StackPanel Spacing="1" MinWidth="184">
-                                    <ToggleButton x:Name="ThemeLightItem" Tag="Light" Style="{StaticResource AppearanceMenuOptionStyle}" Click="AppearanceMenu_Click">
-                                        <Grid ColumnSpacing="10">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="ThemeLightLabel" controls:WorkspaceLocalization.Text="浅色（沙白画廊）" VerticalAlignment="Center" />
-                                            <Border x:Name="ThemeLightSwatch" Grid.Column="1" Width="12" Height="12" CornerRadius="6" BorderThickness="1.5" VerticalAlignment="Center" />
-                                        </Grid>
-                                    </ToggleButton>
-                                    <ToggleButton x:Name="ThemeCharcoalItem" Tag="CharcoalGlass" Style="{StaticResource AppearanceMenuOptionStyle}" Click="AppearanceMenu_Click">
-                                        <Grid ColumnSpacing="10">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="ThemeCharcoalLabel" controls:WorkspaceLocalization.Text="深色（炭黑微光）" VerticalAlignment="Center" />
-                                            <Border x:Name="ThemeCharcoalSwatch" Grid.Column="1" Width="12" Height="12" CornerRadius="6" BorderThickness="1.5" VerticalAlignment="Center" />
-                                        </Grid>
-                                    </ToggleButton>
-                                    <Border Height="1" Margin="8,3" Background="{ThemeResource OpDividerBrush}" />
-                                    <ToggleButton x:Name="ThemeSystemItem" Tag="System" Style="{StaticResource AppearanceMenuOptionStyle}" Click="AppearanceMenu_Click">
-                                        <Grid ColumnSpacing="10">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="ThemeSystemLabel" controls:WorkspaceLocalization.Text="跟随系统" VerticalAlignment="Center" />
-                                            <FontIcon Grid.Column="1" Glyph="&#xE770;" FontSize="11.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" VerticalAlignment="Center" />
-                                        </Grid>
-                                    </ToggleButton>
-                                </StackPanel>
-                            </Flyout>
-                        </Button.Flyout>
                     </Button>
 
                     <Button x:Name="TitleSettingsButton" Style="{StaticResource TitleBarChromeIconStyle}" Click="Settings_Click" controls:WorkspaceLocalization.Name="设置与引擎管理" controls:WorkspaceLocalization.Tip="设置与引擎管理">
@@ -416,6 +353,13 @@
                                 <TextBlock Grid.Column="1" Tag="RailLabel" controls:WorkspaceLocalization.Text="空间分析" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             </Grid>
                         </ToggleButton>
+                        <ToggleButton x:Name="LeftDuplicateNav" Tag="duplicates" Style="{StaticResource MainRailNavItemStyle}" Click="Navigation_Click" AllowDrop="True" DragOver="NavTarget_DragOver" DragLeave="NavTarget_DragLeave" Drop="NavTarget_Drop" controls:WorkspaceLocalization.Name="文件查重" controls:WorkspaceLocalization.Tip="文件查重（支持直接拖入目录）">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="18" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xF413;" FontSize="15" HorizontalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Tag="RailLabel" controls:WorkspaceLocalization.Text="文件查重" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </ToggleButton>
                         <ToggleButton x:Name="LeftCleanupNav" Tag="cleanup" Style="{StaticResource MainRailNavItemStyle}" Click="Navigation_Click" AllowDrop="True" DragOver="NavTarget_DragOver" DragLeave="NavTarget_DragLeave" Drop="NavTarget_Drop" controls:WorkspaceLocalization.Name="卸载与清理" controls:WorkspaceLocalization.Tip="卸载与清理（支持直接拖入待清理文件）">
                             <Grid ColumnSpacing="10">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="18" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -468,13 +412,14 @@
         <Border x:Name="WorkbenchSheet" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource WorkspaceInsetSheetStyle}" Margin="5,0,8,8" Translation="0,0,10">
             <Border.Shadow><ThemeShadow /></Border.Shadow>
             <Grid>
-                <input:FileInputView x:Name="StagingPanel" ViewModel="{x:Bind ViewModel}" SearchRequested="Input_SearchRequested" FilesForCopyRequested="Input_FilesForCopyRequested" FilesForConversionRequested="Input_FilesForConversionRequested" FilesForNamingRequested="Input_FilesForNamingRequested" />
+                <input:FileInputView x:Name="StagingPanel" x:Load="False" Visibility="Collapsed" ViewModel="{x:Bind ViewModel}" SearchRequested="Input_SearchRequested" FilesForCopyRequested="Input_FilesForCopyRequested" FilesForConversionRequested="Input_FilesForConversionRequested" FilesForNamingRequested="Input_FilesForNamingRequested" />
                 <organize:CopyView x:Name="CopyPanel" x:Load="False" Visibility="Collapsed" SearchRequested="Input_SearchRequested" FilesForCopyRequested="Input_FilesForCopyRequested" FilesForConversionRequested="Input_FilesForConversionRequested" FilesForNamingRequested="Input_FilesForNamingRequested" />
                 <naming:NamingView x:Name="NamingPanel" x:Load="False" Visibility="Collapsed" SearchRequested="Input_SearchRequested" FilesForCopyRequested="Input_FilesForCopyRequested" FilesForConversionRequested="Input_FilesForConversionRequested" />
                 <search:SearchView x:Name="SearchPanel" x:Load="False" Visibility="Collapsed" FilesForCopyRequested="Input_FilesForCopyRequested" FilesForConversionRequested="Input_FilesForConversionRequested" FilesForNamingRequested="Input_FilesForNamingRequested" />
                 <convert:ConversionView x:Name="ConversionPanel" x:Load="False" Visibility="Collapsed" SearchRequested="Input_SearchRequested" FilesForCopyRequested="Input_FilesForCopyRequested" FilesForConversionRequested="Input_FilesForConversionRequested" FilesForNamingRequested="Input_FilesForNamingRequested" />
                 <outputs:OutputsView x:Name="OutputsPanel" x:Load="False" Visibility="Collapsed" FilesForConversionRequested="Input_FilesForConversionRequested" FilesForCopyRequested="Input_FilesForCopyRequested" FilesForNamingRequested="Input_FilesForNamingRequested" />
                 <ContentPresenter x:Name="SpaceHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                <ContentPresenter x:Name="DuplicateHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
                 <ContentPresenter x:Name="CleanupHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
                 <Border Height="1" VerticalAlignment="Top" Margin="12,0" Background="{ThemeResource WorkspaceSpecularRimBrush}" IsHitTestVisible="False" />
             </Grid>

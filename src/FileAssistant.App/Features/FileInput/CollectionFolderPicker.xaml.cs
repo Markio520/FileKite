@@ -27,6 +27,7 @@ public sealed partial class CollectionFolderPicker : UserControl
     public CollectionFolderPicker()
     {
         InitializeComponent();
+        ModalPreserveCheck.IsChecked = true;
         KeyDown += Picker_KeyDown;
         Loaded += (_, _) => WorkspaceMotion.AlignSingleLineInputs(this);
     }

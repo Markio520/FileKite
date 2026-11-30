@@ -50,9 +50,30 @@ public sealed record SpaceFilter(SpaceKind Kind = SpaceKind.All, long? Minimum =
 public sealed record SpaceTypeTotal(SpaceKind Kind, int Count, long Bytes, int Unknown);
 public sealed record SpaceQueryResult(int[] Indices, long Bytes, int Unknown);
 public sealed record SpaceMapData(int Folder, (int Id, long Bytes)[] Largest, int Count, long Bytes);
+public readonly record struct SpaceFolderItem(int Id, SpaceEntry Entry, bool HasChildren);
+public sealed record SpaceFolderPage(SpaceFolderItem[] Items, int Total, long ParentBytes);
 
 public static class SpaceQueries
 {
+    public static SpaceFolderPage Folders(SpaceSnapshot snapshot, int parent, int offset, int limit,
+        CancellationToken token, bool logical = false)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        if (snapshot.Entries is IIndexedSpaceView index) return index.Folders(parent, offset, limit, token, logical);
+
+        var folders = new List<int>();
+        foreach (var id in snapshot.Children(parent))
+        {
+            token.ThrowIfCancellationRequested();
+            if (snapshot.Entries[id].IsDirectory) folders.Add(id);
+        }
+        var rows = folders.OrderByDescending(id => snapshot.Entries[id].TotalBytes(logical))
+            .ThenBy(id => snapshot.Entries[id].Name, StringComparer.OrdinalIgnoreCase)
+            .Skip(offset).Take(limit).Select(id => new SpaceFolderItem(id, snapshot.Entries[id], snapshot.HasFolders(id))).ToArray();
+        return new(rows, folders.Count, snapshot.Entries[parent].TotalBytes(logical));
+    }
+
     public static SpaceQueryResult List(SpaceSnapshot snapshot, int folder, SpaceView view, SpaceFilter filter,
         SpaceSort sort, bool descending, CancellationToken token, bool logical = false)
     {

@@ -1,5 +1,6 @@
 ﻿using FileAssistant.Core.Engines;
 using ImageMagick;
+using System.Xml;
 using System.Xml.Linq;
 using System.Text.RegularExpressions;
 
@@ -16,15 +17,27 @@ internal static class MagickImageEngine
         _ => throw new FileProcessingException("此图片格式尚未接入。")
     };
 
-    internal static MagickImage Read(string path, int frame = 0, int previewEdge = 0)
+    internal static MagickImage Read(string path, int frame = 0, int previewEdge = 0, CancellationToken token = default)
     {
-        ValidateSvg(path);
         using var input = File.OpenRead(path);
+        return Read(path, input, out _, frame, previewEdge, token);
+    }
+
+    internal static MagickImage Read(string path, Stream input, out (uint Width,uint Height) dimensions,
+        int frame = 0, int previewEdge = 0, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
         var format = Format(path);
+        if (format == MagickFormat.Svg)
+        {
+            ValidateSvg(input);
+            input.Position = 0;
+        }
         var settings = new MagickReadSettings { FrameIndex = (uint)frame, FrameCount = 1, Format = format, BackgroundColor = MagickColors.Transparent };
         // Ping only the first image: some TIFF decoders cannot ping a nonzero scene through a stream.
         var info = new MagickImageInfo(input, new MagickReadSettings { Format = format, FrameCount = 1 });
-        if (info.Width == 0 || info.Height == 0 || (long)info.Width * info.Height > 100_000_000)
+        dimensions = (info.Width, info.Height);
+        if (info.Width == 0 || info.Height == 0 || (ulong)info.Width * info.Height > 100_000_000)
             throw new FileProcessingException("图片尺寸过大或无效，当前支持一亿像素以内的图片。");
         if (format == MagickFormat.Jpeg && previewEdge > 0)
         {
@@ -33,9 +46,13 @@ internal static class MagickImageEngine
             settings.SetDefine(MagickFormat.Jpeg, "size", $"{decodeEdge}x{decodeEdge}");
         }
         input.Position = 0;
-        var image = frame == 0 ? new MagickImage(input, settings) : ReadSelectedFrame(path, frame, format);
+        token.ThrowIfCancellationRequested();
+        var image = frame == 0 ? new MagickImage() : ReadSelectedFrame(input, frame, format);
         try
         {
+            if (token.CanBeCanceled) image.Progress += (_, e) => e.Cancel = token.IsCancellationRequested;
+            if (frame == 0) image.Read(input, settings);
+            token.ThrowIfCancellationRequested();
             image.AutoOrient();
             image.ColorSpace = ColorSpace.sRGB;
             return image;
@@ -43,11 +60,11 @@ internal static class MagickImageEngine
         catch { image.Dispose(); throw; }
     }
 
-    private static MagickImage ReadSelectedFrame(string path, int frame, MagickFormat format)
+    private static MagickImage ReadSelectedFrame(Stream input, int frame, MagickFormat format)
     {
         if (format is not (MagickFormat.Gif or MagickFormat.WebP))
-            return new MagickImage(path, new MagickReadSettings { Format = format, FrameIndex = (uint)frame, FrameCount = 1, BackgroundColor = MagickColors.Transparent });
-        using var frames = new MagickImageCollection(path, new MagickReadSettings { Format = format, BackgroundColor = MagickColors.Transparent });
+            return new MagickImage(input, new MagickReadSettings { Format = format, FrameIndex = (uint)frame, FrameCount = 1, BackgroundColor = MagickColors.Transparent });
+        using var frames = new MagickImageCollection(input, new MagickReadSettings { Format = format, BackgroundColor = MagickColors.Transparent });
         if (frame >= frames.Count) throw new FileProcessingException("指定帧/页不存在。");
         frames.Coalesce();
         return (MagickImage)frames[frame].Clone();
@@ -64,11 +81,12 @@ internal static class MagickImageEngine
     }
 
     // SVG stays self-contained: do not resolve network/file resources or XML entities.
-    private static void ValidateSvg(string path)
+    private static void ValidateSvg(Stream input)
     {
-        if (!Path.GetExtension(path).Equals(".svg", StringComparison.OrdinalIgnoreCase)) return;
-        using var reader = System.Xml.XmlReader.Create(path, new() { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null });
-        var xml = XDocument.Load(reader);
+        using var reader = XmlReader.Create(input, new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        XDocument xml;
+        try { xml = XDocument.Load(reader); }
+        catch (XmlException error) { throw new FileProcessingException("SVG 含不支持的文档类型声明，或 XML 格式无效。", error); }
         var values = xml.Descendants().Attributes().Select(attribute => attribute.Value)
             .Concat(xml.Descendants().Where(element => element.Name.LocalName == "style").Select(element => element.Value)).ToArray();
         if (xml.DescendantNodes().OfType<XProcessingInstruction>().Any() || xml.Descendants().Any(element => element.Name.LocalName == "script") ||

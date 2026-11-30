@@ -228,7 +228,7 @@
                                         <ScrollViewer x:Name="ResultsViewport" SizeChanged="ResultsViewport_SizeChanged" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                                             <Grid MinWidth="{x:Bind ViewModel.ColumnWidths.MinimumTableWidth, Mode=OneWay}" Width="{Binding ViewportWidth, ElementName=ResultsViewport}">
                                                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                                                <Border x:Name="ResultsHeader" controls:MarqueeSelection.IsExcluded="True" SizeChanged="ResultsHeader_SizeChanged" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="0,0,0,1" Padding="14,7">
+                                                <Border x:Name="ResultsHeader" controls:MarqueeSelection.IsExcluded="True" SizeChanged="ResultsHeader_SizeChanged" Style="{StaticResource WorkspaceFileListHeaderStyle}">
                                                     <Grid ColumnSpacing="12">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="{x:Bind ViewModel.ColumnWidths.Name, Mode=OneWay, Converter={StaticResource ColumnWidth}}" />
@@ -384,8 +384,8 @@
                                             <TextBlock Text="{x:Bind ViewModel.DetailName, Mode=OneWay}" TextWrapping="Wrap" FontSize="15" FontWeight="SemiBold" IsTextSelectionEnabled="True" />
                                             <Grid ColumnSpacing="6">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                                <Button controls:WorkspaceLocalization.Content="打开" HorizontalAlignment="Stretch" FontSize="12" Padding="8,5" Click="OpenSelected_Click" />
-                                                <Button Grid.Column="1" controls:WorkspaceLocalization.Content="所在文件夹" HorizontalAlignment="Stretch" FontSize="12" Padding="8,5" Click="RevealSelected_Click" />
+                                                <Button controls:WorkspaceLocalization.Content="打开" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="OpenSelected_Click" />
+                                                <Button Grid.Column="1" controls:WorkspaceLocalization.Content="所在文件夹" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="RevealSelected_Click" />
                                             </Grid>
                                             <Border Style="{StaticResource WorkspaceBentoCardStyle}">
                                                 <StackPanel Spacing="8">
@@ -423,7 +423,7 @@
                         </Border>
                     </controls:ResizablePane.PaneContent>
                     <controls:ResizablePane.CollapsedPaneContent>
-                        <Border Style="{StaticResource WorkspaceSurfaceStyle}" Background="{ThemeResource WorkspacePaneBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="0" CornerRadius="0,0,11,0" Padding="6,5">
+                        <Border Style="{StaticResource WorkspaceCollapsedPaneStyle}" CornerRadius="0,0,11,0">
                             <Button HorizontalAlignment="Center" VerticalAlignment="Top" Style="{StaticResource WorkspaceIconButtonStyle}" Content="" ContentTemplate="{StaticResource WorkspaceRightPaneIconTemplate}" Click="ToggleDetails_Click" controls:WorkspaceLocalization.Name="展开文件信息" controls:WorkspaceLocalization.Tip="展开文件信息" />
                         </Border>
                     </controls:ResizablePane.CollapsedPaneContent>

@@ -157,7 +157,7 @@
                         </Border>
                     </controls:ResizablePane.PaneContent>
                     <controls:ResizablePane.CollapsedPaneContent>
-                        <Border Style="{StaticResource WorkspaceSurfaceStyle}" Background="{ThemeResource WorkspacePaneBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="0" CornerRadius="0,0,11,0" Padding="6,5">
+                        <Border Style="{StaticResource WorkspaceCollapsedPaneStyle}" CornerRadius="0,0,11,0">
                             <Button HorizontalAlignment="Center" VerticalAlignment="Top" Style="{StaticResource WorkspaceIconButtonStyle}" Content="" ContentTemplate="{StaticResource WorkspaceRightPaneIconTemplate}" Click="ToggleDetails_Click" controls:WorkspaceLocalization.Name="展开文件信息" controls:WorkspaceLocalization.Tip="展开文件信息" />
                         </Border>
                     </controls:ResizablePane.CollapsedPaneContent>

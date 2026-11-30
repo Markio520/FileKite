@@ -45,6 +45,18 @@ internal sealed partial class Probe : MainApp
                     case "--verify-reopen": reopen = true; break;
                     case "--branding": extraMode = "branding"; break;
                     case "--branding-reopen": extraMode = "branding-reopen"; break;
+                    case "--wave-one": extraMode = "wave-one"; break;
+                    case "--launcher-chrome": extraMode = "launcher-chrome"; break;
+                    case "--similar-svg": extraMode = "similar-svg"; break;
+                    case "--staging-import": extraMode = "staging-import"; break;
+                    case "--startup-update": extraMode = "startup-update"; break;
+                    case "--wide-space": extraMode = "wide-space"; break;
+                    case "--duplicate-perf": extraMode = "duplicate-perf"; break;
+                    case "--drive-scan": extraMode = "drive-scan"; scanVolume = Absolute(args[++i]); break;
+                    case "--repeat-scan": repeatScan = true; break;
+                    case "--cleanup-drop": extraMode = "cleanup-drop"; break;
+                    case "--uninstall-fallback": extraMode = "uninstall-fallback"; break;
+                    case "--wave-memory": extraMode = "wave-memory"; break;
                     case "--localization": extraMode = "localization"; break;
                     case "--portability": extraMode = "portability"; break;
                     case "--selection-actions": extraMode = "selection-actions"; break;
@@ -66,7 +78,7 @@ internal sealed partial class Probe : MainApp
             Directory.CreateDirectory(profile);
             if (!File.Exists(marker))
             {
-                if (ModeName is not ("probe" or "branding" or "selection-actions" or "task-appearance") || Directory.EnumerateFileSystemEntries(profile).Any()) return Refuse("Expected an empty fixture or a previously marked probe fixture.");
+                if (ModeName is not ("probe" or "branding" or "selection-actions" or "task-appearance" or "wave-one" or "wave-memory" or "launcher-chrome" or "similar-svg" or "staging-import" or "startup-update" or "wide-space" or "duplicate-perf" or "cleanup-drop" or "uninstall-fallback") || Directory.EnumerateFileSystemEntries(profile).Any()) return Refuse("Expected an empty fixture or a previously marked probe fixture.");
                 File.WriteAllText(marker, "FileAssistant native settings acceptance fixture");
             }
             Directory.CreateDirectory(output);
@@ -111,15 +123,18 @@ internal sealed partial class Probe : MainApp
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        var performanceRoot = ModeName == "duplicate-perf" ? Path.Join(profile, "duplicate-workload-" + Guid.NewGuid().ToString("N")) : null;
         try
         {
+            string[] roots = ModeName == "drive-scan" ? [scanVolume] : ModeName is "wave-one" or "wave-memory" ? [await Task.Run(SeedWaveFiles)] : performanceRoot is not null ? [await Task.Run(() => SeedDuplicateWorkload(performanceRoot))] : [];
             await using var index = new SharedIndexEngine(Path.Combine(profile, "Indexes"), Path.Combine(profile, "no-elevated-helper"),
-                () => Array.Empty<string>(), interval: TimeSpan.FromMinutes(10));
+                () => roots, interval: TimeSpan.FromMinutes(10));
             typeof(MainApp).GetField("indexRuntime", InstancePrivate)!.SetValue(this, index);
             var initialized = (Task)typeof(MainApp).GetMethod("InitializeWorkspaceAsync", InstancePrivate)!.Invoke(this, [profile, index, index])!;
             await initialized;
-            if (ModeName is "probe" or "selection-actions" or "task-appearance")
+            if (ModeName is "probe" or "selection-actions" or "task-appearance" or "wave-one" or "wave-memory" or "launcher-chrome" or "similar-svg" or "staging-import" or "startup-update" or "wide-space")
                 await Preferences.UpdateAsync(s => s with { Language = InterfaceLanguage.SimplifiedChinese, PrewarmIndex = false,
+                    StartupModule = ModeName == "selection-actions" ? "outputs" : s.StartupModule,
                     IndexedVolumes = [], CheckUpdatesAtStartup = false, ConfirmNonemptyGroup = true, MaxParallel = 0, ImageQuality = 85 });
             typeof(MainApp).GetMethod("CreateWorkspaceWindow", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null);
             Window.Activate();
@@ -127,7 +142,18 @@ internal sealed partial class Probe : MainApp
             await Until(() => root.IsLoaded && root.XamlRoot is not null, "Workspace XAML root not loaded.");
             await ResizeWindow(root, width, height);
             var workspace = (WorkspacePage)((Frame)root.FindName("RootFrame")).Content;
-            if (islandScale > 0) await CheckScaledIsland(root, islandScale);
+            if (extraMode == "duplicate-perf") await MeasureDuplicateWorkload(index, workspace, roots[0]);
+            else if (extraMode == "drive-scan") await MeasureDriveScan(workspace);
+            else if (extraMode == "cleanup-drop") await CheckCleanupDrop(root, workspace);
+            else if (extraMode == "uninstall-fallback") await CheckUninstallFallback(workspace);
+            else if (extraMode == "wave-memory") await CheckIndexedMemory(index);
+            else if (extraMode == "wave-one") await CheckWaveOne(index, workspace, roots[0]);
+            else if (extraMode == "launcher-chrome") await CheckLauncherChrome();
+            else if (extraMode == "similar-svg") await CheckSimilarSvg(workspace);
+            else if (extraMode == "staging-import") await CheckStagingImport(root, workspace);
+            else if (extraMode == "startup-update") await CheckStartupUpdate(root);
+            else if (extraMode == "wide-space") await CheckWideSpace(workspace);
+            else if (islandScale > 0) await CheckScaledIsland(root, islandScale);
             else if (extraMode == "portability") await CheckPortability(workspace);
             else if (extraMode == "selection-actions") await CheckSelectionActions(root, workspace);
             else if (extraMode == "task-appearance") await CheckTaskAndAppearanceMenu(root, workspace);
@@ -150,11 +176,17 @@ internal sealed partial class Probe : MainApp
         catch (Exception error) { Log(error.ToString()); exitCode = 1; }
         finally
         {
+            if (performanceRoot is not null && Directory.Exists(performanceRoot))
+            {
+                try { Directory.Delete(performanceRoot, recursive: true); }
+                catch (IOException error) { Log($"Could not remove test fixture {performanceRoot}: {error.Message}"); }
+            }
             var report = new { passed = exitCode == 0, mode = ModeName, desktop, profile,
                 pid = Environment.ProcessId, app = typeof(MainApp).Assembly.GetName().Version?.ToString(),
                 workbenchSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(typeof(MainApp).Assembly.Location))), observations = evidence };
             File.WriteAllText(Path.Combine(output, ModeName == "probe" ? "settings-ui.json" : ModeName + ".json"), JsonSerializer.Serialize(report, JsonOptions));
-            Exit();
+            if (Window is null) Exit();
+            else await (Task)typeof(MainApp).GetMethod("RequestExitAsync", InstancePrivate)!.Invoke(this, [true])!;
         }
     }
 
@@ -201,43 +233,19 @@ internal sealed partial class Probe : MainApp
             $"Idle task row did not use shared transparent style: bg={ColorOf(navRoot.Background)}, label={tasksLabel.Text}");
         await SavePng(leftRail, "left-rail-idle-sand", minimumWidth: 140);
 
-        // 2. Title bar Appearance menu shows symmetrical 浅色（…） / 深色（…） synced with active palettes
         var appearanceBtn = (Button)workspace.FindName("TitleAppearanceButton");
-        var appearanceFlyout = (Flyout)workspace.FindName("AppearanceMenuFlyout");
-        var lightItem = (Microsoft.UI.Xaml.Controls.Primitives.ToggleButton)workspace.FindName("ThemeLightItem");
-        var darkItem = (Microsoft.UI.Xaml.Controls.Primitives.ToggleButton)workspace.FindName("ThemeCharcoalItem");
-        var lightText = (TextBlock)workspace.FindName("ThemeLightLabel");
-        var darkText = (TextBlock)workspace.FindName("ThemeCharcoalLabel");
-        var systemText = (TextBlock)workspace.FindName("ThemeSystemLabel");
-
-        appearanceFlyout.ShowAt(appearanceBtn);
-        await Until(() => appearanceFlyout.IsOpen && lightText.ActualWidth > 0, "Appearance flyout did not open.");
-        await Settle((FrameworkElement)appearanceFlyout.Content);
-        Require(lightText.Text == "浅色（沙白画廊）" && darkText.Text == "深色（炭黑微光）" && systemText.Text == "跟随系统" && lightItem.IsChecked == true,
-            $"Unexpected appearance menu labels: {lightText.Text} | {darkText.Text} | {systemText.Text}");
-        await SavePng((FrameworkElement)appearanceFlyout.Content, "appearance-menu-sand", minimumWidth: 160, minimumHeight: 80);
-        appearanceFlyout.Hide();
-
-        // Dynamic palette reflection: frost -> 浅色（云杉雾白）, ocean -> 深色（深海松石）
-        await Preferences.UpdateAsync(s => s with { Mode = AppearanceMode.Light, Palette = "frost" });
+        Require(appearanceBtn.Flyout is null, "Appearance must switch with one click.");
+        await Preferences.UpdateAsync(s => s with { Mode = AppearanceMode.System });
         await Settle(workspace);
-        appearanceFlyout.ShowAt(appearanceBtn);
-        await Until(() => appearanceFlyout.IsOpen, "Appearance flyout did not reopen for frost.");
-        await Settle((FrameworkElement)appearanceFlyout.Content);
-        Require(lightText.Text == "浅色（云杉雾白）" && darkText.Text == "深色（炭黑微光）",
-            $"Frost palette did not reflect in menu: {lightText.Text} | {darkText.Text}");
-        appearanceFlyout.Hide();
-
-        await Preferences.UpdateAsync(s => s with { Mode = AppearanceMode.Dark, Palette = "ocean" });
-        await Until(() => root.ActualTheme == ElementTheme.Dark, "Ocean Dark theme did not settle.");
+        var wasLight = root.ActualTheme == ElementTheme.Light;
+        InvokeButton(appearanceBtn);
+        await Until(() => root.ActualTheme == (wasLight ? ElementTheme.Dark : ElementTheme.Light)
+            && Preferences.Current.Mode == (wasLight ? AppearanceMode.Dark : AppearanceMode.Light), "System appearance did not toggle");
         await Settle(workspace);
-        appearanceFlyout.ShowAt(appearanceBtn);
-        await Until(() => appearanceFlyout.IsOpen, "Appearance flyout did not reopen for ocean.");
-        await Settle((FrameworkElement)appearanceFlyout.Content);
-        Require(lightText.Text == "浅色（沙白画廊）" && darkText.Text == "深色（深海松石）" && darkItem.IsChecked == true,
-            $"Ocean palette did not reflect in menu: {lightText.Text} | {darkText.Text}");
-        await SavePng((FrameworkElement)appearanceFlyout.Content, "appearance-menu-ocean", minimumWidth: 160, minimumHeight: 80);
-        appearanceFlyout.Hide();
+        InvokeButton(appearanceBtn);
+        await Until(() => root.ActualTheme == (wasLight ? ElementTheme.Light : ElementTheme.Dark)
+            && Preferences.Current.Mode == (wasLight ? AppearanceMode.Light : AppearanceMode.Dark), "Second click did not restore appearance");
+        evidence.Add(new { oneClickAppearance = true, startsFromSystem = true, toggledBothWays = true });
 
         // Restore Sand Light & test Running + Compact Popover + Completion Checkmark + History Badge
         await Preferences.UpdateAsync(s => s with { Mode = AppearanceMode.Light, Palette = "sand" });
@@ -303,20 +311,14 @@ internal sealed partial class Probe : MainApp
         var rippleHost = (Grid)root.FindName("RippleRevealHost");
         var rippleHostVisual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(rippleHost);
 
-        appearanceFlyout.ShowAt(appearanceBtn);
-        await Until(() => appearanceFlyout.IsOpen, "Appearance flyout did not open for circular ripple check.");
-        await Settle((FrameworkElement)appearanceFlyout.Content);
-        InvokeButton(darkItem);
+        InvokeButton(appearanceBtn);
         await Until(() => root.ActualTheme == ElementTheme.Dark && appearanceIcon.Glyph == "\uE708", "Circular ripple did not switch to Dark theme.");
         await Task.Delay(620);
         await Settle(workspace);
         Require(rippleSnapshot.Source is null && rippleBackdrop.Visibility == Visibility.Collapsed && rippleHost.Background is null && rippleHostVisual.Clip is null,
             $"Circular ripple did not clean up transient resources after Light->Dark: source={rippleSnapshot.Source is not null}, backdrop={rippleBackdrop.Visibility}, bg={rippleHost.Background is not null}, clip={rippleHostVisual.Clip is not null}");
 
-        appearanceFlyout.ShowAt(appearanceBtn);
-        await Until(() => appearanceFlyout.IsOpen, "Appearance flyout did not reopen for Dark->Light ripple check.");
-        await Settle((FrameworkElement)appearanceFlyout.Content);
-        InvokeButton(lightItem);
+        InvokeButton(appearanceBtn);
         await Until(() => root.ActualTheme == ElementTheme.Light && appearanceIcon.Glyph == "\uE706", "Circular ripple did not switch back to Light theme.");
         await Task.Delay(620);
         await Settle(workspace);

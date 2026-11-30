@@ -73,7 +73,7 @@ public sealed class WindowsSpaceRecycler(Func<nint>? getOwner = null) : ISpaceRe
         return new(results.AsReadOnly(), before, SpaceScanner.ReadVolume(snapshot.Root)?.FreeBytes);
     }
 
-    private static string CheckLocation(string path)
+    internal static string CheckLocation(string path)
     {
         var root = Path.GetPathRoot(path)!;
         if (root.Length != 3 || new DriveInfo(root).DriveType != DriveType.Fixed)

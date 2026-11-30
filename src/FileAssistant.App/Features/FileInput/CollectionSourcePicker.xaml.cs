@@ -112,6 +112,7 @@ public sealed partial class CollectionSourcePicker : UserControl
             : source.CollectionSnapshot with { CurrentFolderId = Guid.Empty };
 
         selection = new(snapshot);
+        PreserveCheck.IsChecked = true;
         syncing = true;
         try
         {

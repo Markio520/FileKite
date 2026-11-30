@@ -126,7 +126,8 @@ public sealed partial class CleanupView
         SoftwareFilter.Content = Search.SelectedValue > 0 ? "筛选 · 1" : "筛选";
         Back.Visibility = Visible(residue); FileActions.Visibility = AddButtons.Visibility = Visible(files);
         FromStaging.IsEnabled = AddButtons.IsEnabled = !Model.IsBusy;
-        ListTitle.Text = residue ? "核对残留" : files ? category == 0 ? "全部目标" : "未完成" : category switch { 1 => "可卸载", 2 => "受保护 / 无入口", _ => "已安装软件" };
+        ListTitle.Text = residue ? Model.DirectPlan is null ? "核对残留" : "自主卸载清单"
+            : files ? category == 0 ? "全部目标" : "未完成" : category switch { 1 => "可卸载", 2 => "受保护 / 无入口", _ => "已安装软件" };
     }
     private void RenderLists(bool files, bool residue)
     {
@@ -135,12 +136,12 @@ public sealed partial class CleanupView
         {
             softwareSource = Model.Software; softwareQuery = softwareCategory + query;
             var rows = Model.Software.Where(item =>
-                (softwareCategory == 0 || (softwareCategory == 1 ? item.CanUninstall && !item.IsProtected : !item.CanUninstall || item.IsProtected)) &&
+                (softwareCategory == 0 || (softwareCategory == 1) == IsUninstallable(item)) &&
                 (Search.SelectedValue == 0 || (Search.SelectedValue == 1 ? item.EstimatedBytes > 0 : item.EstimatedBytes <= 0)) &&
                 (item.Name.Contains(Search.Text, StringComparison.CurrentCultureIgnoreCase) || item.Publisher.Contains(Search.Text, StringComparison.CurrentCultureIgnoreCase)))
                 .Select(item => new SoftwareRow(item)).ToArray();
             SoftwareList.ItemsSource = rows; SoftwareList.SelectedItem = rows.FirstOrDefault(row => row.Item.Id == Model.SelectedSoftware?.Id);
-            if (Model.SelectedIsInstalled && SoftwareList.SelectedItem is null) Model.ClearSoftwareSelection();
+            if (!viewingResults && Model.SelectedIsInstalled && SoftwareList.SelectedItem is null) Model.ClearSoftwareSelection();
         }
         SoftwareEmpty.Visibility = Visible(SoftwareList.Items.Count == 0);
         SoftwareEmpty.Text = Model.IsBusy ? "正在读取软件…" : Model.HasLoaded ? "没有匹配的软件。" : "点击刷新，读取已安装软件。";
@@ -170,7 +171,7 @@ public sealed partial class CleanupView
     private void UpdateCategoryCounts(bool files)
     {
         AllCategoryCount.Text = files ? Model.Paths.Length.ToString("N0") : Model.HasLoaded ? Model.Software.Length.ToString("N0") : "—";
-        var available = Model.Software.Count(item => item.CanUninstall && !item.IsProtected);
+        var available = Model.Software.Count(IsUninstallable);
         AvailableCategoryCount.Text = files ? fileProblemPaths.Count.ToString("N0") : Model.HasLoaded ? available.ToString("N0") : "—";
         ProtectedCategoryCount.Text = Model.HasLoaded ? (Model.Software.Length - available).ToString("N0") : "—";
         foreach (var (button, label, count) in new[] { (AllCategory, AllCategoryLabel, AllCategoryCount), (AvailableCategory, AvailableCategoryLabel, AvailableCategoryCount), (ProtectedCategory, ProtectedCategoryLabel, ProtectedCategoryCount) })
@@ -180,5 +181,6 @@ public sealed partial class CleanupView
             ToolTipService.SetToolTip(button, text);
         }
     }
+    private static bool IsUninstallable(InstalledSoftware software) => !software.IsProtected && (software.CanUninstall || software.CanDirectUninstall);
     private string[] FileTargets() => (FilesList.SelectedItems.Count > 0 ? FilesList.SelectedItems.Cast<CleanupFileRow>() : FilesList.Items.Cast<CleanupFileRow>()).Select(row => row.Path).ToArray();
 }

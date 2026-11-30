@@ -92,7 +92,10 @@ public sealed class BulkNameTests : IDisposable
         }).Prepend(root).Select(path =>
         {
             bool folder = Directory.Exists(path);
-            return new SearchFile(path, folder, folder ? null : new FileInfo(path).Length, File.GetLastWriteTimeUtc(path));
+            return new SearchFile(path, folder, folder ? null : new FileInfo(path).Length, File.GetLastWriteTimeUtc(path))
+            {
+                IsHiddenOrSystem = (File.GetAttributes(path) & (FileAttributes.Hidden | FileAttributes.System)) != 0
+            };
         }).ToList();
 
         var visible = new SearchRequest { ExcludedDirectories = ["OMITTED", nested.Replace('\\', '/')], ShowHidden = false, PinyinSearch = true };

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using FileAssistant.Infrastructure.FileSystem;
 
 namespace FileAssistant.Infrastructure.Cleanup;
@@ -18,7 +19,7 @@ internal static class CleanupPathPolicy
     public static bool Within(string path, string parent) => path.Equals(parent, StringComparison.OrdinalIgnoreCase) ||
         path.StartsWith(Path.TrimEndingDirectorySeparator(parent) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    public static string Check(string path)
+    public static string Check(string path, bool allowMissingAncestors = false)
     {
         var full = Normalize(path);
         var root = Path.GetPathRoot(full)!;
@@ -40,15 +41,17 @@ internal static class CleanupPathPolicy
         if (full.Split(Path.DirectorySeparatorChar).Any(name => name.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase) || name.Equals("WindowsApps", StringComparison.OrdinalIgnoreCase)))
             throw new IOException("此目录由 Windows 管理，不能直接清理。");
-        CheckAncestors(full);
+        CheckAncestors(full, allowMissingAncestors);
         return full;
     }
 
-    public static void CheckAncestors(string path)
+    public static void CheckAncestors(string path, bool allowMissing = false)
     {
         for (var current = Path.GetDirectoryName(path); current is not null; current = Path.GetDirectoryName(current))
         {
-            var metadata = SpaceFileMetadata.Read(current);
+            SpaceFileMetadata.Metadata metadata;
+            try { metadata = SpaceFileMetadata.Read(current); }
+            catch (Win32Exception error) when (allowMissing && error.NativeErrorCode is 2 or 3) { continue; }
             if (metadata.Stamp.IsReparsePoint || metadata.Cloud || !metadata.Stamp.IsDirectory)
                 throw new IOException("路径经过链接或云端目录，未执行清理。");
         }

@@ -50,11 +50,7 @@ public sealed class JsonFileCollectionStore(string path) : IFileCollectionStore
                     else
                     {
                         bool isFolder = (attributes & FileAttributes.Directory) != 0;
-                        var current = new SearchFile(entry.File.FullPath, isFolder, isFolder ? null : item.Length, item.LastWriteTimeUtc)
-                        {
-                            IsReparsePoint = (attributes & FileAttributes.ReparsePoint) != 0,
-                            IsHiddenOrSystem = (attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0
-                        };
+                        var current = SearchFile.FromAttributes(entry.File.FullPath, attributes, isFolder ? null : item.Length, item.LastWriteTimeUtc);
                         updates.Add(entry.File.FullPath, (current, null));
                     }
                 }

@@ -49,6 +49,15 @@ public sealed partial class WorkspacePage
         return false;
     }
 
+    internal void OpenDuplicates(string? directory, string? reference)
+    {
+        NavigateTo("duplicates");
+        _ = duplicatePanel?.OpenScopeAsync(directory, reference, start: true);
+    }
+
+    internal Task StopDuplicatesAsync() => duplicatePanel?.StopAsync() ?? Task.CompletedTask;
+    internal void RestoreDuplicatesAfterFailedClose() => duplicatePanel?.SetVisible(currentPage == "duplicates");
+
     internal void OpenGlobalSearch()
     {
         settingsDialog?.Hide();
@@ -70,13 +79,15 @@ public sealed partial class WorkspacePage
                 case "convert": ConversionPanel?.FocusQuery(); break;
                 case "outputs": OutputsPanel?.FocusQuery(); break;
                 case "space": if (spacePanel is not null) await spacePanel.RunShortcutAsync(action); break;
+                case "duplicates": if (duplicatePanel is not null) await duplicatePanel.ShortcutAsync(action); break;
                 case "cleanup": cleanupPanel?.FocusQuery(); break;
-                default: StagingPanel.FocusQuery(); break;
+                default: StagingPanel?.FocusQuery(); break;
             }
             return;
         }
         if (currentPage == "search" && SearchPanel is not null) { await SearchPanel.RunShortcutAsync(action); return; }
         if (currentPage == "space" && spacePanel is not null) { await spacePanel.RunShortcutAsync(action); return; }
+        if (currentPage == "duplicates" && duplicatePanel is not null) { await duplicatePanel.ShortcutAsync(action); return; }
         if (currentPage == "cleanup" && action == ShortcutAction.Refresh)
         {
             if (!App.Cleanup.IsBusy)
@@ -135,9 +146,44 @@ public sealed partial class WorkspacePage
         if (e.Handled || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var def = e.GetDeferral();
         e.Handled = true;
-        try { await ImportExternalAsync(await FileInputSources.ReadAsync(e.DataView), App.Preferences.Current.DropTarget); }
+        try { await ImportWindowDropAsync(e.DataView); }
         catch (Exception error) { App.ReportFailure(error); }
         finally { def.Complete(); }
+    }
+
+    private async Task ImportWindowDropAsync(DataPackageView data)
+    {
+        if (currentPage == "cleanup" && App.Cleanup.FilesMode && cleanupPanel is not null)
+        {
+            if (!App.Cleanup.IsBusy) await cleanupPanel.ImportDropAsync(data);
+            return;
+        }
+        if (currentPage == "duplicates" && duplicatePanel is not null)
+        {
+            var dropped = await FileInputSources.ReadAsync(data);
+            var dir = dropped.FirstOrDefault(Directory.Exists);
+            var file = dir is null ? dropped.FirstOrDefault(File.Exists) : null;
+            if (dir is not null || file is not null)
+                await duplicatePanel.OpenScopeAsync(dir, file, start: false);
+            return;
+        }
+        await ImportExternalAsync(await FileInputSources.ReadAsync(data), App.Preferences.Current.DropTarget);
+    }
+
+    internal async Task ImportExplorerAsync(ExplorerActivation request)
+    {
+        if (request.Action == ExplorerAction.Analyze)
+        {
+            NavigateTo("space");
+            if (spacePanel is { } view)
+                foreach (var directory in request.Paths.Where(Directory.Exists)) await view.ScanFromExplorerAsync(directory);
+            return;
+        }
+        string module = request.Action switch { ExplorerAction.Rename => "naming", ExplorerAction.Convert => "convert", _ => "workspace" };
+        if (request.Action == ExplorerAction.Rename && !App.Naming.IsBusy) App.Naming.ModeValue = (int)Core.Features.CreateOrRename.NamingMode.Rename;
+        NavigateTo(module);
+        var input = module switch { "naming" => App.Naming.Input, "convert" => App.Conversion.Input, _ => App.Workspace };
+        await input.QueueImportPathsAsync(request.Paths, App.InputStopping);
     }
 
     internal async Task ImportExternalAsync(IReadOnlyList<string> paths, DropDestination dest)
@@ -145,7 +191,7 @@ public sealed partial class WorkspacePage
         if (paths.Count == 0) return;
         var page = dest == DropDestination.CurrentModule ? currentPage : "workspace";
         if (dest != DropDestination.SilentStaging && page is not ("convert" or "organize" or "naming" or "cleanup")) NavigateTo("workspace");
-        if (page == "cleanup" && !App.Cleanup.IsBusy) { App.Cleanup.AddPaths(paths, navigate: true); return; }
+        if (page == "cleanup") { App.Cleanup.AddPaths(paths, navigate: true); return; }
         var input = page switch { "convert" => App.Conversion.Input, "organize" => App.CopyInput, "naming" => App.Naming.Input, _ => App.Workspace };
         var token = App.InputStopping;
         try { await input.QueueImportPathsAsync(paths, token); }

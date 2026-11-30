@@ -32,11 +32,14 @@ public sealed class InstanceActivation(string name)
         await client.FlushAsync(token).ConfigureAwait(false);
     }
 
-    public async Task ListenAsync(Action<string[]> activate, Action<Exception> log, CancellationToken stopping)
+    public Task ListenAsync(Action<string[]> activate, Action<Exception> log, CancellationToken stopping) =>
+        Task.WhenAll(Enumerable.Range(0, 4).Select(_ => ListenOneAsync(activate, log, stopping)));
+
+    private async Task ListenOneAsync(Action<string[]> activate, Action<Exception> log, CancellationToken stopping)
     {
         while (!stopping.IsCancellationRequested)
         {
-            using var server = new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+            using var server = new NamedPipeServerStream(name, PipeDirection.In, 4, PipeTransmissionMode.Byte,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             try
             {

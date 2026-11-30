@@ -43,6 +43,7 @@
         <x:Double x:Key="ContentDialogMinWidth">0</x:Double>
         <x:Double x:Key="ContentDialogMinHeight">0</x:Double>
         <Thickness x:Key="ContentDialogPadding">0</Thickness>
+        <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="Transparent" />
         <Thickness x:Key="ContentDialogTitleMargin">0</Thickness>
         <Thickness x:Key="ContentDialogSeparatorThickness">0</Thickness>
         <Style x:Key="SettingCard" TargetType="Border">
@@ -391,12 +392,14 @@
                 <StackPanel Spacing="13">
                     <TextBlock x:Name="ConfirmTitle" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level3" />
                     <TextBlock x:Name="ConfirmDetails" Style="{StaticResource SettingCaption}" />
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <Button x:Name="ConfirmCancel" Click="ConfirmCancel_Click" HorizontalAlignment="Stretch" />
-                        <Button x:Name="ConfirmAccept" Grid.Column="1" Click="ConfirmAccept_Click" HorizontalAlignment="Stretch"
-                                Style="{StaticResource AccentButtonStyle}" />
-                    </Grid>
+                    <Border Background="Transparent" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <Button x:Name="ConfirmCancel" Click="ConfirmCancel_Click" HorizontalAlignment="Stretch" />
+                            <Button x:Name="ConfirmAccept" Grid.Column="1" Click="ConfirmAccept_Click" HorizontalAlignment="Stretch"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                        </Grid>
+                    </Border>
                 </StackPanel>
             </Border>
         </Grid>

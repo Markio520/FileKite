@@ -17,10 +17,26 @@ public sealed class CleanupWorkflowTests
     {
         public Func<CleanupRequest, CancellationToken, Task<CleanupResponse>> Handle { get; set; } = (_, _) => Task.FromResult(new CleanupResponse());
         public List<CleanupRequest> Calls { get; } = [];
+        public bool LastElevated { get; private set; }
         public Task<CleanupResponse> RunAsync(CleanupRequest request, bool elevated, IProgress<CleanupProgress>? progress, CancellationToken token)
-        { Calls.Add(request); return Handle(request, token); }
+        { Calls.Add(request); LastElevated = elevated; return Handle(request, token); }
     }
     private static CleanupPlan Plan(string path) => new([new(path, [])], [], DateTimeOffset.UtcNow);
+
+    [Fact]
+    public void OversizeDropStopsAfterTheFirstExcessUniqueTargetAndPreservesTheList()
+    {
+        var model = new CleanupViewModel(new FakeService(), new());
+        model.AddPaths(["kept"]);
+        IEnumerable<string> Paths()
+        {
+            for (int i = 0; i < 500; i++) yield return "target-" + i;
+            throw new InvalidOperationException("The entire dropped batch was enumerated.");
+        }
+        model.AddPaths(Paths());
+        Assert.Equal(new[] { "kept" }, model.Paths);
+        Assert.Contains("500", model.Message);
+    }
 
     [Theory]
     [InlineData(false)]
@@ -134,6 +150,86 @@ public sealed class CleanupWorkflowTests
         await model.ScanResidueAsync(); Assert.True(model.ShowResidues); Assert.Equal(CleanupOperation.ScanResidue, service.Calls[^1].Operation);
     }
 
+    [Fact] public async Task FailedQuietUninstallCanRetryWizardAndUseVerifiedRegistrationRemoval()
+    {
+        var software = new InstalledSoftware("fixture", "Fixture", "", "", @"C:\fixture", 0, "Unknown", false, true, "hash")
+            { QuietUninstallString = "quiet.exe", CanOpenUninstallWizard = true };
+        var service = new FakeService { Handle = (request, _) => Task.FromResult(request.Operation == CleanupOperation.ListSoftware
+            ? new CleanupResponse { Software = [software] }
+            : request.QuietUninstall
+                ? new CleanupResponse { Results = [new("Fixture", CleanupStatus.Failed, "quiet exit 17", [])] }
+                : new CleanupResponse { Results = [new("Fixture", CleanupStatus.Partial, "registered entry gone", [])], SoftwareRegistrationRemoved = true }) };
+        var jobs = new ProcessingJobsViewModel();
+        var model = new CleanupViewModel(service, jobs);
+        await model.LoadSoftwareAsync();
+        model.SelectSoftware(software);
+        await model.UninstallAsync(quiet: true);
+        Assert.True(model.CanOpenUninstallWizard);
+        Assert.False(model.CanScanResidue);
+        Assert.Equal("quiet exit 17", model.Message);
+        Assert.False(jobs.Items.First().IsCompletedSuccess);
+        await model.UninstallAsync();
+        Assert.False(service.Calls[^1].QuietUninstall);
+        Assert.True(model.CanScanResidue);
+        Assert.Same(software, model.SelectedSoftware);
+        Assert.Equal("registered entry gone", model.Message);
+    }
+
+    [Fact] public async Task RefreshRechecksUninstallRegistrationAndRetainsPreviousDetails()
+    {
+        var software = new InstalledSoftware("fixture", "Fixture", "Publisher", "1", @"C:\fixture", 5, "Unknown", false, true, "hash");
+        bool registered = true;
+        var service = new FakeService { Handle = (request, _) => Task.FromResult(request.Operation == CleanupOperation.ListSoftware
+            ? new CleanupResponse { Software = registered ? [software] : [] }
+            : new CleanupResponse { Results = [new("Fixture", CleanupStatus.NeedsAttention, "wizard still running", [])] }) };
+        var model = new CleanupViewModel(service, new());
+        await model.LoadSoftwareAsync();
+        model.SelectSoftware(software);
+        await model.UninstallAsync();
+        var details = model.Results;
+
+        await model.LoadSoftwareAsync(preserveResult: true);
+        Assert.True(model.CanOpenUninstallWizard);
+        Assert.Same(details, model.Results);
+
+        registered = false;
+        await model.LoadSoftwareAsync(preserveResult: true);
+        Assert.Same(software, model.SelectedSoftware);
+        Assert.True(model.CanScanResidue);
+        Assert.Same(details, model.Results);
+    }
+
+    [Fact] public async Task DirectUninstallRequiresReviewAndUsesTheDedicatedElevatedRequest()
+    {
+        const string registration = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Fixture";
+        var software = new InstalledSoftware(registration, "Fixture", "Publisher", "1", @"C:\fixture", 5, "Unknown", false, true, "hash")
+        { CanDirectUninstall = true };
+        var key = new CleanupResidue("registry", ResidueKind.RegistryKey, registration, null, 5, "registration", "hash", registration);
+        var plan = new DirectUninstallPlan(software.InstallLocation, null, key);
+        var service = new FakeService { Handle = (request, _) => Task.FromResult(request.Operation switch
+        {
+            CleanupOperation.ListSoftware => new CleanupResponse { Software = [software] },
+            CleanupOperation.PlanDirectUninstall => new CleanupResponse { DirectPlan = plan },
+            CleanupOperation.RunDirectUninstall => new CleanupResponse { SoftwareRegistrationRemoved = true },
+            _ => throw new InvalidOperationException("The vendor uninstaller should never be called.")
+        }) };
+        var model = new CleanupViewModel(service, new());
+        await model.LoadSoftwareAsync();
+        model.SelectSoftware(software);
+        await model.RunDirectUninstallAsync([]);
+        Assert.Single(service.Calls);
+        await model.PlanDirectUninstallAsync();
+        Assert.True(model.ShowResidues);
+        Assert.Same(plan, model.DirectPlan);
+        Assert.False(service.LastElevated);
+        await model.RunDirectUninstallAsync([]);
+        Assert.Equal(CleanupOperation.RunDirectUninstall, service.Calls[^1].Operation);
+        Assert.True(service.LastElevated);
+        Assert.False(model.ShowResidues);
+        Assert.False(model.SelectedIsInstalled);
+        Assert.True(model.CanScanResidue);
+    }
+
     [Fact] public async Task CleaningOneResidueKeepsUncheckedAndFailedCandidatesEvenOnSameRegistryPath()
     {
         var software = new InstalledSoftware("fixture", "Fixture", "", "", @"C:\fixture", 0, "Unknown", false, true, "hash");
@@ -148,5 +244,46 @@ public sealed class CleanupWorkflowTests
         await model.RemoveResidueAsync(residues[..2]);
         Assert.Equal(new[] { "failed", "unchecked" }, model.Residues.Select(item => item.Id)); Assert.True(model.ShowResidues);
         model.SetOptions(CleanupMethod.Recycle, true); Assert.Equal(2, model.Residues.Length);
+    }
+
+    [Fact] public async Task BackToSoftwareResetsDirectUninstallMessageAndFailureFindsInstallLocks()
+    {
+        const string registration = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Fixture";
+        const string installPath = @"D:\fixture-app";
+        var software = new InstalledSoftware(registration, "Fixture", "Publisher", "1", installPath, 5, "Nsis", false, true, "hash")
+        { CanDirectUninstall = true };
+        var install = new CleanupResidue("dir", ResidueKind.Directory, installPath, null, 5, "install", "dirhash", registration);
+        var key = new CleanupResidue("registry", ResidueKind.RegistryKey, registration, null, 5, "registration", "hash", registration);
+        var plan = new DirectUninstallPlan(installPath, install, key);
+        var held = new CleanupLock(77, 1, "Fixture.exe", installPath + @"\Fixture.exe", true);
+        var service = new FakeService { Handle = (request, _) => Task.FromResult(request.Operation switch
+        {
+            CleanupOperation.ListSoftware => new CleanupResponse { Software = [software] },
+            CleanupOperation.PlanDirectUninstall => new CleanupResponse { DirectPlan = plan },
+            CleanupOperation.RunDirectUninstall => new CleanupResponse { Results = [new(installPath, CleanupStatus.Failed, "文件被程序占用。", [])] },
+            CleanupOperation.FindLocks => new CleanupResponse { Locks = [held] },
+            CleanupOperation.CloseLocks => new CleanupResponse { Results = [new(held.Name, CleanupStatus.Succeeded, "已关闭", [])] },
+            _ => new CleanupResponse()
+        }) };
+        var model = new CleanupViewModel(service, new());
+        await model.LoadSoftwareAsync();
+        model.SelectSoftware(software);
+        await model.PlanDirectUninstallAsync();
+        Assert.Contains(installPath, model.Message);
+
+        model.BackToSoftware();
+        Assert.Equal(model.SoftwareSelectionHint, model.Message);
+        Assert.False(model.ShowResidues);
+
+        await model.PlanDirectUninstallAsync();
+        await model.RunDirectUninstallAsync([]);
+        Assert.Equal(CleanupOperation.FindLocks, service.Calls[^1].Operation);
+        Assert.Equal(new[] { installPath }, service.Calls[^1].Paths);
+        Assert.Single(model.Locks);
+
+        await model.CloseLocksAsync([held], terminate: false);
+        Assert.Equal(CleanupOperation.CloseLocks, service.Calls[^1].Operation);
+        Assert.Equal(new[] { installPath }, service.Calls[^1].Paths);
+        Assert.Empty(model.Locks);
     }
 }

@@ -108,13 +108,17 @@ public partial class App : Application
         {
             if (!BackgroundLaunch)
             {
-                try { await new Infrastructure.Windows.InstanceActivation(instance).SendAsync(LaunchPaths(), CancellationToken.None); }
+                try { await new Infrastructure.Windows.InstanceActivation(instance).SendAsync(LaunchArguments(), CancellationToken.None); }
                 catch (Exception e) { ReportFailure(e); }
             }
             instanceMutex.Dispose();
             Exit();
             return;
         }
+        var inbox = new Infrastructure.Windows.ExplorerActivationQueue();
+        var initial = LaunchArguments();
+        if (initial.Length > 0 && !BackgroundLaunch) inbox.Post(initial);
+        activations = new Infrastructure.Windows.InstanceActivation(instance).ListenAsync(inbox.Post, ReportFailure, lifetime.Token);
         var helper = Path.Combine(AppContext.BaseDirectory, "FileAssistant.SpaceScan.exe");
         indexRuntime = new Indexing.Windows.SharedIndexEngine(Path.Combine(Core.AppProfile.Directory, "Indexes"), helper,
             settings: () => Preferences?.Current ?? new()) { MaintainIndexStorage = true };
@@ -130,11 +134,11 @@ public partial class App : Application
             InstallDesktopShell();
             collectionsLoading = Task.WhenAll(Workspace.LoadCollectionAsync(), CopyInput.LoadCollectionAsync(),
                 Conversion.Input.LoadCollectionAsync(), Naming.Input.LoadCollectionAsync());
-            activations = new Infrastructure.Windows.InstanceActivation(instance).ListenAsync(
-                paths => DispatcherQueue.TryEnqueue(() => _ = ActivatePathsAsync(paths)), ReportFailure, lifetime.Token);
+            activationDispatch = inbox.RunAsync(DispatchExplorerAsync, lifetime.Token);
             Window.AppWindow.Closing += OnWindowClosing;
+            Window.Activated += CheckUpdateOnFirstActivation;
             if (!BackgroundLaunch) Window.Activate();
-            if (LaunchPaths() is { Length: > 0 } paths) await ActivatePathsAsync(paths);
+
         }
         catch (Exception ex)
         {
@@ -154,8 +158,11 @@ public partial class App : Application
         {
             await Task.WhenAll(collections, warmup).WaitAsync(stop).ConfigureAwait(false);
             await Task.Delay(TimeSpan.FromSeconds(3), stop).ConfigureAwait(false);
-            // Return spare heap segments once after the file lists and indexes finish loading.
-            if (GC.GetGCMemoryInfo().TotalCommittedBytes - GC.GetTotalMemory(false) >= 8L * 1024 * 1024)
+            const long spareSegmentBytes = 8L * 1024 * 1024;
+            long committed = GC.GetGCMemoryInfo().TotalCommittedBytes;
+            // Before the first full collection, GetTotalMemory still includes discarded startup objects.
+            bool uncollectedStartupHeap = GC.CollectionCount(GC.MaxGeneration) == 0 && committed >= 2 * spareSegmentBytes;
+            if (uncollectedStartupHeap || committed - GC.GetTotalMemory(false) >= spareSegmentBytes)
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -185,6 +192,7 @@ public partial class App : Application
         Copy.CancelCommand.Execute(null);
         Naming.Input.CancelLoadingCommand.Execute(null);
         Naming.CancelCommand.Execute(null);
+        var duplicatesStopping = ((MainWindow)Window).WorkspacePage?.StopDuplicatesAsync();
         var spaceStopping = Space.StopAsync();
         var cleanupStopping = Cleanup.StopAsync();
         EngineSettings.CancelCommand.Execute(null);
@@ -194,7 +202,7 @@ public partial class App : Application
             Window.AppWindow.Hide();
             var completing = new Task?[] { Conversion.RunCommand.ExecutionTask, Conversion.BuildPlanCommand.ExecutionTask,
                 Copy.RunCommand.ExecutionTask, Copy.BuildPlanCommand.ExecutionTask, Copy.WaitForIdleAsync(),
-                Naming.WaitForIdleAsync(), spaceStopping, cleanupStopping, EngineSettings.DownloadVideoCommand.ExecutionTask,
+                Naming.WaitForIdleAsync(), duplicatesStopping, spaceStopping, cleanupStopping, EngineSettings.DownloadVideoCommand.ExecutionTask,
                 EngineSettings.DownloadOfficeCommand.ExecutionTask, collectionsLoading };
             // One failed or cancelled job must not bypass the other shutdown work and the collection flush.
             try { await Task.WhenAll(completing.OfType<Task>()); }
@@ -209,7 +217,7 @@ public partial class App : Application
             await Preferences.FlushAsync();
             await Space.ReleaseIndexViewAsync();
             await lifetime.CancelAsync();
-            await activations;
+            await Task.WhenAll(activations, activationDispatch);
             await startupMaintenance;
             await shortcutUpdates;
             if (indexRuntime is not null) await indexRuntime.DisposeAsync();
@@ -219,6 +227,7 @@ public partial class App : Application
             ReportFailure(error);
             if (!lifetime.IsCancellationRequested) { ResumeAfterFailedClose(); return; }
         }
+        launcher?.Release();
         trayDrop?.Dispose();
         shell?.Dispose();
         closed = true;
@@ -235,6 +244,7 @@ public partial class App : Application
         inputLifetime = new();
         closing = false;
         RestoreMain();
+        ((MainWindow)Window).WorkspacePage?.RestoreDuplicatesAfterFailedClose();
     }
 
     private void ObserveIndex(Indexing.Windows.SharedIndexEngine engine)
@@ -298,6 +308,7 @@ public partial class App : Application
             new Infrastructure.Windows.WindowsFileInteraction(), Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), preferences: () => Preferences.Current);
         Naming.FilesRemoved += SynchronizeRemovedPaths;
         Space.FilesRemoved += SynchronizeRemovedPaths;
+        duplicatesRemoved += SynchronizeRemovedPaths;
         Cleanup = new(new Infrastructure.Cleanup.CleanupService(Path.Combine(AppContext.BaseDirectory, "FileAssistant.CleanupHost.exe")), Jobs);
         Cleanup.FilesRemoved += SynchronizeRemovedPaths;
         Cleanup.SoftwareChanged += (_, _) => { if (!closing) _ = Space.RefreshAfterCleanupAsync(); Search.FilePathsChanged(); };

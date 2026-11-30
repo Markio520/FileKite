@@ -194,72 +194,94 @@ public sealed partial class IndexStore
         }
     }
 
+    private sealed record DirtyNames(string Generation, HashSet<int> Ids);
+    private DirtyNames? lastDirtyNames;
+
+    private HashSet<int> DirtyNameIds(SqliteConnection db, SqliteTransaction tx, string generation, CancellationToken token)
+    {
+        var cached = Volatile.Read(ref lastDirtyNames);
+        if (cached?.Generation == generation) return cached.Ids;
+        var ids = new HashSet<int>();
+        using var query = Command(db, tx, "SELECT id FROM live_dirty");
+        using var rows = query.ExecuteReader();
+        while (rows.Read())
+        {
+            token.ThrowIfCancellationRequested();
+            ids.Add(rows.GetInt32(0));
+        }
+        // The read transaction sees the same commit for both the generation and its IDs.
+        // Readers keep their own snapshot even when another reader publishes a newer one.
+        Volatile.Write(ref lastDirtyNames, new(generation, ids));
+        return ids;
+    }
+
     internal (IReadOnlyList<SearchFile> Rows, int Total) LiveNames(SqliteConnection db,
         SqliteTransaction tx, string term, int offset, int take, CancellationToken token, SearchVisibility? visibility, bool pinyin,
         string generation, int? knownTotal, string? extension)
     {
-        var dirty = new HashSet<int>();
-        using (var query = Command(db, tx, "SELECT id FROM live_dirty"))
-        using (var rows = query.ExecuteReader())
-            while (rows.Read()) dirty.Add(rows.GetInt32(0));
-        int needed = checked(offset + take);
-        int baseOffset = dirty.Count == 0 ? offset : 0, baseTake = dirty.Count == 0 ? take : needed;
-        List<int> ids;
-        int total;
-        if (HasPackedNames(db, tx))
-        {
-            using var search = new CompactNameSearch(db, tx, term, baseOffset, baseTake, token,
-                dirty.Count == 0 ? null : dirty, visibility, RankVisibility(generation, visibility, dirty.Count != 0));
-            (ids, total) = search.Read(pinyin, true, extension == null ? null : ExtensionToken(Encoding.ASCII.GetBytes("." + extension)), knownTotal);
-        }
-        else (ids, total) = FindNames(db, tx, term, baseOffset, token, baseTake, dirty, visibility, pinyin);
-        const string fields = "d.prefix||e.name,e.kind,e.attrs,e.logical,e.modified";
-        const string source = " FROM entries e JOIN live_dirs d ON d.id=e.parent ";
-        var result = new List<SearchFile>(ids.Count);
-        if (ids.Count != 0)
-        {
-            using var query = Command(db, tx, "SELECT " + fields + """
-                 FROM json_each($p0) i CROSS JOIN entries e ON e.id=i.value
-                 CROSS JOIN live_dirs d ON d.id=e.parent ORDER BY i.key
-                """, JsonSerializer.Serialize(ids));
-            ReadRows(query);
-        }
-        if (dirty.Count == 0) return (result, total);
-        var changed = " WHERE e.id IN (SELECT id FROM live_dirty)" + (visibility == null ? "" : " AND SEARCH_VISIBLE(e.id)") + " AND ";
+        var dirty = DirtyNameIds(db, tx, generation, token);
+        var key = extension ?? term.ToUpperInvariant();
+        string changed = " WHERE e.id IN (SELECT id FROM live_dirty)" + (visibility == null ? "" : " AND SEARCH_VISIBLE(e.id)") + " AND ";
         if (extension != null)
             changed += "e.kind<>1 AND WINEXT(e.name_key)=$p0";
-        else if (pinyin)
+        else if (pinyin && dirty.Count != 0)
         {
             db.CreateFunction<string, bool>("DIRTY_PINYIN", name => SearchPinyin.Matches(name, term), isDeterministic: true);
             changed += "(instr(e.name_key,$p0)>0 OR (length(CAST(e.name AS BLOB))<>length(e.name) AND DIRTY_PINYIN(e.name)))";
         }
         else changed += "instr(e.name_key,$p0)>0";
-        var key = extension ?? term.ToUpperInvariant();
-        if (knownTotal.HasValue) total = knownTotal.Value;
-        else
+
+        int deltaCount = dirty.Count;
+        if (dirty.Count != 0 && !knownTotal.HasValue)
         {
             using var count = Command(db, tx, "SELECT count(*) FROM entries e" + changed, key);
-            total += Convert.ToInt32(count.ExecuteScalar());
+            deltaCount = Convert.ToInt32(count.ExecuteScalar());
         }
-        using (var query = Command(db, tx, "SELECT " + fields + source + changed +
-            " ORDER BY e.name COLLATE WINORD,(d.prefix||e.name) COLLATE WINORD,(d.prefix||e.name) COLLATE BINARY LIMIT $p1", key, needed))
-            ReadRows(query);
-        var page = result.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ThenBy(f => f.FullPath, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(f => f.FullPath, StringComparer.Ordinal).Skip(offset).Take(take).ToArray();
-        return (page, total);
-
-        void ReadRows(SqliteCommand query)
+        // Only matching changes can precede unchanged rows. Drop the base prefix
+        // that must be before this page, then create result objects for the page alone.
+        int baseOffset = Math.Max(0, offset - deltaCount);
+        int mergeSkip = offset - baseOffset;
+        int needed = checked(mergeSkip + take);
+        List<int> ids;
+        int total;
+        if (HasPackedNames(db, tx))
         {
-            using var row = query.ExecuteReader();
-            while (row.Read())
-            {
-                token.ThrowIfCancellationRequested();
-                bool folder = row.GetInt32(1) == 1;
-                long time = row.GetInt64(4), size = row.GetInt64(3);
-                result.Add(new(row.GetString(0), folder, folder || size < 0 ? null : size,
-                    time is > 0 and <= 2650467743999999999 ? new DateTimeOffset(DateTime.FromFileTimeUtc(time)) : null)
-                    { IsReparsePoint = ((FileAttributes)row.GetInt32(2) & FileAttributes.ReparsePoint) != 0 });
-            }
+            using var search = new CompactNameSearch(db, tx, term, baseOffset, needed, token,
+                dirty.Count == 0 ? null : dirty, visibility, RankVisibility(generation, visibility, dirty.Count != 0));
+            (ids, total) = search.Read(pinyin, true, extension == null ? null : ExtensionToken(Encoding.ASCII.GetBytes("." + extension)), knownTotal);
+        }
+        else (ids, total) = FindNames(db, tx, term, baseOffset, token, needed, dirty, visibility, pinyin);
+        total = knownTotal ?? checked(total + deltaCount);
+        if (take == 0 || offset >= total) return ([], total);
+
+        const string fields = "d.prefix||e.name,e.attrs,e.logical,e.modified";
+        var serialized = JsonSerializer.Serialize(ids);
+        using var query = deltaCount == 0
+            ? Command(db, tx, "SELECT " + fields + """
+                  FROM json_each($p0) i CROSS JOIN entries e ON e.id=i.value
+                  CROSS JOIN live_dirs d ON d.id=e.parent ORDER BY i.key
+                 """, serialized)
+            : Command(db, tx, "WITH candidates(id) AS (SELECT value FROM json_each($p1) UNION ALL SELECT e.id FROM entries e" + changed + ")" +
+                " SELECT " + fields + """
+                   FROM candidates i CROSS JOIN entries e ON e.id=i.id CROSS JOIN live_dirs d ON d.id=e.parent
+                   ORDER BY e.name COLLATE WINORD,(d.prefix||e.name) COLLATE WINORD,(d.prefix||e.name) COLLATE BINARY
+                   LIMIT $p2 OFFSET $p3
+                  """, key, serialized, take, mergeSkip);
+        var result = new List<SearchFile>(Math.Min(take, total - offset));
+        using var rows = query.ExecuteReader();
+        while (rows.Read())
+        {
+            token.ThrowIfCancellationRequested();
+            result.Add(ReadFile(rows));
+        }
+        return (result, total);
+
+        static SearchFile ReadFile(SqliteDataReader row)
+        {
+            var attributes = (FileAttributes)row.GetInt32(1);
+            long size = row.GetInt64(2), time = row.GetInt64(3);
+            return SearchFile.FromAttributes(row.GetString(0), attributes, size < 0 ? null : size,
+                time is > 0 and <= 2650467743999999999 ? new DateTimeOffset(DateTime.FromFileTimeUtc(time)) : null);
         }
     }
 

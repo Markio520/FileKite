@@ -111,20 +111,80 @@ public sealed class CompactQueryTests : IDisposable
     }
 
     [Fact]
+    public void DeepNamePagesMergeTheDirtyRowsAndKeepTheirExactRank()
+    {
+        var root = Path.Join(temporary, "deep-page");
+        const int files = 6500;
+        var stamp = new SpaceStamp(new(17, 1, 0), 0, 0, FileAttributes.Directory, 1);
+        var entries = new SpaceEntry[files + 1];
+        entries[0] = new(root, -1, stamp, 0, 0, 0);
+        for (int i = 1; i <= files; i++)
+            entries[i] = new($"node-{i:D5}.txt", 0, stamp with { Identity = new(17, (ulong)i + 1, 0), Attributes = FileAttributes.Normal }, 0, 0, 0);
+        using var snapshot = new SpaceSnapshot(root, entries, files, 1, null, new Dictionary<SpaceIssueKind, int>(), [], TimeSpan.Zero, false);
+        var store = new IndexCatalog(Path.Join(temporary, "deep-cache")).ForRoot(root);
+        store.ReplaceLive(snapshot.Metadata, entries.Length, entries, default, null);
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = store.DatabasePath, Pooling = false }.ToString()))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "INSERT INTO live_dirty SELECT id FROM entries WHERE id>0 AND id%37=0";
+            Assert.True(cmd.ExecuteNonQuery() > 0);
+        }
+        foreach (var term in new[] { "", "node", "ext:txt" })
+        foreach (int offset in new[] { 151, 4455, 6440, 6800 })
+        {
+            var found = IndexedFileSearch.Query([store], new SearchRequest
+            {
+                Scope = SearchScope.Folder, IncludeSubfolders = true, Folder = root, Text = term, Offset = offset, PageSize = 77
+            }, default);
+            Assert.Equal(files, found.Total);
+            Assert.Equal(entries.Skip(1 + offset).Take(77).Select(file => file.Name), found.Items.Select(file => file.Name));
+        }
+    }
+
+    [Fact]
+    public void IndexedResultsPreserveHiddenAndSystemFlagsAcrossSortingAndRootRows()
+    {
+        string root = Path.Join(temporary, "attribute-root");
+        var stamp = new SpaceStamp(new(17, 1024, 0), 0, 0, FileAttributes.Directory | FileAttributes.Hidden, 1);
+        SpaceEntry[] entries =
+        [
+            new(root, -1, stamp, 0, 0, 0),
+            new("attribute-hidden.txt", 0, stamp with { Identity = new(17, 1025, 0), Attributes = FileAttributes.Hidden }, 0, 0, 0),
+            new("attribute-system.txt", 0, stamp with { Identity = new(17, 1026, 0), Attributes = FileAttributes.System }, 0, 0, 0),
+            new("attribute-visible.txt", 0, stamp with { Identity = new(17, 1027, 0), Attributes = FileAttributes.Normal }, 0, 0, 0)
+        ];
+        using var snapshot = new SpaceSnapshot(root, entries, 3, 1, null, new Dictionary<SpaceIssueKind, int>(), [], TimeSpan.Zero, false);
+        var store = new IndexCatalog(Path.Join(temporary, "cache")).ForRoot(root);
+        store.ReplaceLive(snapshot.Metadata, entries.Length, entries, default, null);
+
+        foreach (var sort in new[] { SearchSort.Name, SearchSort.Size })
+        {
+            var request = new SearchRequest { Text = "attribute", ShowHidden = true, Sort = sort };
+            var page = IndexedFileSearch.Query([store], request, default);
+            Assert.Equal(4, page.Total);
+            Assert.All(page.Items, file => Assert.Equal(file.Name != "attribute-visible.txt", file.IsHiddenOrSystem));
+        }
+    }
+
+    [Fact]
     public void CachedShortTermsMergeReplacedAndNewRowsAfterJournalChangesAndReopen()
     {
         string root = Directory.CreateDirectory(Path.Join(temporary, "source")).FullName;
         string a = Directory.CreateDirectory(Path.Join(root, "A")).FullName;
         string b = Directory.CreateDirectory(Path.Join(root, "B")).FullName;
         string old = Path.Join(a, "node.txt"), other = Path.Join(b, "node.txt");
+        string first = Path.Join(b, "Node-0.txt"), last = Path.Join(b, "node-Z.txt");
         File.WriteAllText(old, "");
         File.WriteAllText(other, "");
+        File.WriteAllText(first, "");
+        File.WriteAllText(last, "");
         var catalog = new IndexCatalog(Path.Join(temporary, "cache"));
         var store = catalog.ForRoot(root);
         using var initial = new SpaceScanner().Scan(root, null, default);
         var info = store.ReplaceLive(initial.Metadata, initial.Entries.Count, initial.Entries, default, null);
         var options = new SearchRequest { ShowHidden = false, PinyinSearch = true };
-        Assert.Equal(2, IndexedFileSearch.Query([store], options with { Text = "no" }, default).Total);
+        Assert.Equal(4, IndexedFileSearch.Query([store], options with { Text = "no" }, default).Total);
         string moved = Path.Join(a, "成本.txt"), added = Path.Join(a, "Node-A.txt");
         File.Move(old, moved);
         File.WriteAllText(added, "");
@@ -137,13 +197,16 @@ public sealed class CompactQueryTests : IDisposable
             {
                 var request = options with { Text = term };
                 var matches = SearchRules.Compile(request);
-                var expected = new[] { added, moved }.Select(p => new SearchFile(p, false, 0, null))
+                var expected = new[] { first, added, last, moved }.Select(p => new SearchFile(p, false, 0, null))
                     .Where(matches.Matches).Order(IndexedFileSearch.Order(request)).Select(f => f.FullPath).ToArray();
-                var result = IndexedFileSearch.Query([reader], request, default);
-                Assert.Equal(expected.Length, result.Total);
-                Assert.Equal(expected, result.Items.Select(f => f.FullPath));
+                foreach (var (offset, size) in new[] { (0, 200), (0, 0), (0, 1), (1, 1), (3, 1) })
+                {
+                    var result = IndexedFileSearch.Query([reader], request with { Offset = offset, PageSize = size }, default);
+                    Assert.Equal(expected.Length, result.Total);
+                    Assert.Equal(expected.Skip(offset).Take(size), result.Items.Select(f => f.FullPath));
+                }
             }
-            Assert.Equal(2, IndexedFileSearch.Query([reader], options with { Text = "no", ShowHidden = true }, default).Total);
+            Assert.Equal(4, IndexedFileSearch.Query([reader], options with { Text = "no", ShowHidden = true }, default).Total);
         }
     }
 

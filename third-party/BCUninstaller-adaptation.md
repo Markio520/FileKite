@@ -14,6 +14,7 @@
 - 通过独立 `FileAssistant.CleanupHost` 进程调用注册表软件发现、正常卸载及 IJunkCreator 残留识别，不打开 BCU 主界面，不调用会弹出旧错误框的 JunkManager，也不调用其候选项的 Delete 方法。
 - 文件/注册表清理、占用进程识别、IPC、备份与身份复查由本项目实现。只接受明确的操作类型；软件卸载重新读取登记并校验，不运行请求中直接传入的命令。
 - 正常 MSI 卸载使用已核实产品 GUID 与系统 msiexec `/x /norestart`；其他软件保留自身卸载向导。保护项不能操作，退出码和登记仍存在的情况明确反馈。
+- 可直接从安装目录启动、采用标准参数的 NSIS 卸载器沿用 BCU 的临时副本方式。纸鸢为每次操作创建独立临时目录，以原目录作为 `_?=`，等待真实卸载进程并再次核对登记。自定义参数及其他类型沿用经核对的厂商命令。
 - 因 BCU 的扫描器及资源访问使用反射，本阶段关闭应用 Release 裁剪，保留依赖图；正式分发时再做专门体积与签名验收。
 
 TaskScheduler 的对应源码为 [固定提交](https://github.com/dahall/TaskScheduler/tree/8f4803cf060b35f8299db26b45bfd6ff0f599c3c)，[MIT 原文](https://github.com/dahall/TaskScheduler/blob/8f4803cf060b35f8299db26b45bfd6ff0f599c3c/license.md) 已保存到 `licenses/TaskScheduler-2.12.2-LICENSE.txt`。System.Management 及运行时相关许可/notice 保存于同目录。

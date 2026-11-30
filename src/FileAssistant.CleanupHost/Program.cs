@@ -49,7 +49,7 @@ internal static class Program
         {
             try
             {
-                var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), FileAssistant.Core.AppProfile.Name, "Logs");
+                var directory = Path.Combine(FileAssistant.Core.AppProfile.Directory, "Logs");
                 Directory.CreateDirectory(directory);
                 File.AppendAllText(Path.Combine(directory, "cleanup-errors.log"), DateTimeOffset.Now.ToString("O") + "\n" + error + "\n");
             }
@@ -74,6 +74,8 @@ internal static class Program
             CleanupOperation.ListSoftware => new BcuSoftwareEngine().List(progress, token),
             CleanupOperation.UninstallSoftware => new BcuSoftwareEngine().Uninstall(request.Software ?? throw new IOException("未选择软件。"), request.QuietUninstall, progress, token),
             CleanupOperation.ScanResidue => new BcuSoftwareEngine().ScanResidue(request.Software ?? throw new IOException("未选择软件。"), progress, token),
+            CleanupOperation.PlanDirectUninstall => new BcuSoftwareEngine().PlanDirectUninstall(request.Software ?? throw new IOException("未选择软件。"), progress, token),
+            CleanupOperation.RunDirectUninstall => new BcuSoftwareEngine().RunDirectUninstall(request, progress, token),
             CleanupOperation.RemoveResidue => RegistryCleanup.Remove(request.Residues, request.Method, progress, token, request.BackupRegistry),
             CleanupOperation.PlanFiles => new() { Plan = new FileCleanupEngine().Plan(request.Paths, progress, token) },
             CleanupOperation.RunFiles => new() { Results = new FileCleanupEngine().Run(request.Plan ?? throw new IOException("请先检查清单。"), request.Method, progress, token) },

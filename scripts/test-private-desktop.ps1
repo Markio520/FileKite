@@ -5,7 +5,9 @@ param(
     [ValidateRange(5, 900)][int]$TimeoutSeconds = 180,
     [switch]$SmokeApp,
     [switch]$SmokeBackgroundActivation,
-    [string]$SilentDropPath
+    [string]$SilentDropPath,
+    [ValidateSet('None','Tray','Launcher')][string]$MeasureWave = 'None',
+    [string[]]$ExplorerPaths = @()
 )
 $ErrorActionPreference = 'Stop'
 $exePath = (Resolve-Path -LiteralPath $Program).Path
@@ -57,7 +59,71 @@ public static class FileAssistantTestDesktop {
         }
         return result.Append('\\', slashes * 2).Append('"').ToString();
     }
-    public static string Run(string file,string[] args,int seconds,bool smoke,bool background,string dropPath) {
+    [StructLayout(LayoutKind.Sequential)] struct Memory {
+        public uint size, faults;
+        public UIntPtr peakWorking, working, pagedPeak, paged, nonPagedPeak, nonPaged, pagefile, peakPagefile, committed, privateWorking, shared;
+    }
+    [DllImport("psapi.dll",SetLastError=true)] static extern bool GetProcessMemoryInfo(IntPtr process,ref Memory data,uint size);
+    static void Sample(IntPtr process,string state,List<string> log) {
+        var m=new Memory(); m.size=(uint)Marshal.SizeOf(typeof(Memory));
+        if(!GetProcessMemoryInfo(process,ref m,m.size) || m.privateWorking==UIntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+        log.Add("memory,"+state+","+m.privateWorking.ToUInt64()+","+m.working.ToUInt64()+","+m.committed.ToUInt64());
+    }
+    static IntPtr FindWaveWindow(IntPtr desktop,int pid,bool floating) {
+        IntPtr found=IntPtr.Zero;
+        EnumDesktopWindows(desktop,(hwnd,data)=>{
+            int id; GetWindowThreadProcessId(hwnd,out id); if(id!=pid) return true;
+            var title=new StringBuilder(256); GetWindowText(hwnd,title,title.Capacity);
+            if(floating ? title.ToString().Contains("\u60ac\u6d6e\u641c\u7d22") : title.ToString().Contains("FileKite")) {found=hwnd;return false;}
+            return true;
+        },IntPtr.Zero);
+        return found;
+    }
+    static void WaveMeasurement(IntPtr desk,ProcessInfo pi,string mode,string desktop,string file,string[] paths,List<string> log) {
+        Thread.Sleep(9500);
+        var main=FindWaveWindow(desk,pi.id,false);
+        if(main==IntPtr.Zero || IsWindowVisible(main) || FindWaveWindow(desk,pi.id,true)!=IntPtr.Zero)
+            throw new InvalidOperationException("Expected hidden main window and no floating HWND on private desktop.");
+        Sample(pi.process,"unawakened",log);
+        if(mode=="Launcher") {
+            PostMessage(main,0x0312,(IntPtr)102,IntPtr.Zero);
+            var timer=Stopwatch.StartNew(); IntPtr window=IntPtr.Zero;
+            while(timer.Elapsed.TotalSeconds<12 && (window==IntPtr.Zero || !IsWindowVisible(window))) {
+                Thread.Sleep(100); window=FindWaveWindow(desk,pi.id,true);
+            }
+            if(window==IntPtr.Zero || !IsWindowVisible(window) || IsWindowVisible(main)) throw new InvalidOperationException("Floating hotkey failed.");
+            Thread.Sleep(4000); Sample(pi.process,"searching",log);
+            PostMessage(window,0x0010,IntPtr.Zero,IntPtr.Zero);
+            Thread.Sleep(500);
+            if(IsWindowVisible(window)) throw new InvalidOperationException("Floating window did not hide.");
+            Thread.Sleep(22500);
+            if(FindWaveWindow(desk,pi.id,true)!=IntPtr.Zero) throw new InvalidOperationException("Floating HWND remained allocated after retention.");
+            Sample(pi.process,"reclaimed",log);
+        }
+        if(paths!=null && paths.Length>0) {
+            var workers=new List<ProcessInfo>();
+            try {
+                foreach(string path in paths) {
+                    var start=new Startup{size=Marshal.SizeOf(typeof(Startup)),desktop=desktop};
+                    ProcessInfo worker;
+                    if(!CreateProcess(file,new StringBuilder(Quote(file)+" --filekite stage "+Quote(path)),IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,System.IO.Path.GetDirectoryName(file),ref start,out worker))
+                        throw new Win32Exception(Marshal.GetLastWin32Error());
+                    workers.Add(worker);
+                }
+                foreach(var worker in workers) {
+                    int code;
+                    if(WaitForSingleObject(worker.process,15000)!=0 || !GetExitCodeProcess(worker.process,out code) || code!=0)
+                        throw new InvalidOperationException("An Explorer activation process failed.");
+                }
+                Thread.Sleep(2000); log.Add("Explorer processes returned successfully,"+workers.Count);
+            }
+            finally {foreach(var worker in workers) { CloseHandle(worker.thread); CloseHandle(worker.process); }}
+        }
+        if(!PostMessage(main,0x0010,IntPtr.Zero,IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        int exit;
+        if(WaitForSingleObject(pi.process,15000)!=0 || !GetExitCodeProcess(pi.process,out exit) || exit!=0) throw new InvalidOperationException("Normal private desktop shutdown failed.");
+    }
+    public static string Run(string file,string[] args,int seconds,bool smoke,bool background,string dropPath,string measure,string[] explorerPaths) {
         var log = new List<string>();
         string name = "FileAssistant-Test-" + Guid.NewGuid().ToString("N");
         IntPtr desk = CreateDesktop(name,IntPtr.Zero,IntPtr.Zero,0,0x1FF,IntPtr.Zero);
@@ -68,9 +134,13 @@ public static class FileAssistantTestDesktop {
             var si = new Startup { size=Marshal.SizeOf(typeof(Startup)), desktop=@"WinSta0\"+name };
             var cmd = new StringBuilder(Quote(file));
             foreach (var arg in args) cmd.Append(" ").Append(Quote(arg));
-            if (background) cmd.Append(" --background");
+            if (background || measure!="None") cmd.Append(" --background");
             if(!CreateProcess(file,cmd,IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,System.IO.Path.GetDirectoryName(file),ref si,out pi))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
+            if(measure!="None") {
+                WaveMeasurement(desk,pi,measure,si.desktop,file,explorerPaths,log);
+                return string.Join(Environment.NewLine,log);
+            }
             var timer=Stopwatch.StartNew(); bool closed=false; double firstVisible=-1; IntPtr main=IntPtr.Zero;
             while (WaitForSingleObject(pi.process,160)==258) {
                 if (timer.Elapsed.TotalSeconds>seconds) throw new TimeoutException("Private desktop process did not complete: "+pi.id);
@@ -139,7 +209,7 @@ public static class FileAssistantTestDesktop {
 }
 '@
     }
-    [FileAssistantTestDesktop]::Run($exePath,$AppArguments,$TimeoutSeconds,$SmokeApp.IsPresent,$SmokeBackgroundActivation.IsPresent,$SilentDropPath)
+    [FileAssistantTestDesktop]::Run($exePath,$AppArguments,$TimeoutSeconds,$SmokeApp.IsPresent,$SmokeBackgroundActivation.IsPresent,$SilentDropPath,$MeasureWave,$ExplorerPaths)
 } finally {
     $env:FILEASSISTANT_PROFILE_DIRECTORY = $oldProfile
 }

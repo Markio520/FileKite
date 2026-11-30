@@ -18,7 +18,7 @@ public enum MediaPlayback { Play, Muted, Paused }
 public enum ShortcutAction { ToggleWindow, GlobalSearch, QuickLook, Compare, Filter, Refresh, Settings }
 
 public sealed record ShortcutBindings(
-    string ToggleWindow = "Alt+Space", string GlobalSearch = "Ctrl+Shift+F",
+    string ToggleWindow = "Ctrl+Shift+F", string GlobalSearch = "Alt+Space",
     string QuickLook = "Space", string Compare = "Alt+C", string Filter = "Ctrl+F",
     string Refresh = "F5", string Settings = "Ctrl+,")
 {
@@ -69,6 +69,8 @@ public sealed record AppSettings
     public bool Animations { get; init; } = true;
     public ShortcutBindings Shortcuts { get; init; } = new();
     public DropDestination DropTarget { get; init; }
+    public Features.Launcher.LauncherFilter LauncherDefault { get; init; }
+    public bool ExplorerMenu { get; init; }
 
     public OutputLocation OutputLocation { get; init; }
     public string OutputFolder { get; init; } = "";
@@ -96,5 +98,6 @@ public sealed record AppSettings
     public string FfmpegPath { get; init; } = "";
     public string OfficePath { get; init; } = "";
     public int BackupRetentionDays { get; init; } = 30;
-    public bool CheckUpdatesAtStartup { get; init; }
+    public bool CheckUpdatesAtStartup { get; init; } = true;
+    public string SkippedUpdateVersion { get; init; } = "";
 }

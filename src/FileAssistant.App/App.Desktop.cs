@@ -11,8 +11,7 @@ namespace FileAssistant.App;
 public partial class App
 {
     private static bool BackgroundLaunch => Environment.GetCommandLineArgs().Contains("--background", StringComparer.OrdinalIgnoreCase);
-    private static string[] LaunchPaths() => Environment.GetCommandLineArgs().Skip(1).Where(path =>
-        Path.IsPathFullyQualified(path) && (File.Exists(path) || Directory.Exists(path))).ToArray();
+    private static string[] LaunchArguments() => Environment.GetCommandLineArgs().Skip(1).ToArray();
 
     internal static void ReportFailure(Exception error)
     {
@@ -46,18 +45,19 @@ public partial class App
         shell.Hotkey += action => DispatcherQueue.TryEnqueue(() =>
         {
             if (closing || decidingClose || SettingsDialog.IsRecordingShortcut) return;
-            if (action == ShortcutAction.ToggleWindow && Window.AppWindow.IsVisible && shell.TrayAvailable)
-                Window.AppWindow.Hide();
-            else
+            if (action == ShortcutAction.GlobalSearch)
             {
-                RestoreMain();
-                if (action == ShortcutAction.GlobalSearch) ((MainWindow)Window).WorkspacePage?.OpenGlobalSearch();
+                try { ToggleLauncher(); } catch (Exception error) { ReportFailure(error); }
             }
+            else if (action == ShortcutAction.ToggleWindow && Window.AppWindow.IsVisible && shell.TrayAvailable) Window.AppWindow.Hide();
+            else RestoreMain();
         });
         trayDrop = new(shell, ActivatePathsAsync);
         Preferences.PrepareChange = PrepareSettings;
         // Migrate the legacy Run value and refresh the path when an unpackaged build moves.
         try { DesktopShell.SetLoginStartup(Preferences.Current.StartAtLogin); } catch (Exception error) { ReportFailure(error); }
+        if (Preferences.Current.ExplorerMenu)
+            try { SetExplorerMenu(true); } catch (Exception error) { ReportFailure(error); }
         SyncShortcutIcons(Preferences.Current.AppIcon);
     }
 
@@ -93,9 +93,11 @@ public partial class App
         try
         {
             if (previous.StartAtLogin != next.StartAtLogin) DesktopShell.SetLoginStartup(next.StartAtLogin);
+            if (previous.ExplorerMenu != next.ExplorerMenu) SetExplorerMenu(next.ExplorerMenu);
         }
         catch
         {
+            if (previous.StartAtLogin != next.StartAtLogin) DesktopShell.SetLoginStartup(previous.StartAtLogin);
             if (previous.Shortcuts != next.Shortcuts) shell?.ChangeHotkeys(previous.Shortcuts);
             throw;
         }
@@ -261,13 +263,6 @@ public partial class App
     private async Task RunStartupMaintenanceAsync()
     {
         try { await SettingsOperations.PruneExpiredAsync(); } catch (Exception e) { ReportFailure(e); }
-        if (!Preferences.Current.CheckUpdatesAtStartup || lifetime.IsCancellationRequested) return;
-        try
-        {
-            var info = await SettingsOperations.QueryUpdateAsync();
-            if (info.UpdateAvailable && !closing) shell?.Notify(InterfaceText.Get("有可用更新", "Update available"), info.Message);
-        }
-        catch (Exception e) { ReportFailure(e); }
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int MessageBox(nint window, string text, string caption, uint buttons);

@@ -19,6 +19,7 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     public InstalledSoftware? SelectedSoftware { get; private set; }
     public string[] Paths { get; private set; } = [];
     public CleanupPlan? Plan { get; private set; }
+    public DirectUninstallPlan? DirectPlan { get; private set; }
     public CleanupResidue[] Residues { get; private set; } = [];
     public CleanupLock[] Locks { get; private set; } = [];
     public CleanupResult[] Results { get; private set; } = [];
@@ -34,6 +35,7 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     public CleanupMethod Method { get; private set; }
     public bool BackupRegistry { get; private set; } = true;
     private bool customMethod, newFileBatch;
+    private string[] lockPaths = [];
     private AppSettings? savedDefaults;
     public void ApplyDefaults(AppSettings? previous, AppSettings current)
     {
@@ -53,6 +55,8 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     }
     public bool SelectedIsInstalled => SelectedSoftware is { } selected && Software.Any(item => item.Id == selected.Id);
     public bool CanUninstall => !IsBusy && SelectedIsInstalled && SelectedSoftware?.CanUninstall == true;
+    public bool CanOpenUninstallWizard => CanUninstall && SelectedSoftware?.CanOpenUninstallWizard == true;
+    public bool CanDirectUninstall => !IsBusy && SelectedIsInstalled && SelectedSoftware?.CanDirectUninstall == true;
     public bool CanScanResidue => !IsBusy && SelectedSoftware is { IsProtected: false } && !SelectedIsInstalled;
     public bool CanRunFiles => !IsBusy && Plan?.Roots.Count > 0;
 
@@ -70,20 +74,27 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
         }
         Notify();
     }
-    public void BackToSoftware() { if (IsBusy) return; ShowResidues = false; Notify(); }
-    public void ClearSoftwareSelection() { if (IsBusy) return; SelectedSoftware = null; Notify(); }
+    public void BackToSoftware()
+    {
+        if (IsBusy) return;
+        ShowResidues = false; DirectPlan = null; Locks = []; lockPaths = [];
+        Message = SoftwareSelectionHint;
+        Notify();
+    }
+    public void ClearSoftwareSelection() { if (IsBusy) return; SelectedSoftware = null; DirectPlan = null; Locks = []; lockPaths = []; Notify(); }
     public void SelectSoftware(InstalledSoftware? software)
     {
         if (IsBusy || software is null || SelectedSoftware?.Id == software.Id) return;
         if (SelectedSoftware is not null) ResetBatchDefaults();
-        SelectedSoftware = software; Residues = []; Results = []; Warnings = []; ShowResidues = false;
+        SelectedSoftware = software; Residues = []; Results = []; Warnings = []; Locks = []; lockPaths = []; ShowResidues = false; DirectPlan = null;
         Message = SoftwareSelectionHint;
         Notify();
     }
     public string SoftwareSelectionHint => SelectedSoftware is not { } software ? "选择要卸载的软件。"
         : software.IsProtected ? "此软件受保护，不能在这里卸载。"
+        : software.CanDirectUninstall ? "双击核对自主卸载清单。"
         : software.CanUninstallQuietly ? "双击软件，确认后在后台卸载。"
-        : software.CanUninstall ? "此软件只提供卸载向导，可在右侧手动打开。" : "未找到可用的卸载程序。";
+        : software.CanUninstall ? "双击软件，确认后打开官方卸载向导。" : "未找到可用的卸载程序。";
     public void SetOptions(CleanupMethod method, bool elevated)
     {
         if (IsBusy || Method == method && Elevated == elevated) return;
@@ -93,7 +104,8 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     public void AddPaths(IEnumerable<string> paths, bool navigate = false)
     {
         if (IsBusy) { Message = "当前操作结束后再加入文件。"; Notify(); return; }
-        var combined = Paths.Concat(paths.Select(path => path.Trim().Trim('"')).Where(path => path.Length > 0)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var combined = Paths.Concat(paths.Select(path => path.Trim().Trim('"')).Where(path => path.Length > 0))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(501).ToArray();
         if (combined.Length > 500) { Message = "一次最多加入 500 个目标，请分批添加。"; Notify(); return; }
         if (newFileBatch && combined.Length > 0) { ResetBatchDefaults(); newFileBatch = false; }
         Paths = combined; Plan = null; Locks = []; Results = []; Warnings = []; FilesMode = true;
@@ -142,21 +154,23 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
         if (Paths.Length == 0) newFileBatch = true;
         Plan = null; Locks = []; Results = []; Warnings = []; Message = "已移出清单，磁盘文件未改变。"; Notify();
     }
-    public Task LoadSoftwareAsync() => Start(new(CleanupOperation.ListSoftware), false, "读取软件", response =>
+    public Task LoadSoftwareAsync(bool preserveResult = false) => Start(new(CleanupOperation.ListSoftware), false, "读取软件", response =>
     {
         Software = response.Software; HasLoaded = true;
         if (SelectedSoftware is { } selected && Software.FirstOrDefault(item => item.Id == selected.Id) is { } fresh)
-        { SelectedSoftware = fresh; Residues = []; ShowResidues = false; }
+        { SelectedSoftware = fresh; Residues = []; ShowResidues = false; DirectPlan = null; }
         Message = $"{Software.Length:N0} 个已登记软件 · 大小来自安装登记，可能不完整。";
-    });
+    }, preserveResult);
     public Task UninstallAsync(bool quiet = false)
     {
-        if (!CanUninstall || (quiet && SelectedSoftware?.CanUninstallQuietly != true)) return active;
-        return Start(new(CleanupOperation.UninstallSoftware) { Software = SelectedSoftware, QuietUninstall = quiet }, false, "卸载软件", response =>
+        if (!CanUninstall || (quiet ? SelectedSoftware?.CanUninstallQuietly != true : !CanOpenUninstallWizard)) return active;
+        var selected = SelectedSoftware!;
+        return Start(new(CleanupOperation.UninstallSoftware) { Software = selected, QuietUninstall = quiet }, false, "卸载软件", response =>
         {
+            if (response.SoftwareRegistrationRemoved || response.Results.Any(item => item.Status == CleanupStatus.Succeeded))
+                Software = Software.Where(item => item.Id != selected.Id).ToArray();
+            if (response.Results is [var result]) Message = result.Message;
             SoftwareChanged?.Invoke(this, EventArgs.Empty);
-            if (response.Results.Any(item => item.Status == CleanupStatus.Succeeded))
-                Software = Software.Where(item => item.Id != SelectedSoftware!.Id).ToArray();
         });
     }
     public Task ScanResidueAsync()
@@ -167,6 +181,43 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
             Residues = response.Residues; ShowResidues = true;
             Message = Residues.Length == 0 ? "未发现可供清理的残留；可查看详情了解跳过的范围。" : $"发现 {Residues.Length:N0} 项候选残留。逐项核对后选择，个人数据也可能包含在内。";
         });
+    }
+    public Task PlanDirectUninstallAsync()
+    {
+        if (!CanDirectUninstall) return active;
+        return Start(new(CleanupOperation.PlanDirectUninstall) { Software = SelectedSoftware }, false, "核对自主卸载", response =>
+        {
+            if (response.DirectPlan is not { } plan) return;
+            DirectPlan = plan;
+            Residues = response.Residues;
+            ShowResidues = true;
+            Message = $"安装目录：{plan.InstallPath}\n软件卸载登记将一并移除并备份。可勾选关联残留。";
+        });
+    }
+    public Task RunDirectUninstallAsync(CleanupResidue[] selected)
+    {
+        if (!CanDirectUninstall || !ShowResidues || DirectPlan is not { } plan || selected.Any(item => !Residues.Contains(item)))
+            return active;
+        var software = SelectedSoftware!;
+        bool elevated = Elevated || RequiresElevation(plan.Registration) || selected.Any(RequiresElevation);
+        DirectPlan = null;
+        ShowResidues = false;
+        return Start(new(CleanupOperation.RunDirectUninstall)
+        {
+            Software = software, DirectPlan = plan, Residues = selected, Method = Method
+        }, elevated, "自主卸载", response =>
+        {
+            if (response.SoftwareRegistrationRemoved)
+                Software = Software.Where(item => item.Id != software.Id).ToArray();
+            var incomplete = response.Results.Count(result => result.Status != CleanupStatus.Succeeded);
+            Message = response.SoftwareRegistrationRemoved
+                ? incomplete == 0 ? "安装目录和软件登记已移除。" : $"软件已移除，另有 {incomplete:N0} 项残留需要核对。"
+                : response.Results.FirstOrDefault(result => result.Status != CleanupStatus.Succeeded)?.Message ?? "软件登记仍在，请查看详情。";
+            SoftwareChanged?.Invoke(this, EventArgs.Empty);
+        });
+
+        static bool RequiresElevation(CleanupResidue residue) =>
+            residue.Path.StartsWith(@"HKEY_LOCAL_MACHINE\", StringComparison.OrdinalIgnoreCase);
     }
     public Task RemoveResidueAsync(CleanupResidue[] selected)
     {
@@ -209,22 +260,24 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     {
         if (selected.Length == 0 || selected.Any(item => !item.CanClose || !Locks.Contains(item))) return active;
         Plan = null;
-        return Start(new(CleanupOperation.CloseLocks) { Paths = Paths, Locks = selected, Terminate = terminate }, Elevated,
-            terminate ? "结束占用进程" : "关闭占用程序", _ => { Locks = []; });
+        var targets = lockPaths.Length > 0 ? lockPaths : Paths;
+        return Start(new(CleanupOperation.CloseLocks) { Paths = targets, Locks = selected, Terminate = terminate }, Elevated,
+            terminate ? "结束占用进程" : "关闭占用程序", _ => { Locks = []; lockPaths = []; });
     }
     public void Feedback(string message) { Message = message; Notify(); }
     public void Cancel() { cancellation?.Cancel(); Notify(); }
     public async Task StopAsync() { Cancel(); await active; }
-    private Task Start(CleanupRequest request, bool elevated, string name, Action<CleanupResponse> apply)
+    private Task Start(CleanupRequest request, bool elevated, string name, Action<CleanupResponse> apply, bool preserveResult = false)
     {
         if (IsBusy) return active;
-        return active = RunAsync(request, elevated, name, apply);
+        return active = RunAsync(request, elevated, name, apply, preserveResult);
     }
-    private async Task RunAsync(CleanupRequest request, bool elevated, string name, Action<CleanupResponse> apply)
+    private async Task RunAsync(CleanupRequest request, bool elevated, string name, Action<CleanupResponse> apply, bool preserveResult)
     {
         using var source = new CancellationTokenSource(); cancellation = source;
-        Results = []; Warnings = []; ProgressText = name; Message = "";
-        var batch = request.Operation is CleanupOperation.UninstallSoftware or CleanupOperation.RemoveResidue or CleanupOperation.RunFiles;
+        if (!preserveResult) { Results = []; Warnings = []; }
+        ProgressText = name; Message = "";
+        var batch = request.Operation is CleanupOperation.UninstallSoftware or CleanupOperation.RunDirectUninstall or CleanupOperation.RemoveResidue or CleanupOperation.RunFiles;
         var job = jobs.Start(Cancel, name, batch); Notify();
         try
         {
@@ -240,18 +293,21 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
             var response = await service.RunAsync(request, elevated, progress, source.Token);
             if (pendingPaths.Count > 0 && request.Operation == CleanupOperation.PlanFiles)
             { job.Complete("已忽略旧路径的检查结果。", [], false); return; }
-            Results = response.Results; Warnings = response.Warnings;
+            if (!preserveResult) { Results = response.Results; Warnings = response.Warnings; }
             if (response.Error.Length > 0) { Message = response.Error; job.Fail(Message); return; }
-            var removed = Results.SelectMany(item => item.RemovedPaths).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var removed = response.Results.SelectMany(item => item.RemovedPaths).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (removed.Length > 0) FilesRemoved?.Invoke(this, removed);
-            Message = response.Cancelled ? "操作已停止，请核对实际结果。" : Results.Length > 0
-                ? $"完成 {Results.Count(item => item.Status == CleanupStatus.Succeeded)} 项 · 需查看 {Results.Count(item => item.Status != CleanupStatus.Succeeded)} 项。" : "操作完成。";
+            Message = response.Cancelled ? "操作已停止，请核对实际结果。" : response.Results.Length > 0
+                ? $"完成 {response.Results.Count(item => item.Status == CleanupStatus.Succeeded)} 项 · 需查看 {response.Results.Count(item => item.Status != CleanupStatus.Succeeded)} 项。" : "操作完成。";
             if (!response.Cancelled) apply(response);
             var failedPaths = request.Operation == CleanupOperation.PlanFiles
                 ? response.Plan?.Issues.Select(item => item.Path).ToArray() ?? []
                 : request.Operation == CleanupOperation.RunFiles
                     ? Results.Where(item => item.Status is CleanupStatus.Failed or CleanupStatus.Partial).Select(item => item.Path)
-                        .Concat(request.Plan?.Issues.Select(item => item.Path) ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [];
+                        .Concat(request.Plan?.Issues.Select(item => item.Path) ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+                : request.Operation == CleanupOperation.RunDirectUninstall && request.DirectPlan?.InstallDirectory is { } install
+                    && Results.Any(item => item.Status is CleanupStatus.Failed or CleanupStatus.Partial && item.Path.Equals(install.Path, StringComparison.OrdinalIgnoreCase))
+                    ? [install.Path] : [];
             if (request.Operation == CleanupOperation.RunFiles && request.Plan is { Issues.Count: > 0 } reviewed)
             {
                 Warnings = [.. Warnings, .. reviewed.Issues.Select(item => item.Path + "：" + item.Message)];
@@ -266,6 +322,7 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
                     if (pendingPaths.Count == 0)
                     {
                         Locks = diagnosis.Locks;
+                        lockPaths = Locks.Length > 0 ? failedPaths : [];
                         Warnings = Warnings.Concat(diagnosis.Warnings).Concat(diagnosis.Error.Length > 0 ? new[] { diagnosis.Error } : []).ToArray();
                         if (Locks.Length > 0) Message += $"有 {Locks.Length} 个程序正在占用，保存工作后可关闭并重试。";
                     }
@@ -273,7 +330,10 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
                 catch (OperationCanceledException) { Message += "已停止查找占用，处理结果已保留。"; }
                 catch (Exception error) { Warnings = [.. Warnings, "无法查询占用：" + error.Message]; }
             }
-            job.Complete(Message, Results.Select(item => item.Path + "：" + item.Message).Concat(Warnings), response.Cancelled || Results.Any(item => item.Status == CleanupStatus.Cancelled));
+            var interrupted = response.Cancelled || response.Results.Any(item => item.Status == CleanupStatus.Cancelled ||
+                request.Operation is CleanupOperation.UninstallSoftware or CleanupOperation.RunDirectUninstall && item.Status != CleanupStatus.Succeeded);
+            job.Complete(Message, response.Results.Select(item => item.Path + "：" + item.Message)
+                .Concat(preserveResult ? response.Warnings : Warnings), interrupted);
         }
         catch (OperationCanceledException) { Message = "操作已停止，请核对实际结果。"; job.Complete(Message, [], true); }
         catch (Exception error) { Message = error.Message; job.Fail(Message); }
