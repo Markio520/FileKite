@@ -21,12 +21,7 @@
 
 <br />
 
-<!-- 根据 GitHub 当前深浅色主题自动切换对应配色截图 -->
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/workbench-organize-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/workbench-space-light.png" />
-  <img alt="纸鸢 FileKite 原生 WinUI 3 工作台实拍" src="assets/screenshots/workbench-space-light.png" width="100%" />
-</picture>
+<img alt="纸鸢 FileKite 暖白「沙白画廊」原生 WinUI 3 工作台实拍" src="assets/screenshots/workbench-space-light.png" width="100%" />
 
 </div>
 

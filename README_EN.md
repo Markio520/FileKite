@@ -21,12 +21,7 @@
 
 <br />
 
-<!-- Automatically adapts to GitHub's light or dark theme -->
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/workbench-organize-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/workbench-space-light.png" />
-  <img alt="FileKite Native WinUI 3 Workbench" src="assets/screenshots/workbench-space-light.png" width="100%" />
-</picture>
+<img alt="FileKite Warm Sand Gallery Native WinUI 3 Workbench" src="assets/screenshots/workbench-space-light.png" width="100%" />
 
 </div>
 
