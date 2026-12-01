@@ -15,7 +15,7 @@
 
 **简体中文** · [English](README_EN.md)
 
-### [⬇️ 立即下载免安装版 (v1.2.0)](https://github.com/Markio520/FileKite/releases/latest)
+### [⬇️ 立即下载免安装版 (v1.2.1)](https://github.com/Markio520/FileKite/releases/latest)
 
 [核心功能](#核心功能速览) · [为什么选它](#为什么选择-纸鸢--filekite) · [v1.2.0 亮点](#v120-更新亮点) · [常见问题](#常见问题) · [开发者构建](#开发者构建与源码结构)
 
@@ -83,9 +83,13 @@
 ## 快速上手（普通用户）
 
 无需安装 `.NET` 或配置环境，解压即用：
-1. 前往 [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest) 下载 `FileKite-v1.2.0-win-x64.zip`；
-2. **完整解压**压缩包到任意目录，直接双击 **`FileKite.exe`** 启动；
-3. 如需卸载，双击同目录的 **`卸载 FileKite.exe`** 即可自动清理开机自启、右键菜单与程序文件（可选清除本地配置与索引）。
+1. 前往 [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest) 下载 `FileKite-v1.2.1-win-x64.zip`。
+2. **完整解压**压缩包到全新的独立文件夹，双击 **`FileKite.exe`** 启动。
+3. 如需卸载，双击包内的 **`卸载 FileKite.exe`**。卸载器移除与清单一致的文件及已清空的包内目录，保留其他文件、用户创建的目录和卸载器本身。
+
+`app` 下按 `Runtime`（运行库和语言资源）、`Engines`（转换引擎）和 `Licenses`（第三方许可）分组。
+
+**v1.2.0 提醒**：旧随包卸载器会删除整个 `app` 子目录以及同目录的 `README.txt` 和 `LICENSE.txt`。如果这些位置混放了其他文件，请先停用旧卸载器并核对自己的文件。详见[发布提醒](CHANGELOG.md#v120---2026-11-30)。
 
 ---
 
@@ -125,7 +129,7 @@
 .\scripts\test.ps1
 
 # 5. 生成免安装便携发布包 (.zip，含 FileKite.exe 与 卸载 FileKite.exe)
-.\scripts\package-release.ps1 -Version 1.2.0 -Architecture x64
+.\scripts\package-release.ps1 -Version 1.2.1 -Architecture x64
 ```
 
 ### 项目结构

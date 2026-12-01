@@ -15,7 +15,7 @@
 
 [简体中文](README.md) · **English**
 
-### [⬇️ Download Portable (v1.2.0)](https://github.com/Markio520/FileKite/releases/latest)
+### [⬇️ Download Portable (v1.2.1)](https://github.com/Markio520/FileKite/releases/latest)
 
 [Features](#at-a-glance) · [Why FileKite](#why-filekite) · [What's New](#whats-new-in-v120) · [FAQ](#faq) · [Build from Source](#build--project-structure)
 
@@ -83,9 +83,13 @@ Managing files on Windows usually means juggling 5–6 disconnected utilities wi
 ## Quick Start (Users)
 
 No `.NET` installation or runtime setup required:
-1. Download `FileKite-v1.2.0-win-x64.zip` from [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest);
-2. **Extract the full zip** to any folder and double-click **`FileKite.exe`**;
-3. To uninstall cleanly at any time, run **`卸载 FileKite.exe`** in the same folder (removes startup entries, Explorer context menus, and app files, with an optional toggle for local user data).
+1. Download `FileKite-v1.2.1-win-x64.zip` from [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest).
+2. **Extract the full ZIP** into a new, dedicated folder and double-click **`FileKite.exe`**.
+3. To uninstall, run the supplied **`卸载 FileKite.exe`**. It removes matching package files and empty package folders. It keeps other files, user-created folders, and the uninstaller itself.
+
+`app` contains `Runtime` (application runtime and language resources), `Engines` (conversion engines), and `Licenses` (third-party licenses).
+
+**v1.2.0 notice:** The original uninstaller deletes the entire `app` folder and the adjacent `README.txt` and `LICENSE.txt`. If these locations contain other files, skip the original uninstaller and review your files first. See the [release notice](CHANGELOG.md#v120---2026-11-30).
 
 ---
 
@@ -125,7 +129,7 @@ On first build, the scripts automatically fetch and SHA-256-verify pinned `BCUni
 .\scripts\test.ps1
 
 # 5. Package the portable release zip (includes FileKite.exe & uninstaller)
-.\scripts\package-release.ps1 -Version 1.2.0 -Architecture x64
+.\scripts\package-release.ps1 -Version 1.2.1 -Architecture x64
 ```
 
 ### Repository Layout

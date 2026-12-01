@@ -65,7 +65,7 @@ internal static class WindowsFileLocks
                     var canClose = item.Process.Id > 4 && item.Process.Id != Environment.ProcessId && item.Type != 1000 &&
                         string.IsNullOrEmpty(item.ServiceName) && executable.Length > 0 &&
                         !CleanupPathPolicy.Within(executable, Environment.GetFolderPath(Environment.SpecialFolder.Windows)) &&
-                        !CleanupPathPolicy.Within(executable, AppContext.BaseDirectory);
+                        !CleanupPathPolicy.Within(executable, FileAssistant.Core.BundledLayout.AppDirectory);
                     result.Add(new(item.Process.Id, item.Process.StartTime, item.Name ?? item.Process.Id.ToString(), executable, canClose));
                 }
                 return new() { Locks = result.ToArray(), Warnings = warnings.ToArray() };

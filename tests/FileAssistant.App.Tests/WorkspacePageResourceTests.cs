@@ -543,13 +543,16 @@ public sealed class WorkspacePageResourceTests
         Assert.Contains("WorkspaceMotion.PlaySpinOnce(TitleSettingsIcon", workspacePageCs);
         Assert.Contains("SwitchAppearanceWithRippleAsync", workspacePageCs);
 
-        // v1.1 release metadata, update-check UX, and About repository/feedback links
+        // Release metadata, update-check UX, and About repository/feedback links
         var buildProps = File.ReadAllText(Path.Combine(dir!.FullName, "Directory.Build.props"));
         var appxManifest = File.ReadAllText(Path.Combine(appRoot, "Package.appxmanifest"));
         var settingsOpsCs = File.ReadAllText(Path.Combine(appRoot, "Features/Settings/SettingsOperations.cs"));
-        Assert.Contains("<Version>1.2.0</Version>", buildProps);
+        var version = System.Xml.Linq.XDocument.Parse(buildProps).Descendants("Version").Single().Value;
+        Assert.True(Version.TryParse(version, out var parsed) && parsed.Build >= 0 && parsed.Revision < 0);
+        Assert.Contains($"<AssemblyVersion>{version}.0</AssemblyVersion>", buildProps);
+        Assert.Contains($"<FileVersion>{version}.0</FileVersion>", buildProps);
         Assert.Contains("<Authors>Markio</Authors>", buildProps);
-        Assert.Contains("Version=\"1.2.0.0\"", appxManifest);
+        Assert.Contains($"Version=\"{version}.0\"", appxManifest);
         Assert.Contains("Publisher=\"CN=Markio\"", appxManifest);
         Assert.Contains("record UpdateCheckResult", settingsOpsCs);
         Assert.Contains("前往下载 ↗", aboutCs);

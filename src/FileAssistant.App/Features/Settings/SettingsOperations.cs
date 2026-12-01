@@ -59,7 +59,7 @@ internal static class SettingsOperations
         catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or DllNotFoundException or TypeInitializationException) { App.ReportFailure(e); }
         return string.Join(" · ", details);
     }
-    internal static string LicenseDirectory => Path.Combine(AppContext.BaseDirectory, "Licenses");
+    internal static string LicenseDirectory => Path.Combine(Core.BundledLayout.AppDirectory, "Licenses");
     internal static (long Items, int Ready, int Selected, bool Updating) GetIndexStatus() => App.Index?.GetStatus() ?? default;
     internal static IReadOnlyList<SpaceDrive> GetIndexDrives() => App.Index?.GetDrives() ?? [];
     internal static Task SynchronizeIndexAsync() => App.Index?.SynchronizeAsync(App.Stopping) ?? throw new InvalidOperationException("索引服务尚未就绪。");

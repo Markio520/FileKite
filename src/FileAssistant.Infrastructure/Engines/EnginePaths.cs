@@ -28,7 +28,7 @@ public sealed record EnginePaths(string BundledFfmpegExecutable, string CacheDir
     }
 
     public static EnginePaths Installed { get; } = new(
-        Path.Combine(AppContext.BaseDirectory, "Engines", "ffmpeg", "bin", "ffmpeg.exe"),
+        Path.Combine(FileAssistant.Core.BundledLayout.AppDirectory, "Engines", "ffmpeg", "bin", "ffmpeg.exe"),
         Path.Combine(FileAssistant.Core.AppProfile.Directory, "Previews"), ExtensionsDirectory);
     public static string ExtensionsDirectory => Path.Combine(FileAssistant.Core.AppProfile.Directory, "Engines");
 }

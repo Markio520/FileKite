@@ -27,7 +27,7 @@ internal static class CleanupPathPolicy
             new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable))
             throw new IOException("不能清理整个磁盘或此类型的位置。");
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        var app = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        var app = FileAssistant.Core.BundledLayout.AppDirectory;
         if (Within(full, windows) || Within(full, app) || Within(app, full))
             throw new IOException("此目标属于系统或当前应用，不能清理。");
         var special = new[] { Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.ProgramFiles,

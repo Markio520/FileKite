@@ -1,8 +1,10 @@
 ﻿param(
-    [string]$Version = '1.2.0',
+    [string]$Version = '1.2.1',
     [ValidateSet('x64', 'x86', 'ARM64')]
     [string]$Architecture = 'x64',
-    [string]$OutputZip = ''
+    [string]$OutputZip = '',
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*$')]
+    [string]$BuildBatch = ('portable-release-' + [Guid]::NewGuid().ToString('N'))
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,27 +14,31 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $OutputZip) {
     $OutputZip = Join-Path (Split-Path -Parent $repoRoot) "FileKite-v$Version-win-$Architecture.zip"
 }
+if (Test-Path -LiteralPath $OutputZip) { throw "Choose a new ZIP output path: $OutputZip" }
 
 Push-Location $repoRoot
 try {
     $rid = "win-$($Architecture.ToLowerInvariant())"
-    $cleanObj = Join-Path $repoRoot "src\FileAssistant.App\obj\shared-index\unpackaged"
-    $cleanBin = Join-Path $repoRoot "src\FileAssistant.App\bin\shared-index\unpackaged"
-    if (Test-Path -LiteralPath $cleanObj) { Remove-Item -LiteralPath $cleanObj -Recurse -Force }
-    if (Test-Path -LiteralPath $cleanBin) { Remove-Item -LiteralPath $cleanBin -Recurse -Force }
+    $stageRoot = Join-Path $repoRoot "artifacts\$BuildBatch\release-stage"
+    $appBuild = Join-Path $repoRoot 'src\FileAssistant.App'
+    foreach ($path in @($stageRoot, (Join-Path $appBuild "bin\$BuildBatch"), (Join-Path $appBuild "obj\$BuildBatch"))) {
+        if (Test-Path -LiteralPath $path) { throw "Packaging needs a fresh build batch: $path" }
+    }
 
     & $taskDotnet build 'src/FileAssistant.App/FileAssistant.App.csproj' `
         --configuration Release `
         --no-incremental `
         "-p:Platform=$Architecture" `
         "-p:Version=$Version" `
+        "-p:BaseOutputPath=bin/$BuildBatch/" `
+        "-p:BaseIntermediateOutputPath=obj/$BuildBatch/" `
         -p:WindowsPackageType=None `
         -p:SelfContained=true `
         -p:WindowsAppSDKSelfContained=true `
         --nologo
     if ($LASTEXITCODE -ne 0) { throw "Release build failed with exit code $LASTEXITCODE." }
 
-    $buildOut = Join-Path $repoRoot "src\FileAssistant.App\bin\shared-index\unpackaged\$Architecture\Release\net10.0-windows10.0.26100.0\$rid"
+    $buildOut = Join-Path $appBuild "bin\$BuildBatch\$Architecture\Release\net10.0-windows10.0.26100.0\$rid"
     if (-not (Test-Path -LiteralPath (Join-Path $buildOut 'FileAssistant.App.exe'))) {
         throw "Expected executable not found at $buildOut"
     }
@@ -41,23 +47,26 @@ try {
         throw "Self-contained FileAssistant.App.pri is missing or incomplete at $buildOut; WinUI themes would fail to load."
     }
 
-    $stageRoot = Join-Path $repoRoot "artifacts\release-stage"
-    if (Test-Path -LiteralPath $stageRoot) { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
     $pkgDir = Join-Path $stageRoot 'FileKite'
     $appDir = Join-Path $pkgDir 'app'
-    New-Item -ItemType Directory -Path $appDir -Force | Out-Null
+    $runtimeDir = Join-Path $appDir 'Runtime'
+    New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
 
-    & robocopy $buildOut $appDir /E /XF *.pdb *.gitkeep /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+    & robocopy $buildOut $runtimeDir /E /XD (Join-Path $buildOut 'Engines') (Join-Path $buildOut 'Licenses') /XF *.pdb *.gitkeep /NFL /NDL /NJH /NJS /NC /NS | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE." }
+    foreach ($group in 'Engines', 'Licenses') {
+        & robocopy (Join-Path $buildOut $group) (Join-Path $appDir $group) /E /XF *.pdb *.gitkeep /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "Could not copy $group (robocopy exit $LASTEXITCODE)." }
+    }
 
     Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $pkgDir 'LICENSE.txt')
     $readmeTxt = @"
 纸鸢 · FileKite v$Version (Windows $Architecture 免安装版)
 ======================================================
 
-1. 直接双击本目录下的「FileKite.exe」即可启动软件（无需安装运行库）。
-2. 请保持本目录与「app」子文件夹在同一位置，勿单独移出「FileKite.exe」。
-3. 如需卸载，直接双击本目录下的「卸载 FileKite.exe」，可自动清理开机自启、右键菜单与程序文件（可选清除本地配置与索引）。
+1. 请把压缩包完整解压到全新的独立文件夹，再双击「FileKite.exe」启动（无需安装运行库）。
+2. 「app」内按 Runtime（运行库与语言资源）、Engines（转换引擎）和 Licenses（第三方许可）分组，请保持文件夹结构。
+3. 如需卸载，双击「卸载 FileKite.exe」。卸载器移除与清单一致的文件和已经清空的包内目录。混放文件及其目录会保留。清除本地配置和索引需另行勾选。
 4. 所有文件索引、空间扫描、预览、批量整理、格式转换与卸载清理均在本机离线运行。
 5. 完整源代码与更新说明：https://github.com/Markio520/FileKite
    开源许可：Apache License 2.0（第三方组件声明见 app\Licenses\）
@@ -87,10 +96,10 @@ internal static class Program
     private static int Main(string[] args)
     {
         string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        string target = Path.Combine(baseDir, "app", "FileAssistant.App.exe");
+        string target = Path.Combine(baseDir, "app", "Runtime", "FileAssistant.App.exe");
         if (!File.Exists(target))
         {
-            MessageBox.Show("未找到主程序 app\\FileAssistant.App.exe，请确保已完整解压整个压缩包。", "纸鸢 · FileKite", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("未找到主程序 app\\Runtime\\FileAssistant.App.exe，请确保已完整解压整个压缩包。", "纸鸢 · FileKite", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
         StringBuilder sb = new StringBuilder();
@@ -114,6 +123,15 @@ internal static class Program
 
     # Compile lightweight native-icon uninstaller 卸载 FileKite.exe
     $uninstallerCs = Join-Path ([System.IO.Path]::GetTempPath()) ("FileKite-Uninstaller-" + [Guid]::NewGuid().ToString('N') + ".cs")
+    $inventoryPath = "$uninstallerCs.files"
+    $directoryPath = "$uninstallerCs.directories"
+    $inventory = foreach ($file in Get-ChildItem -LiteralPath $pkgDir -Recurse -File -Force | Sort-Object FullName) {
+        $relative = $file.FullName.Substring($pkgDir.Length + 1)
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash
+        "$hash`t$relative"
+    }
+    $directories = @(Get-ChildItem -LiteralPath $pkgDir -Recurse -Directory -Force |
+        ForEach-Object { $_.FullName.Substring($pkgDir.Length + 1) } | Sort-Object)
     $uninstallerSource = @"
 using System;
 using System.Collections.Generic;
@@ -146,12 +164,17 @@ internal static class UninstallerProgram
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
-        string appDir = Path.Combine(baseDir, "app");
-        string launcherPath = Path.Combine(baseDir, "FileKite.exe");
+        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
         string selfPath = Assembly.GetExecutingAssembly().Location;
+        Dictionary<string, string> inventory;
+        try { inventory = PortablePackageFiles.ReadInventory(); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "卸载 纸鸢 · FileKite", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return 1;
+        }
 
-        if (!Directory.Exists(appDir) && !File.Exists(launcherPath))
+        if (!PortablePackageFiles.HasKnownProgram(baseDir, inventory))
         {
             MessageBox.Show(
                 "当前目录未发现纸鸢 · FileKite 程序文件，已取消卸载以避免误删其他文件。",
@@ -192,7 +215,7 @@ internal static class UninstallerProgram
                 Text = "将自动执行以下清理：\n" +
                        "• 停止当前目录正在运行的 FileKite 进程\n" +
                        "• 移除开机自启项与资源管理器右键菜单\n" +
-                       "• 删除当前目录下的 FileKite 程序文件（不影响其他文件）",
+                       "• 移除核验通过的文件和已经清空的包内目录",
                 ForeColor = Color.FromArgb(92, 98, 106),
                 Location = new Point(24, 58),
                 Size = new Size(412, 90)
@@ -244,7 +267,7 @@ internal static class UninstallerProgram
         var errors = new List<string>();
 
         // 1. Stop running FileKite processes from this installation directory
-        StopProcessesIn(baseDir);
+        StopProcessesIn(baseDir, inventory);
 
         // 2. Remove login startup registry entries
         try
@@ -283,31 +306,26 @@ internal static class UninstallerProgram
         // 4. Optionally remove local user profile, index and cache
         if (removeProfile && Directory.Exists(profileDir))
         {
-            try { Directory.Delete(profileDir, true); }
+            try
+            {
+                string profile = Path.GetFullPath(profileDir).TrimEnd('\\') + "\\";
+                string package = Path.GetFullPath(baseDir).TrimEnd('\\') + "\\";
+                if (profile.StartsWith(package, StringComparison.OrdinalIgnoreCase) || package.StartsWith(profile, StringComparison.OrdinalIgnoreCase))
+                    errors.Add("本地资料位置与解压目录重叠，已保留本地资料。");
+                else Directory.Delete(profileDir, true);
+            }
             catch (Exception ex) { errors.Add("用户数据清理失败：" + ex.Message); }
         }
 
-        // 5. Remove FileKite program files only (never blindly delete unrelated files in baseDir)
-        string[] knownFiles = { "FileKite.exe", "README.txt", "LICENSE.txt" };
-        foreach (string name in knownFiles)
-        {
-            string p = Path.Combine(baseDir, name);
-            if (File.Exists(p))
-            {
-                try { File.Delete(p); }
-                catch (Exception ex) { errors.Add("删除 " + name + " 失败：" + ex.Message); }
-            }
-        }
-        if (Directory.Exists(appDir))
-        {
-            try { Directory.Delete(appDir, true); }
-            catch (Exception ex) { errors.Add("删除 app 目录失败：" + ex.Message); }
-        }
+        var retained = PortablePackageFiles.Remove(baseDir, inventory, errors);
+        string result = "已处理核验通过的 FileKite 文件和空目录。卸载器及最外层解压目录可在核对后手动移除。";
+        if (retained.Count > 0)
+            result += "\n\n已保留 " + retained.Count + " 个路径。文件内容有更改，或路径含联接、符号链接等重解析点。";
 
         if (errors.Count > 0)
         {
             MessageBox.Show(
-                "部分项目未能自动移除：\n\n" + string.Join("\n", errors),
+                result + "\n\n部分项目未能自动移除：\n" + string.Join("\n", errors),
                 "卸载 纸鸢 · FileKite",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
@@ -315,38 +333,23 @@ internal static class UninstallerProgram
         else
         {
             MessageBox.Show(
-                "纸鸢 · FileKite 已卸载完成。",
+                result,
                 "卸载 纸鸢 · FileKite",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         }
 
-        // 6. Schedule self-removal of this uninstaller executable and remove baseDir if now empty
-        try
-        {
-            string cmd = string.Format(
-                "/c ping 127.0.0.1 -n 2 >nul & del /f /q \"{0}\" & rmdir \"{1}\" 2>nul",
-                selfPath, baseDir);
-            var psi = new ProcessStartInfo("cmd.exe", cmd)
-            {
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                UseShellExecute = false
-            };
-            Process.Start(psi);
-        }
-        catch { }
-
-        return 0;
+        return errors.Count == 0 ? 0 : 1;
     }
 
-    private static void StopProcessesIn(string rootDir)
+    private static void StopProcessesIn(string rootDir, Dictionary<string, string> inventory)
     {
-        string prefix = rootDir.TrimEnd('\\') + "\\";
         string[] names = { "FileAssistant.App", "FileAssistant.SpaceScan", "FileAssistant.CleanupHost", "FileKite" };
         int selfPid = Process.GetCurrentProcess().Id;
         foreach (string name in names)
         {
+            string relative = (name == "FileKite" ? "" : "app\\Runtime\\") + name + ".exe";
+            string expected = Path.Combine(rootDir, relative);
             foreach (var proc in Process.GetProcessesByName(name))
             {
                 try
@@ -354,7 +357,8 @@ internal static class UninstallerProgram
                     if (proc.Id == selfPid) continue;
                     string path = null;
                     try { path = proc.MainModule.FileName; } catch { }
-                    if (path == null || !path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.Equals(path, expected, StringComparison.OrdinalIgnoreCase) ||
+                        !PortablePackageFiles.Matches(rootDir, relative, inventory)) continue;
                     if (proc.CloseMainWindow())
                         proc.WaitForExit(2500);
                     if (!proc.HasExited)
@@ -371,12 +375,16 @@ internal static class UninstallerProgram
     }
 }
 "@
-    [System.IO.File]::WriteAllText($uninstallerCs, $uninstallerSource, [System.Text.Encoding]::UTF8)
-    & $csc /nologo /optimize+ /target:winexe "/win32icon:$iconPath" "/out:$(Join-Path $pkgDir '卸载 FileKite.exe')" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll $uninstallerCs
-    Remove-Item -LiteralPath $uninstallerCs -Force -ErrorAction SilentlyContinue
-    if ($LASTEXITCODE -ne 0) { throw "Failed to compile uninstaller 卸载 FileKite.exe" }
+    try {
+        [System.IO.File]::WriteAllText($uninstallerCs, $uninstallerSource, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllLines($inventoryPath, [string[]]$inventory, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllLines($directoryPath, [string[]]$directories, [System.Text.Encoding]::UTF8)
+        & $csc /nologo /optimize+ /target:winexe "/win32icon:$iconPath" "/out:$(Join-Path $pkgDir '卸载 FileKite.exe')" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/resource:$inventoryPath,FileKite.PortableFiles" "/resource:$directoryPath,FileKite.PortableDirectories" $uninstallerCs (Join-Path $PSScriptRoot 'PortablePackageFiles.cs')
+        if ($LASTEXITCODE -ne 0) { throw "Failed to compile uninstaller 卸载 FileKite.exe" }
+    } finally {
+        Remove-Item -LiteralPath $uninstallerCs, $inventoryPath, $directoryPath -Force -ErrorAction SilentlyContinue
+    }
 
-    if (Test-Path -LiteralPath $OutputZip) { Remove-Item -LiteralPath $OutputZip -Force }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::CreateFromDirectory($stageRoot, $OutputZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 

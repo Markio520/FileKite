@@ -32,7 +32,7 @@ public sealed class DuplicatePathPolicy
         ..new[] { Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles,
             Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData }
             .Select(Environment.GetFolderPath).Where(p => p.Length > 0),
-        Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)
+        FileAssistant.Core.BundledLayout.AppDirectory
     ];
 
     private static readonly string UserProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

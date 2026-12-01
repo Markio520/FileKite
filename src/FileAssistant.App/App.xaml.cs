@@ -305,7 +305,7 @@ public partial class App : Application
         Naming.PathsChanged += SynchronizePathChanges;
         Copy.PathsChanged += SynchronizePathChanges;
         Space = new(scanner, new Infrastructure.Windows.WindowsSpaceRecycler(() => WindowHandle),
-            new Infrastructure.Windows.WindowsFileInteraction(), Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), preferences: () => Preferences.Current);
+            new Infrastructure.Windows.WindowsFileInteraction(), Core.BundledLayout.AppDirectory, preferences: () => Preferences.Current);
         Naming.FilesRemoved += SynchronizeRemovedPaths;
         Space.FilesRemoved += SynchronizeRemovedPaths;
         duplicatesRemoved += SynchronizeRemovedPaths;

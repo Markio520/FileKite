@@ -82,7 +82,7 @@ public sealed class WindowsSpaceRecycler(Func<nint>? getOwner = null) : ISpaceRe
             Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar)
                 .Any(name => name.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase)))
             throw new IOException("此路径不支持移入回收站。");
-        var running = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        var running = FileAssistant.Core.BundledLayout.AppDirectory;
         if (CopyPlanner.Within(path, running) || CopyPlanner.Within(running, path))
             throw new IOException("此项目属于当前运行的应用，或包含当前运行目录。");
         return root;

@@ -141,7 +141,7 @@ public sealed partial class SettingsDialog
     {
         var open = ActionButton(license + " ↗", async () =>
         {
-            var file = pattern is null ? Path.Combine(AppContext.BaseDirectory, "Engines", "ffmpeg", "LICENSE.txt") :
+            var file = pattern is null ? Path.Combine(Core.BundledLayout.AppDirectory, "Engines", "ffmpeg", "LICENSE.txt") :
                 Directory.EnumerateFiles(SettingsOperations.LicenseDirectory, pattern).FirstOrDefault();
             if (file is null || !File.Exists(file)) throw new FileNotFoundException(T("此构建中未找到相应的许可文件。", "The license file is missing from this build."));
             if (!await Launcher.LaunchFileAsync(await StorageFile.GetFileFromPathAsync(file)))
