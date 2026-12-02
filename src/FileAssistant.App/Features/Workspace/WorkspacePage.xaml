@@ -258,6 +258,16 @@
                         <Border Width="1" Height="14" Background="{ThemeResource WorkspaceBorderBrush}" Margin="3,0" VerticalAlignment="Center" />
                     </StackPanel>
 
+                    <Button x:Name="TitleMemoryReleaseButton" Style="{StaticResource TitleBarChromeIconStyle}" Click="TitleMemoryRelease_Click"
+                        controls:WorkspaceLocalization.Name="结束分析并释放内存" controls:WorkspaceLocalization.Tip="结束分析并释放内存">
+                        <Viewbox x:Name="TitleMemoryReleaseIcon" Width="15" Height="15" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="M 15.5,3.5 L 12.2,9.8 M 7.5,9.5 L 17.5,9.5 L 19.5,20.5 L 5.5,20.5 Z M 6.6,15.5 L 18.4,15.5"
+                                      Stroke="{ThemeResource WorkspaceTextBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+
                     <ToggleButton x:Name="TitlePinButton" Style="{StaticResource TitleBarChromeToggleStyle}" Click="TitlePin_Click"
                         controls:WorkspaceLocalization.Name="固定窗口（置顶显示）" controls:WorkspaceLocalization.Tip="固定窗口（置顶显示）">
                         <FontIcon x:Name="TitlePinIcon" Glyph="&#xE718;" FontSize="14" />
@@ -269,7 +279,21 @@
                     </Button>
 
                     <Button x:Name="TitleAppearanceButton" Style="{StaticResource TitleBarChromeIconStyle}" Click="TitleAppearance_Click" controls:WorkspaceLocalization.Name="切换浅色或深色" controls:WorkspaceLocalization.Tip="切换浅色或深色">
-                        <FontIcon x:Name="TitleAppearanceIcon" Glyph="&#xE706;" FontSize="14" />
+                        <Grid x:Name="TitleAppearanceIcon" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Viewbox x:Name="SunVectorIcon" Width="15" Height="15">
+                                <Canvas Width="24" Height="24">
+                                    <Ellipse Canvas.Left="8" Canvas.Top="8" Width="8" Height="8" Stroke="{ThemeResource WorkspaceTextBrush}" StrokeThickness="2" />
+                                    <Path Data="M 12,2 L 12,4 M 12,20 L 12,22 M 4.93,4.93 L 6.34,6.34 M 17.66,17.66 L 19.07,19.07 M 2,12 L 4,12 M 20,12 L 22,12 M 6.34,17.66 L 4.93,19.07 M 19.07,4.93 L 17.66,6.34"
+                                          Stroke="{ThemeResource WorkspaceTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                </Canvas>
+                            </Viewbox>
+                            <Viewbox x:Name="MoonVectorIcon" Width="15" Height="15" Visibility="Collapsed">
+                                <Canvas Width="24" Height="24">
+                                    <Path Data="M 21,12.79 A 9,9 0 1 1 11.21,3 A 7,7 0 0 0 21,12.79 Z"
+                                          Stroke="{ThemeResource WorkspaceTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                </Canvas>
+                            </Viewbox>
+                        </Grid>
                     </Button>
 
                     <Button x:Name="TitleSettingsButton" Style="{StaticResource TitleBarChromeIconStyle}" Click="Settings_Click" controls:WorkspaceLocalization.Name="设置与引擎管理" controls:WorkspaceLocalization.Tip="设置与引擎管理">

@@ -77,24 +77,27 @@ public sealed record SpaceReviewRow(int Id, string Path, string Kind, string Siz
 
 internal static class SpaceLabels
 {
-    public static string Size(long bytes) => bytes < 0 ? "未知" : FileDisplay.Size(bytes);
+    private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
+
+    public static string Size(long bytes) => bytes < 0 ? T("未知", "Unknown") : FileDisplay.Size(bytes);
     public static string Logical(SpaceEntry entry) => entry.IsDirectory && entry.IsPartial
-        ? entry.LogicalBytes > 0 ? "≥ " + Size(entry.LogicalBytes) : "未知" : Size(entry.LogicalBytes);
+        ? entry.LogicalBytes > 0 ? "≥ " + Size(entry.LogicalBytes) : T("未知", "Unknown") : Size(entry.LogicalBytes);
 
     public static string Allocated(SpaceEntry entry)
         => entry.UnknownAllocation
-            ? "未知" : (entry.IsPartial ? "≥ " : "") + Size(entry.AllocatedBytes);
+            ? T("未知", "Unknown") : (entry.IsPartial ? "≥ " : "") + Size(entry.AllocatedBytes);
 
     public static string Elapsed(TimeSpan duration) => duration.TotalMinutes >= 1
-        ? $"{(int)duration.TotalMinutes} 分 {duration.Seconds} 秒" : $"{duration.TotalSeconds:0.0} 秒";
+        ? T($"{(int)duration.TotalMinutes} 分 {duration.Seconds} 秒", $"{(int)duration.TotalMinutes}m {duration.Seconds}s")
+        : T($"{duration.TotalSeconds:0.0} 秒", $"{duration.TotalSeconds:0.0}s");
 
     public static string IssueKind(SpaceIssueKind kind) => kind switch
     {
-        SpaceIssueKind.Access => "权限不足或项目被占用",
-        SpaceIssueKind.Changed => "扫描期间有变化",
-        SpaceIssueKind.Link => "链接或重解析点",
-        SpaceIssueKind.CloudDirectory => "云端目录",
-        SpaceIssueKind.Metadata => "元数据缺失",
-        _ => "扫描已取消"
+        SpaceIssueKind.Access => T("权限不足或项目被占用", "Access denied or in use"),
+        SpaceIssueKind.Changed => T("扫描期间有变化", "Changed during scan"),
+        SpaceIssueKind.Link => T("链接或重解析点", "Link or reparse point"),
+        SpaceIssueKind.CloudDirectory => T("云端目录", "Cloud folder"),
+        SpaceIssueKind.Metadata => T("元数据缺失", "Missing metadata"),
+        _ => T("扫描已取消", "Scan cancelled")
     };
 }

@@ -179,10 +179,32 @@ public sealed partial class WorkspacePage
                 foreach (var directory in request.Paths.Where(Directory.Exists)) await view.ScanFromExplorerAsync(directory);
             return;
         }
-        string module = request.Action switch { ExplorerAction.Rename => "naming", ExplorerAction.Convert => "convert", _ => "workspace" };
+        if (request.Action is ExplorerAction.Search or ExplorerAction.Create or ExplorerAction.Duplicates)
+        {
+            var directories = request.Paths.Where(Directory.Exists).ToArray();
+            if (directories.Length == 0) return;
+            string directory = directories[0];
+            if (directories.Length > 1)
+            {
+                var list = new ListView { ItemsSource = directories, SelectedIndex = 0, MaxHeight = 300 };
+                var picker = new ContentDialog { XamlRoot = XamlRoot, Title = "选择本次操作的位置", Content = list,
+                    PrimaryButtonText = "打开", CloseButtonText = "取消", RequestedTheme = ActualTheme };
+                if (await picker.ShowAsync() != ContentDialogResult.Primary || list.SelectedItem is not string selected) return;
+                directory = selected;
+            }
+            if (request.Action == ExplorerAction.Search) { NavigateTo("search"); App.Search.UseFolder(directory); }
+            else if (request.Action == ExplorerAction.Create)
+            {
+                NavigateTo("naming");
+                if (!App.Naming.IsBusy) { App.Naming.ModeValue = (int)Core.Features.CreateOrRename.NamingMode.Create; App.Naming.Destination = directory; }
+            }
+            else { NavigateTo("duplicates"); if (duplicatePanel is not null) await duplicatePanel.OpenScopeAsync(directory, null, start: false); }
+            return;
+        }
+        string module = request.Action switch { ExplorerAction.Rename => "naming", ExplorerAction.Convert => "convert", ExplorerAction.Organize => "organize", _ => "workspace" };
         if (request.Action == ExplorerAction.Rename && !App.Naming.IsBusy) App.Naming.ModeValue = (int)Core.Features.CreateOrRename.NamingMode.Rename;
         NavigateTo(module);
-        var input = module switch { "naming" => App.Naming.Input, "convert" => App.Conversion.Input, _ => App.Workspace };
+        var input = module switch { "naming" => App.Naming.Input, "convert" => App.Conversion.Input, "organize" => App.CopyInput, _ => App.Workspace };
         await input.QueueImportPathsAsync(request.Paths, App.InputStopping);
     }
 

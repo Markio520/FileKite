@@ -1,10 +1,12 @@
 using System.Globalization;
 using FileAssistant.Core.Settings;
+using Microsoft.UI.Xaml.Controls;
 
 namespace FileAssistant.App.Features.Settings;
 
 public sealed partial class SettingsDialog
 {
+    private bool explorerItemsExpanded;
     private void BuildGeneral()
     {
         AddSection("语言与启动", "Language & startup", "多语言 简体 繁体 英文 开机 Windows login system tray launch", cards =>
@@ -27,8 +29,7 @@ public sealed partial class SettingsDialog
                 ("naming", T("创建与改名", "Create & rename")), ("cleanup", T("卸载与清理", "Uninstall & cleanup")),
                 ("outputs", T("文件输出区", "Outputs"))
             ], glyph: "\uE80F");
-            SwitchRow(cards, T("资源管理器右键菜单", "File Explorer context menu"), s => s.ExplorerMenu, (s, v) => s with { ExplorerMenu = v },
-                T("Windows 11 可在“显示更多选项”中展开纸鸢菜单", "On Windows 11, open Show more options to see the FileKite menu."), "\uE8B7");
+            BuildExplorerMenuCard(cards);
             SwitchRow(cards, T("开机自动启动", "Start at sign-in"), s => s.StartAtLogin, (s, v) => s with { StartAtLogin = v },
                 T("登录 Windows 后在系统托盘中启动", "Start quietly in the system tray when you sign in to Windows."), "\uE945");
         });
@@ -65,4 +66,131 @@ public sealed partial class SettingsDialog
                 T("只移除软件内的引用，磁盘上的文件保留", "Removing a group leaves its files on disk."), "\uE8B7");
         });
     }
+
+    private void BuildExplorerMenuCard(StackPanel cards)
+    {
+        var countText = Label("", "SettingCaption");
+        countText.FontSize = 11;
+        var countPill = new Border
+        {
+            Style = LocalStyle("SettingInset"), BorderThickness = new(1), CornerRadius = new(10),
+            Padding = new(8, 2, 8, 2), VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
+            UseLayoutRounding = true, Child = countText
+        };
+        var titleRow = Horizontal(8, Label(T("资源管理器右键菜单", "File Explorer context menu")), countPill);
+        var caption = Label(T("Windows 11 可在“显示更多选项”中展开纸鸢菜单，点此展开自定义子项",
+            "On Windows 11, open Show more options to see FileKite. Expand to customize sub-items."), "SettingCaption");
+        var headerText = new StackPanel { Spacing = 2, VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center };
+        headerText.Children.Add(titleRow);
+        headerText.Children.Add(caption);
+        var iconBadge = new Border
+        {
+            Width = 32, Height = 32, CornerRadius = new(8), BorderThickness = new(1),
+            Style = LocalStyle("SettingInset"), VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
+            UseLayoutRounding = true, Child = Icon("\uE8B7", 15)
+        };
+        var masterSwitch = Switch(T("资源管理器右键菜单", "File Explorer context menu"), s => s.ExplorerMenu, (s, v) => s with { ExplorerMenu = v });
+        var header = new Grid { ColumnSpacing = 12, HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch, Padding = new(0, 4, 0, 4), UseLayoutRounding = true };
+        header.ColumnDefinitions.Add(new() { Width = new(1, Microsoft.UI.Xaml.GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new() { Width = Microsoft.UI.Xaml.GridLength.Auto });
+        header.Children.Add(Leading(iconBadge, headerText));
+        Grid.SetColumn(masterSwitch, 1);
+        header.Children.Add(masterSwitch);
+
+        var body = new StackPanel { Spacing = 12, UseLayoutRounding = true };
+        var subBar = new Grid { ColumnSpacing = 8 };
+        subBar.ColumnDefinitions.Add(new() { Width = new(1, Microsoft.UI.Xaml.GridUnitType.Star) });
+        subBar.ColumnDefinitions.Add(new() { Width = Microsoft.UI.Xaml.GridLength.Auto });
+        subBar.Children.Add(Label(T("点击即可勾选或取消显示在右键二级菜单中的操作", "Click to toggle actions shown in the File Explorer submenu"), "SettingCaption"));
+        var commonBtn = new Button { Content = T("仅常用", "Common"), Style = LocalStyle("SettingTextLinkButton") };
+        var allBtn = new Button { Content = T("全选", "Select all"), Style = LocalStyle("SettingTextLinkButton") };
+        commonBtn.Click += async (_, _) => await Save(s => s with
+        {
+            ExplorerItems = ExplorerMenuItems.Stage | ExplorerMenuItems.Search | ExplorerMenuItems.Rename | ExplorerMenuItems.Convert | ExplorerMenuItems.Unlock
+        });
+        allBtn.Click += async (_, _) => await Save(s => s with { ExplorerItems = ExplorerMenuItems.All });
+        var quickActions = Horizontal(2, commonBtn, Label("·", "SettingCaption"), allBtn);
+        Grid.SetColumn(quickActions, 1);
+        subBar.Children.Add(quickActions);
+        body.Children.Add(subBar);
+
+        (int Group, string Title, int Columns)[] groups =
+        [
+            (0, T("常用与批处理", "Common & batch"), 3),
+            (1, T("空间与查重", "Space & duplicates"), 2),
+            (2, T("占用诊断", "Lock diagnostics"), 2)
+        ];
+        foreach (var group in groups)
+        {
+            var entries = ExplorerMenuCatalog.Commands.Where(c => c.Group == group.Group).ToArray();
+            if (entries.Length == 0) continue;
+            var section = new StackPanel { Spacing = 6 };
+            var groupLabel = Label(group.Title, "SettingCaption");
+            groupLabel.FontSize = 12;
+            section.Children.Add(groupLabel);
+            var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+            for (int c = 0; c < group.Columns; c++) grid.ColumnDefinitions.Add(new());
+            for (int i = 0; i < entries.Length; i++)
+            {
+                var entry = entries[i];
+                if (i % group.Columns == 0) grid.RowDefinitions.Add(new() { Height = Microsoft.UI.Xaml.GridLength.Auto });
+                var label = T(entry.Label, entry.English);
+                var content = Horizontal(7, new FontIcon { Glyph = ExplorerItemGlyph(entry.Item), FontSize = 13 },
+                    new TextBlock { Text = label, FontSize = 12, TextTrimming = Microsoft.UI.Xaml.TextTrimming.CharacterEllipsis });
+                var item = new CheckBox { Style = LocalStyle("ExplorerCommandChipStyle"), Content = content };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, label);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, "Explorer" + entry.Item);
+                Bind(s =>
+                {
+                    item.IsChecked = (s.ExplorerItems & entry.Item) != 0;
+                    item.IsEnabled = s.ExplorerMenu;
+                });
+                item.Click += async (_, _) =>
+                {
+                    bool enabled = item.IsChecked == true;
+                    await Save(s => s with { ExplorerItems = enabled ? s.ExplorerItems | entry.Item : s.ExplorerItems & ~entry.Item });
+                };
+                Grid.SetRow(item, i / group.Columns);
+                Grid.SetColumn(item, i % group.Columns);
+                grid.Children.Add(item);
+            }
+            section.Children.Add(grid);
+            body.Children.Add(section);
+        }
+
+        Bind(s =>
+        {
+            int selected = ExplorerMenuCatalog.Commands.Count(c => (s.ExplorerItems & c.Item) != 0);
+            countText.Text = s.ExplorerMenu
+                ? string.Format(T("已选 {0} / {1} 项", "{0} / {1} selected"), selected, ExplorerMenuCatalog.Commands.Length)
+                : T("已关闭", "Off");
+            body.Opacity = s.ExplorerMenu ? 1.0 : 0.48;
+            commonBtn.IsEnabled = allBtn.IsEnabled = s.ExplorerMenu;
+        });
+
+        var commands = new Expander
+        {
+            Header = header, Content = body, IsExpanded = explorerItemsExpanded,
+            HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch,
+            CornerRadius = new(8), UseLayoutRounding = true
+        };
+        commands.RegisterPropertyChangedCallback(Expander.IsExpandedProperty, (sender, _) => explorerItemsExpanded = ((Expander)sender).IsExpanded);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(commands, "ExplorerCommands");
+        cards.Children.Add(commands);
+    }
+
+    private static string ExplorerItemGlyph(ExplorerMenuItems item) => item switch
+    {
+        ExplorerMenuItems.Stage => "\uE7B8",
+        ExplorerMenuItems.Search => "\uE721",
+        ExplorerMenuItems.Create => "\uE8F4",
+        ExplorerMenuItems.Rename => "\uE8AC",
+        ExplorerMenuItems.Convert => "\uE8AB",
+        ExplorerMenuItems.Organize => "\uE8C8",
+        ExplorerMenuItems.Analyze => "\uEB05",
+        ExplorerMenuItems.Duplicates => "\uE80A",
+        ExplorerMenuItems.Unlock => "\uE785",
+        _ => "\uE8B7"
+    };
 }

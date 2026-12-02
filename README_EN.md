@@ -15,9 +15,9 @@
 
 [简体中文](README.md) · **English**
 
-### [⬇️ Download Portable (v1.2.1)](https://github.com/Markio520/FileKite/releases/latest)
+### [⬇️ Download Portable (v1.2.2)](https://github.com/Markio520/FileKite/releases/latest)
 
-[Features](#at-a-glance) · [Why FileKite](#why-filekite) · [What's New](#whats-new-in-v120) · [FAQ](#faq) · [Build from Source](#build--project-structure)
+[Features](#at-a-glance) · [Why FileKite](#why-filekite) · [What's New](#whats-new-in-v122) · [FAQ](#faq) · [Build from Source](#build--project-structure)
 
 <br />
 
@@ -69,13 +69,12 @@ Managing files on Windows usually means juggling 5–6 disconnected utilities wi
 
 ---
 
-## What's New in v1.2.0
+## What's New in v1.2.2
 
-- **`Alt+Space` Floating Search**: Summon quick search anywhere with app favorites, recent launches, file-type filters, and instant actions.
-- **Dedicated Duplicate Finder Workspace**: Three-pane review for exact duplicates with custom keep-original toggling, fullscreen compare, and safe Recycle Bin cleanup.
-- **Explorer Context Menu Integration**: Right-click any file, folder, or drive to send directly to Staging, Batch Rename, Format Convert, or Space Analysis.
-- **One-Step Direct Uninstall Modal**: Double-click any app to review its install folder, registry entry, and optional residues in one confirmation dialog, with automatic lock detection.
-- **Global Style Unification & Built-in Uninstaller**: Unified headers, cards, toolbars, and footers across all modules; startup release announcements with version skip and silent offline mode; includes `卸载 FileKite.exe` inside the portable zip.
+- **Sub-100 MB Memory Footprint & Global Release**: Deferred startup index warmup eliminates login disk spikes; hiding to tray, dismissing `Alt+Space`, and idle background sync automatically reclaim floating windows and SQLite caches, alongside a new TitleBar **End Analysis & Release Memory** button to keep foreground memory under 100 MB and idle tray standby around 10–15 MB.
+- **Standalone File Locksmith & Flagship Tray Menu**: Unlock held files directly from Explorer with native vector animations; redesigned dual-theme tray status menu.
+- **Upgraded `Alt+Space` Launcher & Multi-Copy Fullscreen Compare**: Drag-reorder pinned apps (`Alt+1~9`), built-in 0ms local calculator & quick path jump; compare all duplicate copies together in fullscreen with direct keep-original toggling.
+- **Universal One-Step Uninstall & Complete Trilingual UI**: Double-click any app (including Steam titles) for streamlined uninstall and registry residue cleanup; complete English/Chinese localization across all context menus and dialogs.
 - Full release notes in [**CHANGELOG.md**](CHANGELOG.md).
 
 ---
@@ -83,7 +82,7 @@ Managing files on Windows usually means juggling 5–6 disconnected utilities wi
 ## Quick Start (Users)
 
 No `.NET` installation or runtime setup required:
-1. Download `FileKite-v1.2.1-win-x64.zip` from [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest).
+1. Download `FileKite-v1.2.2-win-x64.zip` from [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest).
 2. **Extract the full ZIP** into a new, dedicated folder and double-click **`FileKite.exe`**.
 3. To uninstall, run the supplied **`卸载 FileKite.exe`**. It removes matching package files and empty package folders. It keeps other files, user-created folders, and the uninstaller itself.
 
@@ -129,7 +128,7 @@ On first build, the scripts automatically fetch and SHA-256-verify pinned `BCUni
 .\scripts\test.ps1
 
 # 5. Package the portable release zip (includes FileKite.exe & uninstaller)
-.\scripts\package-release.ps1 -Version 1.2.1 -Architecture x64
+.\scripts\package-release.ps1 -Version 1.2.2 -Architecture x64
 ```
 
 ### Repository Layout

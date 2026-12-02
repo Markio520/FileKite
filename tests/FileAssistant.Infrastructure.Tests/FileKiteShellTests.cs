@@ -98,8 +98,11 @@ public sealed class FileKiteShellTests
                 Assert.InRange(offset, 6 + sizes.Length * 16, ico.Length - 1);
                 Assert.InRange(length, 1, ico.Length - offset);
             }
-            using var png = new ImageMagick.MagickImage(Path.ChangeExtension(file, ".png"));
-            Assert.Equal((512u, 512u), (png.Width, png.Height));
+            var preview = File.ReadAllBytes(Path.ChangeExtension(file, ".png"));
+            var largest = 6 + (sizes.Length - 1) * 16;
+            Assert.Equal(ico.AsSpan(BitConverter.ToInt32(ico, largest + 12), BitConverter.ToInt32(ico, largest + 8)).ToArray(), preview);
+            using var png = new ImageMagick.MagickImage(preview);
+            Assert.Equal((256u, 256u), (png.Width, png.Height));
             Assert.True(png.HasAlpha);
             Assert.True(hashes.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(ico))));
         }

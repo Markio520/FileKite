@@ -31,7 +31,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <TextBlock
-                    Text="从暂存区导入"
+                    controls:WorkspaceLocalization.Text="从暂存区导入"
                     FontSize="16"
                     FontWeight="SemiBold"
                     VerticalAlignment="Center" />
@@ -42,7 +42,7 @@
                     VerticalAlignment="Center">
                     <TextBlock
                         x:Name="TargetBadgeText"
-                        Text="格式转换"
+                        controls:WorkspaceLocalization.Text="格式转换"
                         FontSize="11.5"
                         Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                 </Border>
@@ -53,8 +53,8 @@
                 Height="28"
                 Style="{StaticResource WorkspaceIconButtonStyle}"
                 Click="Close_Click"
-                AutomationProperties.Name="关闭导入窗口"
-                ToolTipService.ToolTip="关闭（Esc）">
+                controls:WorkspaceLocalization.Name="关闭导入窗口"
+                controls:WorkspaceLocalization.Tip="关闭（Esc）">
                 <FontIcon Glyph="&#xE711;" FontSize="11.5" />
             </Button>
         </Grid>
@@ -80,8 +80,8 @@
                 Height="28"
                 Style="{StaticResource WorkspaceIconButtonStyle}"
                 Click="Up_Click"
-                AutomationProperties.Name="返回上一级目录"
-                ToolTipService.ToolTip="返回上一级（Backspace）">
+                controls:WorkspaceLocalization.Name="返回上一级目录"
+                controls:WorkspaceLocalization.Tip="返回上一级（Backspace）">
                 <FontIcon Style="{StaticResource WorkspaceParentFolderIconStyle}" />
             </Button>
             <FontIcon
@@ -127,9 +127,9 @@
                     MinHeight="30"
                     Padding="10,4,28,4"
                     FontSize="12"
-                    PlaceholderText="搜索暂存区…"
+                    controls:WorkspaceLocalization.Placeholder="搜索暂存区…"
                     TextChanged="SearchBox_TextChanged"
-                    AutomationProperties.Name="搜索暂存区文件" />
+                    controls:WorkspaceLocalization.Name="搜索暂存区文件" />
                 <FontIcon
                     Glyph="&#xE721;"
                     FontSize="12"
@@ -161,7 +161,7 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <TextBlock
-                        Text="暂存区分组"
+                        controls:WorkspaceLocalization.Text="暂存区分组"
                         Margin="8,2,8,2"
                         Style="{StaticResource WorkspaceCaptionStyle}"
                         FontSize="11"
@@ -237,25 +237,25 @@
                             IsThreeState="True"
                             VerticalAlignment="Center"
                             Click="SelectAllCheck_Click"
-                            AutomationProperties.Name="全选或取消全选当前列表"
-                            ToolTipService.ToolTip="全选 / 取消全选本层" />
+                            controls:WorkspaceLocalization.Name="全选或取消全选当前列表"
+                            controls:WorkspaceLocalization.Tip="全选 / 取消全选本层" />
                         <TextBlock
                             Grid.Column="1"
-                            Text="名称"
+                            controls:WorkspaceLocalization.Text="名称"
                             Style="{StaticResource WorkspaceCaptionStyle}"
                             FontSize="11.5"
                             FontWeight="SemiBold"
                             VerticalAlignment="Center" />
                         <TextBlock
                             Grid.Column="2"
-                            Text="类型"
+                            controls:WorkspaceLocalization.Text="类型"
                             Style="{StaticResource WorkspaceCaptionStyle}"
                             FontSize="11.5"
                             FontWeight="SemiBold"
                             VerticalAlignment="Center" />
                         <TextBlock
                             Grid.Column="3"
-                            Text="大小 / 项数"
+                            controls:WorkspaceLocalization.Text="大小 / 项数"
                             Style="{StaticResource WorkspaceCaptionStyle}"
                             FontSize="11.5"
                             FontWeight="SemiBold"
@@ -330,7 +330,7 @@
                     Visibility="Collapsed">
                     <TextBlock
                         x:Name="EmptyStateText"
-                        Text="当前目录为空"
+                        controls:WorkspaceLocalization.Text="当前目录为空"
                         Style="{StaticResource WorkspaceCaptionStyle}"
                         HorizontalAlignment="Center" />
                 </StackPanel>
@@ -362,11 +362,11 @@
                         Style="{StaticResource WorkspaceToolbarButtonStyle}"
                         MinHeight="30"
                         Padding="10,4"
-                        AutomationProperties.Name="选择导入目标分组"
-                        ToolTipService.ToolTip="点击切换或新建导入目标文件夹（原文件位置不变，重复项自动跳过）">
+                        controls:WorkspaceLocalization.Name="选择导入目标分组"
+                        controls:WorkspaceLocalization.Tip="点击切换或新建导入目标文件夹（原文件位置不变，重复项自动跳过）">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock
-                                Text="导入至："
+                                controls:WorkspaceLocalization.Text="导入至："
                                 FontSize="12"
                                 Foreground="{ThemeResource WorkspaceSecondaryBrush}"
                                 VerticalAlignment="Center" />
@@ -377,7 +377,7 @@
                                 VerticalAlignment="Center" />
                             <TextBlock
                                 x:Name="DestinationNameText"
-                                Text="全部文件"
+                                controls:WorkspaceLocalization.Text="全部文件"
                                 FontSize="12"
                                 MaxWidth="190"
                                 TextTrimming="CharacterEllipsis"
@@ -396,7 +396,7 @@
                     </Button>
                     <CheckBox
                         x:Name="PreserveCheck"
-                        Content="保留目录结构"
+                        controls:WorkspaceLocalization.Content="保留目录结构"
                         MinWidth="0"
                         MinHeight="22"
                         Padding="6,0,0,0"
@@ -404,13 +404,13 @@
                         Visibility="Collapsed"
                         Checked="PreserveCheck_Changed"
                         Unchecked="PreserveCheck_Changed"
-                        ToolTipService.ToolTip="导入软件文件夹时，在目标位置同步建立同名分组" />
+                        controls:WorkspaceLocalization.Tip="导入软件文件夹时，在目标位置同步建立同名分组" />
                 </StackPanel>
 
                 <!-- Fallback left hint when destination picker is hidden (e.g. Cleanup flat list) -->
                 <TextBlock
                     x:Name="FlatModeHint"
-                    Text="原文件位置不变，重复项自动跳过"
+                    controls:WorkspaceLocalization.Text="原文件位置不变，重复项自动跳过"
                     Style="{StaticResource WorkspaceCaptionStyle}"
                     VerticalAlignment="Center"
                     Visibility="Collapsed" />
@@ -423,30 +423,30 @@
                     VerticalAlignment="Center">
                     <TextBlock
                         x:Name="CountText"
-                        Text="已选 0 项"
+                        controls:WorkspaceLocalization.Text="已选 0 项"
                         Style="{StaticResource WorkspaceCaptionStyle}"
                         FontSize="12"
                         VerticalAlignment="Center"
-                        ToolTipService.ToolTip="含子文件夹，已自动去重；原文件位置不变，重复项自动跳过" />
+                        controls:WorkspaceLocalization.Tip="含子文件夹，已自动去重；原文件位置不变，重复项自动跳过" />
                     <Button
                         x:Name="ClearButton"
                         Style="{StaticResource WorkspaceLinkButtonStyle}"
                         VerticalAlignment="Center"
                         Visibility="Collapsed"
                         Click="Clear_Click"
-                        AutomationProperties.Name="清空已选项">
-                        <TextBlock Text="清空" TextDecorations="Underline" FontSize="12" />
+                        controls:WorkspaceLocalization.Name="清空已选项">
+                        <TextBlock controls:WorkspaceLocalization.Text="清空" TextDecorations="Underline" FontSize="12" />
                     </Button>
                     <Button
                         x:Name="CancelButton"
-                        Content="取消"
+                        controls:WorkspaceLocalization.Content="取消"
                         Style="{StaticResource WorkspaceToolbarButtonStyle}"
                         MinHeight="32"
                         Padding="14,5"
                         Click="Close_Click" />
                     <Button
                         x:Name="ConfirmButton"
-                        Content="导入 0 项"
+                        controls:WorkspaceLocalization.Content="导入 0 项"
                         Style="{StaticResource OpActionStyle}"
                         MinHeight="32"
                         Padding="16,5"

@@ -93,8 +93,8 @@ public sealed partial class SearchView
         }
         if (LocationsTree.RootNodes.Count == 0)
         {
-            LocationsTree.RootNodes.Add(new() { Content = new SearchLocationNode("全部索引", "", "\uE774", Scope: SearchScope.Everything) });
-            LocationsTree.RootNodes.Add(new() { Content = new SearchLocationNode("文件暂存区", "", "\uE8B7", Scope: SearchScope.Batch) });
+            LocationsTree.RootNodes.Add(new() { Content = new SearchLocationNode(T("全部索引", "All indexed"), "", "\uE774", Scope: SearchScope.Everything) });
+            LocationsTree.RootNodes.Add(new() { Content = new SearchLocationNode(T("文件暂存区", "Staging area"), "", "\uE8B7", Scope: SearchScope.Batch) });
             try
             {
                 foreach (var root in ViewModel.GetLocationRoots()) LocationsTree.RootNodes.Add(LocationNode(root.FullPath, root: true));
@@ -102,7 +102,7 @@ public sealed partial class SearchView
             }
             catch (Exception error)
             {
-                NavigationMessage.Text = "无法列出磁盘。" + error.Message;
+                NavigationMessage.Text = T("无法列出磁盘。", "Unable to list drives. ") + error.Message;
                 NavigationMessage.Visibility = Visibility.Visible;
             }
         }
@@ -212,7 +212,7 @@ public sealed partial class SearchView
         try
         {
             node.Children.Clear();
-            node.Children.Add(new() { Content = new SearchLocationNode("正在读取…", item.Path, "\uE895", true) });
+            node.Children.Add(new() { Content = new SearchLocationNode(T("正在读取…", "Loading…"), item.Path, "\uE895", true) });
             var children = await ViewModel.ReadLocationFoldersAsync(item.Path, token);
             token.ThrowIfCancellationRequested();
             NavigationMessage.Visibility = Visibility.Collapsed;
@@ -229,8 +229,8 @@ public sealed partial class SearchView
         {
             if (token.IsCancellationRequested) return;
             node.HasUnrealizedChildren = false; node.Children.Clear();
-            node.Children.Add(new() { Content = new SearchLocationNode("无法读取 · 点击重试", item.Path, "\uE946", true) });
-            NavigationMessage.Text = "无法读取目录。" + error.Message;
+            node.Children.Add(new() { Content = new SearchLocationNode(T("无法读取 · 点击重试", "Unable to read · Click to retry"), item.Path, "\uE946", true) });
+            NavigationMessage.Text = T("无法读取目录。", "Unable to read folder. ") + error.Message;
             ToolTipService.SetToolTip(NavigationMessage, NavigationMessage.Text);
             NavigationMessage.Visibility = Visibility.Visible;
         }
@@ -242,7 +242,7 @@ public sealed partial class SearchView
         var remaining = locationFolders[node].Where(item => !shown.Contains(item.FullPath)).ToArray();
         foreach (var folder in remaining.Take(FolderPageSize)) node.Children.Add(LocationNode(folder.FullPath));
         if (remaining.Length > FolderPageSize)
-            node.Children.Add(new() { Content = new SearchLocationNode($"显示更多目录 · 还有 {remaining.Length - FolderPageSize:N0} 项", ((SearchLocationNode)node.Content).Path, "\uE712", true) });
+            node.Children.Add(new() { Content = new SearchLocationNode(T($"显示更多目录 · 还有 {remaining.Length - FolderPageSize:N0} 项", $"Show more folders · {remaining.Length - FolderPageSize:N0} remaining"), ((SearchLocationNode)node.Content).Path, "\uE712", true) });
     }
 }
 

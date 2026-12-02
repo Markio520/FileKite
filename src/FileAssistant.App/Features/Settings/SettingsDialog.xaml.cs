@@ -68,7 +68,7 @@ public sealed partial class SettingsDialog : ContentDialog
         themeRoot = (FrameworkElement)App.Window.Content;
         RequestedTheme = themeRoot.ActualTheme;
         activePage = Pages.FirstOrDefault(p => p.Id == initialPage) ?? Pages[selectEngines ? 5 : 1];
-        badgeTimer.Tick += (_, _) => { badgeTimer.Stop(); SaveBadge.Visibility = Visibility.Collapsed; };
+        badgeTimer.Tick += (_, _) => { badgeTimer.Stop(); SaveBadgeHost.Visibility = Visibility.Collapsed; };
         indexTimer.Tick += (_, _) => RefreshIndexStatus();
         DialogDismiss.Attach(this);
         ResizableDialogShell.Attach(
@@ -158,14 +158,14 @@ public sealed partial class SettingsDialog : ContentDialog
         var height = customHeight.HasValue
             ? Math.Clamp(customHeight.Value, Math.Min(380, maxH), maxH)
             : Math.Max(0, Math.Min(604, root.Height - (root.Height < 480 ? 16 : 48)));
-        DialogLayout.Width = width;
-        DialogLayout.Height = height;
+        DialogLayout.Width = Math.Floor(width / 2d) * 2d;
+        DialogLayout.Height = Math.Floor(height / 2d) * 2d;
         compact = width < 660;
         SidebarColumn.Width = new(compact ? 54 : width < 820 ? 162 : 208);
         Rail.Padding = compact ? new(4, 14, 4, 12) : new(12, 21, 12, 14);
         var inset = compact ? 14 : width < 820 ? 20 : 36;
         HeadingArea.Margin = new(inset, compact ? 12 : 24, compact ? 12 : 16, compact ? 17 : 12);
-        HeaderActions.Translation = new(0, compact ? 0 : -10, 0);
+        HeaderActions.Margin = new(0, compact ? 0 : -8, 0, 0);
         BodyInset.Padding = new(inset, 1, width >= 820 ? inset + 4 : inset, 32);
         RailTitle.Visibility = SearchHost.Visibility = BrandText.Visibility = Visible(!compact);
         CompactFind.Visibility = Visible(compact);
@@ -410,7 +410,8 @@ public sealed partial class SettingsDialog : ContentDialog
         int sequence = ++saveSequence;
         badgeTimer.Stop();
         SaveBadge.Text = T("正在保存…", "Saving…");
-        SaveBadge.Visibility = Visibility.Visible;
+        SaveBadgeCheck.Visibility = Visibility.Collapsed;
+        SaveBadgeHost.Visibility = Visibility.Visible;
         try
         {
             await App.Preferences.UpdateAsync(update);
@@ -422,15 +423,16 @@ public sealed partial class SettingsDialog : ContentDialog
         {
             if (!opened) return;
             ApplyPreferences();
-            if (sequence == saveSequence) SaveBadge.Visibility = Visibility.Collapsed;
+            if (sequence == saveSequence) SaveBadgeHost.Visibility = Visibility.Collapsed;
             Notify(T("未能保存设置", "Could not save this setting"), error.Message, InfoBarSeverity.Error);
         }
     }
 
     private void ShowSaved()
     {
-        SaveBadge.Text = T("✓ 已保存", "✓ Saved");
-        SaveBadge.Visibility = Visibility.Visible;
+        SaveBadge.Text = T("已保存", "Saved");
+        SaveBadgeCheck.Visibility = Visibility.Visible;
+        SaveBadgeHost.Visibility = Visibility.Visible;
         badgeTimer.Stop();
         badgeTimer.Start();
     }

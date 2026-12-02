@@ -78,6 +78,18 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
         finally { writes.Release(); }
     }
 
+    public async Task ReorderPinnedAsync(IReadOnlyList<string> orderedPinnedPaths)
+    {
+        await writes.WaitAsync();
+        try
+        {
+            var next = LauncherCatalog.ReorderPinned(history, orderedPinnedPaths);
+            await store.WriteAsync(JsonSerializer.Serialize(next));
+            history = next;
+        }
+        finally { writes.Release(); }
+    }
+
     public async Task<(LauncherItem[] Items, bool Partial)> QueryAsync(string text, LauncherFilter filter,
         IReadOnlyList<LauncherItem> shortcuts, AppSettings settings, Action<LauncherItem[]> localResults, CancellationToken token)
     {

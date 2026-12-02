@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using FileAssistant.App.Features.Settings;
 using FileAssistant.App.Features.Tasks;
+using FileAssistant.App.Features.Tray;
 using FileAssistant.Core.Settings;
 using FileAssistant.Infrastructure.Windows;
 using Microsoft.UI.Windowing;
@@ -10,6 +11,8 @@ namespace FileAssistant.App;
 
 public partial class App
 {
+    private TrayMenuWindow? trayMenu;
+    private CancellationTokenSource? backgroundTrimCts;
     private static bool BackgroundLaunch => Environment.GetCommandLineArgs().Contains("--background", StringComparer.OrdinalIgnoreCase);
     private static string[] LaunchArguments() => Environment.GetCommandLineArgs().Skip(1).ToArray();
 
@@ -20,6 +23,19 @@ public partial class App
             var folder = Path.Combine(ProfileDirectory, "Logs");
             Directory.CreateDirectory(folder);
             lock (logLock) File.AppendAllText(Path.Combine(folder, "app-errors.log"), $"{DateTimeOffset.Now:O}\n{error}\n");
+        }
+        catch (Exception logError) when (logError is IOException or UnauthorizedAccessException) { Debug.WriteLine(logError); }
+    }
+
+    internal static void LogWarning(string context, Exception error)
+    {
+        Debug.WriteLine($"[{context}] {error.GetType().Name}: {error.Message}");
+        try
+        {
+            var folder = Path.Combine(ProfileDirectory, "Logs");
+            Directory.CreateDirectory(folder);
+            lock (logLock) File.AppendAllText(Path.Combine(folder, "app-errors.log"),
+                $"{DateTimeOffset.Now:O} [WARN:{context}] {error.GetType().Name}: {error.Message}\n");
         }
         catch (Exception logError) when (logError is IOException or UnauthorizedAccessException) { Debug.WriteLine(logError); }
     }
@@ -42,6 +58,20 @@ public partial class App
             _ => InterfaceText.Get("彻底退出纸鸢", "Quit FileKite")
         };
         shell.Command += command => DispatcherQueue.TryEnqueue(() => _ = HandleTrayAsync(command));
+        shell.ContextMenuRequested += point => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (closing || decidingClose) return;
+            try
+            {
+                if (trayMenu is null)
+                {
+                    trayMenu = new TrayMenuWindow(command => _ = HandleTrayAsync(command));
+                    trayMenu.Released += OnTrayMenuReleased;
+                }
+                trayMenu.ShowAt(point);
+            }
+            catch (Exception error) { ReportFailure(error); }
+        });
         shell.Hotkey += action => DispatcherQueue.TryEnqueue(() =>
         {
             if (closing || decidingClose || SettingsDialog.IsRecordingShortcut) return;
@@ -49,7 +79,7 @@ public partial class App
             {
                 try { ToggleLauncher(); } catch (Exception error) { ReportFailure(error); }
             }
-            else if (action == ShortcutAction.ToggleWindow && Window.AppWindow.IsVisible && shell.TrayAvailable) Window.AppWindow.Hide();
+            else if (action == ShortcutAction.ToggleWindow && Window.AppWindow.IsVisible && shell.TrayAvailable) HideMainWindowToTray();
             else RestoreMain();
         });
         trayDrop = new(shell, ActivatePathsAsync);
@@ -57,7 +87,7 @@ public partial class App
         // Migrate the legacy Run value and refresh the path when an unpackaged build moves.
         try { DesktopShell.SetLoginStartup(Preferences.Current.StartAtLogin); } catch (Exception error) { ReportFailure(error); }
         if (Preferences.Current.ExplorerMenu)
-            try { SetExplorerMenu(true); } catch (Exception error) { ReportFailure(error); }
+            try { SetExplorerMenu(Preferences.Current); } catch (Exception error) { ReportFailure(error); }
         SyncShortcutIcons(Preferences.Current.AppIcon);
     }
 
@@ -93,7 +123,11 @@ public partial class App
         try
         {
             if (previous.StartAtLogin != next.StartAtLogin) DesktopShell.SetLoginStartup(next.StartAtLogin);
-            if (previous.ExplorerMenu != next.ExplorerMenu) SetExplorerMenu(next.ExplorerMenu);
+            if (previous.ExplorerMenu != next.ExplorerMenu || (next.ExplorerMenu && previous.ExplorerItems != next.ExplorerItems))
+            {
+                try { SetExplorerMenu(next); }
+                catch { SetExplorerMenu(previous); throw; }
+            }
         }
         catch
         {
@@ -187,10 +221,52 @@ public partial class App
 
     private static void RestoreMain()
     {
+        if (Current is App app) app.CancelBackgroundTrim();
         Window.AppWindow.Show();
         if (Window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
         Window.Activate();
         SetForegroundWindow(WindowHandle);
+    }
+
+    private void CancelBackgroundTrim()
+    {
+        backgroundTrimCts?.Cancel();
+        backgroundTrimCts?.Dispose();
+        backgroundTrimCts = null;
+    }
+
+    private void HideMainWindowToTray()
+    {
+        Window.AppWindow.Hide();
+        ReleaseIdleLauncher();
+        ReleaseIdleTrayMenu();
+        ScheduleBackgroundTrim(500, 1500);
+    }
+
+    private void ReleaseIdleTrayMenu()
+    {
+        if (trayMenu is { IsShown: false })
+            trayMenu.Release();
+    }
+
+    private void OnTrayMenuReleased()
+    {
+        trayMenu = null;
+        if (!closing && !Window.AppWindow.IsVisible)
+            ScheduleBackgroundTrim(450);
+    }
+
+    private void ScheduleBackgroundTrim(params int[] delaysMs)
+    {
+        CancelBackgroundTrim();
+        if (closing) return;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        backgroundTrimCts = cts;
+        _ = Bootstrap.MemoryReclaimer.TrimSettledAsync(
+            () => !closing && !Window.AppWindow.IsVisible && launcher is null && trayMenu is null,
+            cts.Token,
+            compactLoh: true,
+            delaysMs);
     }
 
     private async Task HandleTrayAsync(TrayCommand command)
@@ -199,7 +275,9 @@ public partial class App
         try
         {
             if (command == TrayCommand.Exit) { await RequestExitAsync(forceQuit: true); return; }
+            if (command == TrayCommand.Launcher) { ToggleLauncher(); return; }
             RestoreMain();
+            if (command == TrayCommand.Staging) ((MainWindow)Window).WorkspacePage?.ShowStaging();
             if (command is TrayCommand.Settings or TrayCommand.Index && ((MainWindow)Window).WorkspacePage is { } workspace)
                 await workspace.OpenSettingsAsync(initialPage: command == TrayCommand.Index ? "search" : null);
         }
@@ -238,7 +316,7 @@ public partial class App
             if (action == CloseBehavior.Tray && shell?.TrayAvailable == true)
             {
                 if (placement is not null) await placement.SaveAsync(Window.AppWindow);
-                Window.AppWindow.Hide();
+                HideMainWindowToTray();
                 return false;
             }
         }

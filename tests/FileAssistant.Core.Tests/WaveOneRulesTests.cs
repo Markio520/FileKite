@@ -7,6 +7,18 @@ namespace FileAssistant.Core.Tests;
 
 public sealed class WaveOneRulesTests
 {
+    [Theory]
+    [InlineData(ExplorerMenuItems.None)]
+    [InlineData(ExplorerMenuItems.Stage | ExplorerMenuItems.Search | ExplorerMenuItems.Unlock)]
+    [InlineData(ExplorerMenuItems.All)]
+    public void ExplorerItemSelectionSurvivesSavingAndReopening(ExplorerMenuItems selection)
+    {
+        var legacy = AppPreferences.Parse("""{"ExplorerMenu":true}""");
+        Assert.Equal(ExplorerMenuItems.All, legacy.ExplorerItems);
+        var saved = System.Text.Json.JsonSerializer.Serialize(legacy with { ExplorerItems = selection }, AppPreferences.JsonOptions);
+        Assert.Equal(selection, AppPreferences.Parse(saved).ExplorerItems);
+    }
+
     [Fact]
     public void LegacyDefaultHotkeysMigrateTogetherButCustomAssignmentsSurvive()
     {
@@ -20,6 +32,7 @@ public sealed class WaveOneRulesTests
         Assert.Equal("Alt+Space", configured.Shortcuts.ToggleWindow);
         Assert.Equal(LauncherFilter.Folders, configured.LauncherDefault);
         Assert.False(configured.ExplorerMenu);
+        Assert.Equal(ExplorerMenuItems.All, configured.ExplorerItems);
     }
 
     [Fact]
@@ -67,6 +80,64 @@ public sealed class WaveOneRulesTests
         var labels = LauncherCatalog.ParentLabels(results);
         Assert.Contains("alpha", labels[0]); Assert.Contains("beta", labels[1]);
         Assert.All(labels, p => Assert.EndsWith("bin", p));
+    }
+
+    [Fact]
+    public void ReorderPinnedMovesPreferredAppToSlotOneWithoutDroppingRecentHistory()
+    {
+        var now = DateTimeOffset.UtcNow;
+        LauncherUse[] history =
+        [
+            new(@"C:\Apps\a.exe", 5, now, true),
+            new(@"C:\Apps\b.exe", 3, now, true),
+            new(@"C:\Apps\c.exe", 1, now, true),
+            new(@"D:\Docs\report.pdf", 2, now, false)
+        ];
+        var reordered = LauncherCatalog.ReorderPinned(history, [@"C:\Apps\c.exe", @"C:\Apps\a.exe", @"C:\Apps\b.exe"]);
+        Assert.Equal(new[] { @"C:\Apps\c.exe", @"C:\Apps\a.exe", @"C:\Apps\b.exe", @"D:\Docs\report.pdf" },
+            reordered.Select(x => x.Path).ToArray());
+        Assert.Equal(new[] { true, true, true, false }, reordered.Select(x => x.Pinned).ToArray());
+    }
+
+    [Fact]
+    public void QuickInputEvaluatesArithmeticExpressionsAndSkipsIsoDatesAndInvalidMath()
+    {
+        var mult = LauncherQuickInput.TryEvaluate("1920*1080");
+        Assert.NotNull(mult);
+        Assert.Equal(LauncherQuickKind.Calculator, mult.Kind);
+        Assert.Equal("2073600", mult.Value);
+
+        Assert.Equal("90", LauncherQuickInput.TryEvaluate("(10 + 20) * 3")?.Value);
+        Assert.Equal("0.3", LauncherQuickInput.TryEvaluate("0.1 + 0.2")?.Value);
+        Assert.Equal("7", LauncherQuickInput.TryEvaluate("-5 + 12")?.Value);
+        Assert.Equal("1024", LauncherQuickInput.TryEvaluate("2^10")?.Value);
+        Assert.Equal("25", LauncherQuickInput.TryEvaluate("= 100 ÷ 4")?.Value);
+
+        Assert.Null(LauncherQuickInput.TryEvaluate("10 / 0"));
+        Assert.Null(LauncherQuickInput.TryEvaluate("2026-12-02"));
+        Assert.Null(LauncherQuickInput.TryEvaluate("12345"));
+        Assert.Null(LauncherQuickInput.TryEvaluate("hello + world"));
+    }
+
+    [Fact]
+    public void QuickInputResolvesExistingDirectoriesFilesAndEnvironmentPaths()
+    {
+        var temp = Path.GetTempPath().TrimEnd('\\');
+        var folder = LauncherQuickInput.TryEvaluate(temp);
+        Assert.NotNull(folder);
+        Assert.Equal(LauncherQuickKind.QuickPath, folder.Kind);
+        Assert.True(folder.IsFolder);
+
+        var envFolder = LauncherQuickInput.TryEvaluate("%TEMP%");
+        Assert.NotNull(envFolder);
+        Assert.Equal(LauncherQuickKind.QuickPath, envFolder.Kind);
+        Assert.True(envFolder.IsFolder);
+
+        var quoted = LauncherQuickInput.TryEvaluate($"\"{temp}\"");
+        Assert.NotNull(quoted);
+        Assert.Equal(LauncherQuickKind.QuickPath, quoted.Kind);
+
+        Assert.Null(LauncherQuickInput.TryEvaluate(@"Z:\definitely-does-not-exist-987654321"));
     }
 
     [Fact]

@@ -3,9 +3,6 @@
     <Product>纸鸢 FileKite</Product>
     <AssemblyTitle>纸鸢 FileKite</AssemblyTitle>
     <OutputType>WinExe</OutputType>
-    <DisableWindowsAppSDKMLAutoInitialize>true</DisableWindowsAppSDKMLAutoInitialize>
-    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
-    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>FileAssistant.App</RootNamespace>
@@ -97,16 +94,6 @@
         Exclude="$(ProcessingEngineCache)\bin\ffplay.exe;$(ProcessingEngineCache)\doc\**;$(ProcessingEngineCache)\include\**;$(ProcessingEngineCache)\lib\**" />
       <Content Include="@(_ProcessingEngineFile)"
         Link="Engines\ffmpeg\%(_ProcessingEngineFile.RecursiveDir)%(_ProcessingEngineFile.Filename)%(_ProcessingEngineFile.Extension)" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
-    </ItemGroup>
-  </Target>
-  <Target Name="_ExcludeUnusedWindowsMLRuntime"
-          AfterTargets="ResolvePackageAssets;ResolveLockFileCopyLocalFiles"
-          BeforeTargets="_CopyFilesMarkedCopyLocal;GenerateBuildDependencyFile;ComputeFilesToPublish">
-    <ItemGroup>
-      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="'%(RuntimeCopyLocalItems.NuGetPackageId)' == 'Microsoft.Windows.AI.MachineLearning'" />
-      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.NuGetPackageId)' == 'Microsoft.Windows.AI.MachineLearning'" />
-      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.NuGetPackageId)' == 'Microsoft.Windows.AI.MachineLearning'" />
-      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.NuGetPackageId)' == 'Microsoft.Windows.AI.MachineLearning'" />
     </ItemGroup>
   </Target>
   <PropertyGroup>

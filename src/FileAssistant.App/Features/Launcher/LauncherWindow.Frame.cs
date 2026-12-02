@@ -86,7 +86,7 @@ public sealed partial class LauncherWindow
                 glyph.Opacity = 0.45;
                 Surface.ActualThemeChanged += (_, _) => glyph.Stroke = WorkspaceMaterials.ThemeBrush(Surface.ActualTheme, "WorkspaceSecondaryBrush");
                 grip.Children.Add(glyph);
-                ToolTipService.SetToolTip(grip, "拖动边缘可调整窗口大小");
+                ToolTipService.SetToolTip(grip, Settings.InterfaceText.Get("拖动边缘可调整窗口大小", "Drag edges to resize"));
             }
             Surface.Children.Add(grip);
             WireDrag(grip, edge);
@@ -172,9 +172,20 @@ public sealed partial class LauncherWindow
         var target = positioned ? AppWindow.Id : App.Window.AppWindow.Id;
         var work = ScreenWorkArea(DisplayArea.GetFromWindowId(target, DisplayAreaFallback.Nearest));
         double scale = Math.Max(1, GetDpiForWindow(positioned ? Hwnd : App.WindowHandle) / 96d);
-        int height = 118 + (home ? 76 : 0) + Math.Clamp(currentRows.Length, home ? 0 : 1, 7) * 54;
-        if (ActionLayer.Visibility == Visibility.Visible) height = Math.Max(height, 316);
-        var size = new SizeInt32(Math.Min(work.Width, (int)Math.Round(700 * scale)),
+        int height;
+        if (home)
+        {
+            int cols = Math.Max(4, gridColumns);
+            int favRows = favorites.Length == 0 ? 0 : Math.Min(2, (favorites.Length + cols - 1) / cols);
+            int favHeight = favRows == 0 ? 30 : favRows * 76 + 4;
+            int recHeight = recentRows.Length == 0 ? 28 : Math.Min(recentRows.Length, 4) * 42 + 4;
+            height = 108 + 30 + favHeight + 36 + recHeight;
+        }
+        else
+        {
+            height = 112 + Math.Clamp(currentRows.Length, 1, 9) * 42;
+        }
+        var size = new SizeInt32(Math.Min(work.Width, (int)Math.Round(680 * scale)),
             Math.Min(work.Height, (int)Math.Round(height * scale)));
         if (!AppWindow.Size.Equals(size)) AppWindow.Resize(size);
         var position = positioned ? AppWindow.Position : new PointInt32(work.X + (work.Width - size.Width) / 2,

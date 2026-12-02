@@ -46,6 +46,7 @@ public partial class App : Application
     public static Features.CreateOrRename.NamingViewModel Naming { get; private set; } = null!;
     public static Features.SpaceAnalysis.SpaceAnalysisViewModel Space { get; private set; } = null!;
     public static Features.Cleanup.CleanupViewModel Cleanup { get; private set; } = null!;
+    internal static Core.Features.Cleanup.ICleanupService FileLockService { get; private set; } = null!;
     public static Features.Outputs.OutputsViewModel Outputs { get; private set; } = null!;
     public static Features.Tasks.ProcessingJobsViewModel Jobs { get; private set; } = null!;
     public static Features.Settings.EnginesViewModel EngineSettings { get; private set; } = null!;
@@ -117,11 +118,12 @@ public partial class App : Application
         }
         var inbox = new Infrastructure.Windows.ExplorerActivationQueue();
         var initial = LaunchArguments();
+        bool unlockLaunch = Core.Settings.ExplorerActivation.Parse(initial)?.Action == Core.Settings.ExplorerAction.Unlock;
         if (initial.Length > 0 && !BackgroundLaunch) inbox.Post(initial);
         activations = new Infrastructure.Windows.InstanceActivation(instance).ListenAsync(inbox.Post, ReportFailure, lifetime.Token);
         var helper = Path.Combine(AppContext.BaseDirectory, "FileAssistant.SpaceScan.exe");
         indexRuntime = new Indexing.Windows.SharedIndexEngine(Path.Combine(Core.AppProfile.Directory, "Indexes"), helper,
-            settings: () => Preferences?.Current ?? new()) { MaintainIndexStorage = true };
+            settings: () => Preferences?.Current ?? new()) { MaintainIndexStorage = true, IdleMaintenanceDelay = TimeSpan.FromSeconds(90) };
         await InitializeWorkspaceAsync(Core.AppProfile.Directory, indexRuntime, indexRuntime);
         try
         {
@@ -137,7 +139,8 @@ public partial class App : Application
             activationDispatch = inbox.RunAsync(DispatchExplorerAsync, lifetime.Token);
             Window.AppWindow.Closing += OnWindowClosing;
             Window.Activated += CheckUpdateOnFirstActivation;
-            if (!BackgroundLaunch) Window.Activate();
+            if (!BackgroundLaunch && !unlockLaunch) Window.Activate();
+            else if (unlockLaunch) Window.Activated += WarmAfterUnlockLaunch;
 
         }
         catch (Exception ex)
@@ -147,23 +150,31 @@ public partial class App : Application
             catch (Exception) { }
             throw;
         }
-        if (Preferences.Current.PrewarmIndex || BackgroundLaunch) indexWarmup = WarmIndexAsync();
+        if (!unlockLaunch && (Preferences.Current.PrewarmIndex || BackgroundLaunch)) indexWarmup = WarmIndexAsync();
         startupMaintenance = Task.WhenAll(RunStartupMaintenanceAsync(),
             ReleaseStartupBuffersAsync(collectionsLoading, indexWarmup, lifetime.Token));
+    }
+
+    private void WarmAfterUnlockLaunch(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated) return;
+        Window.Activated -= WarmAfterUnlockLaunch;
+        if (!closing && Preferences.Current.PrewarmIndex) indexWarmup = WarmIndexAsync();
     }
 
     private static async Task ReleaseStartupBuffersAsync(Task collections, Task warmup, CancellationToken stop)
     {
         try
         {
-            await Task.WhenAll(collections, warmup).WaitAsync(stop).ConfigureAwait(false);
-            await Task.Delay(TimeSpan.FromSeconds(3), stop).ConfigureAwait(false);
-            const long spareSegmentBytes = 8L * 1024 * 1024;
-            long committed = GC.GetGCMemoryInfo().TotalCommittedBytes;
-            // Before the first full collection, GetTotalMemory still includes discarded startup objects.
-            bool uncollectedStartupHeap = GC.CollectionCount(GC.MaxGeneration) == 0 && committed >= 2 * spareSegmentBytes;
-            if (uncollectedStartupHeap || committed - GC.GetTotalMemory(false) >= spareSegmentBytes)
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            await collections.WaitAsync(stop).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(2), stop).ConfigureAwait(false);
+            await Bootstrap.MemoryReclaimer.TrimAsync(compactLoh: true).ConfigureAwait(false);
+            if (!warmup.IsCompleted)
+            {
+                await warmup.WaitAsync(stop).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(2), stop).ConfigureAwait(false);
+                await Bootstrap.MemoryReclaimer.TrimAsync(compactLoh: true).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
@@ -183,6 +194,11 @@ public partial class App : Application
         catch (Exception error) { ReportFailure(error); return; }
         finally { decidingClose = false; }
         closing = true;
+        CancelBackgroundTrim();
+        CancelLauncherTrim();
+        foreach (var window in locksmithWindows.ToArray()) window.Close();
+        trayMenu?.Release();
+        trayMenu = null;
         inputLifetime.Cancel();
         Search.Deactivate();
         Workspace.CancelLoadingCommand.Execute(null);
@@ -309,7 +325,8 @@ public partial class App : Application
         Naming.FilesRemoved += SynchronizeRemovedPaths;
         Space.FilesRemoved += SynchronizeRemovedPaths;
         duplicatesRemoved += SynchronizeRemovedPaths;
-        Cleanup = new(new Infrastructure.Cleanup.CleanupService(Path.Combine(AppContext.BaseDirectory, "FileAssistant.CleanupHost.exe")), Jobs);
+        FileLockService = new Infrastructure.Cleanup.CleanupService(Path.Combine(AppContext.BaseDirectory, "FileAssistant.CleanupHost.exe"));
+        Cleanup = new(FileLockService, Jobs);
         Cleanup.FilesRemoved += SynchronizeRemovedPaths;
         Cleanup.SoftwareChanged += (_, _) => { if (!closing) _ = Space.RefreshAfterCleanupAsync(); Search.FilePathsChanged(); };
         void SynchronizeRemovedPaths(object? sender, IReadOnlyList<string> removed)
@@ -346,7 +363,12 @@ public partial class App : Application
 
     private async Task WarmIndexAsync()
     {
-        try { await indexRuntime!.EnsureReadyAsync(null, lifetime.Token); }
+        try
+        {
+            // Defer background index catch-up briefly so initial login UI stays instant with minimal startup disk I/O.
+            await Task.Delay(TimeSpan.FromSeconds(3), lifetime.Token).ConfigureAwait(false);
+            await indexRuntime!.EnsureReadyAsync(null, lifetime.Token).ConfigureAwait(false);
+        }
         catch (Exception) { /* The search view presents the retained failure and an explicit retry. */ }
     }
 

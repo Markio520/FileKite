@@ -21,7 +21,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock
-                                    Text="常用预设"
+                                    controls:WorkspaceLocalization.Text="常用预设"
                                     Style="{StaticResource OpLabelStyle}"
                                     VerticalAlignment="Center"
                                     TextTrimming="CharacterEllipsis" />
@@ -43,8 +43,8 @@
                                             IsChecked="{x:Bind ViewModel.IsWebPPreset, Mode=OneWay}"
                                             Visibility="{x:Bind ViewModel.CanPresetWebP, Mode=OneWay}"
                                             Click="ScenarioPreset_Click"
-                                            AutomationProperties.Name="网页轻量 WebP · 82%"
-                                            ToolTipService.ToolTip="网页轻量 WebP · 82%" />
+                                            controls:WorkspaceLocalization.Name="网页轻量 WebP · 82%"
+                                            controls:WorkspaceLocalization.Tip="网页轻量 WebP · 82%" />
                                         <ToggleButton
                                             Tag="png"
                                             Content="PNG"
@@ -55,8 +55,8 @@
                                             IsChecked="{x:Bind ViewModel.IsPngPreset, Mode=OneWay}"
                                             Visibility="{x:Bind ViewModel.CanPresetPng, Mode=OneWay}"
                                             Click="ScenarioPreset_Click"
-                                            AutomationProperties.Name="无损透明 PNG"
-                                            ToolTipService.ToolTip="无损透明 PNG" />
+                                            controls:WorkspaceLocalization.Name="无损透明 PNG"
+                                            controls:WorkspaceLocalization.Tip="无损透明 PNG" />
                                         <ToggleButton
                                             Tag="jpg"
                                             Content="JPG"
@@ -67,8 +67,8 @@
                                             IsChecked="{x:Bind ViewModel.IsJpgPreset, Mode=OneWay}"
                                             Visibility="{x:Bind ViewModel.CanPresetJpg, Mode=OneWay}"
                                             Click="ScenarioPreset_Click"
-                                            AutomationProperties.Name="高兼容 JPG · 90%"
-                                            ToolTipService.ToolTip="高兼容 JPG · 90%" />
+                                            controls:WorkspaceLocalization.Name="高兼容 JPG · 90%"
+                                            controls:WorkspaceLocalization.Tip="高兼容 JPG · 90%" />
                                         <ToggleButton
                                             Tag="pdf"
                                             Content="PDF"
@@ -79,8 +79,8 @@
                                             IsChecked="{x:Bind ViewModel.IsPdfPreset, Mode=OneWay}"
                                             Visibility="{x:Bind ViewModel.CanPresetPdf, Mode=OneWay}"
                                             Click="ScenarioPreset_Click"
-                                            AutomationProperties.Name="归档或图集 PDF"
-                                            ToolTipService.ToolTip="归档或图集 PDF" />
+                                            controls:WorkspaceLocalization.Name="归档或图集 PDF"
+                                            controls:WorkspaceLocalization.Tip="归档或图集 PDF" />
                                         <ToggleButton
                                             Tag="mp3"
                                             Content="MP3"
@@ -91,8 +91,8 @@
                                             IsChecked="{x:Bind ViewModel.IsMp3Preset, Mode=OneWay}"
                                             Visibility="{x:Bind ViewModel.CanPresetMp3, Mode=OneWay}"
                                             Click="ScenarioPreset_Click"
-                                            AutomationProperties.Name="音频 MP3 · 192 kbps"
-                                            ToolTipService.ToolTip="音频 MP3 · 192 kbps" />
+                                            controls:WorkspaceLocalization.Name="音频 MP3 · 192 kbps"
+                                            controls:WorkspaceLocalization.Tip="音频 MP3 · 192 kbps" />
                                         <ToggleButton
                                             Tag="mp4"
                                             Content="MP4"
@@ -103,8 +103,8 @@
                                             IsChecked="{x:Bind ViewModel.IsMp4Preset, Mode=OneWay}"
                                             Visibility="{x:Bind ViewModel.CanPresetMp4, Mode=OneWay}"
                                             Click="ScenarioPreset_Click"
-                                            AutomationProperties.Name="兼容 MP4 视频"
-                                            ToolTipService.ToolTip="兼容 MP4 视频" />
+                                            controls:WorkspaceLocalization.Name="兼容 MP4 视频"
+                                            controls:WorkspaceLocalization.Tip="兼容 MP4 视频" />
                                     </StackPanel>
                                 </ScrollViewer>
                             </Grid>
@@ -115,19 +115,20 @@
                                     <ColumnDefinition Width="3*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock
-                                    Text="输出格式"
+                                    controls:WorkspaceLocalization.Text="输出格式"
                                     Style="{StaticResource OpLabelStyle}"
                                     VerticalAlignment="Center"
                                     TextTrimming="CharacterEllipsis" />
                                 <controls:SelectionDropDown
                                     Grid.Column="1"
                                     Style="{StaticResource OpPlainDropDownStyle}"
+                                    controls:WorkspaceLocalization.Options="True"
                                     ItemsSource="{x:Bind ViewModel.Formats, Mode=OneWay}"
                                     SelectedValue="{x:Bind ViewModel.TargetFormatValue, Mode=TwoWay}"
                                     ButtonContent="{x:Bind ViewModel.FormatButtonContent, Mode=OneWay}"
                                     IsEnabled="{x:Bind ViewModel.CanSelectFormat, Mode=OneWay}"
                                     HorizontalAlignment="Stretch"
-                                    AutomationProperties.Name="转换输出格式" />
+                                    controls:WorkspaceLocalization.Name="转换输出格式" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -137,7 +138,7 @@
                         Severity="Warning"
                         Message="{x:Bind ViewModel.FormatFeedback, Mode=OneWay}" />
                     <Button
-                        Content="前往引擎管理"
+                        controls:WorkspaceLocalization.Content="前往引擎管理"
                         Command="{x:Bind ViewModel.OpenEngineManagementCommand}"
                         Visibility="{x:Bind ViewModel.HasMissingEngine, Mode=OneWay}"
                         HorizontalAlignment="Left" />
@@ -148,37 +149,39 @@
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="处理模式" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="处理模式" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <controls:SelectionDropDown
                             Grid.Column="1"
                             Style="{StaticResource OpSoftDropDownStyle}"
+                            controls:WorkspaceLocalization.Options="True"
                             ItemsSource="{x:Bind ViewModel.Modes}"
                             SelectedValue="{x:Bind ViewModel.ModeValue, Mode=TwoWay}"
                             HorizontalAlignment="Stretch"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                            AutomationProperties.Name="转换处理模式" />
+                            controls:WorkspaceLocalization.Name="转换处理模式" />
                     </Grid>
                     <Grid Style="{StaticResource OpPropertyRowStyle}" Visibility="{x:Bind ViewModel.ShowProcessing, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="压缩预设" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="压缩预设" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <controls:SelectionDropDown
                             Grid.Column="1"
                             Style="{StaticResource OpSoftDropDownStyle}"
+                            controls:WorkspaceLocalization.Options="True"
                             ItemsSource="{x:Bind ViewModel.Presets}"
                             SelectedValue="{x:Bind ViewModel.PresetValue, Mode=TwoWay}"
                             HorizontalAlignment="Stretch"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                            AutomationProperties.Name="压缩预设" />
+                            controls:WorkspaceLocalization.Name="压缩预设" />
                     </Grid>
                     <Grid Style="{StaticResource OpPropertyRowStyle}" Visibility="{x:Bind ViewModel.ShowQuality, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="图片质量" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="图片质量" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <Grid Grid.Column="1" Background="{ThemeResource OpSoftBrush}" BorderBrush="{ThemeResource OpFieldEdgeBrush}" BorderThickness="1" CornerRadius="6" ColumnSpacing="2">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="44" />
@@ -193,7 +196,7 @@
                                 SmallChange="1"
                                 SpinButtonPlacementMode="Hidden"
                                 Value="{x:Bind ViewModel.Quality, Mode=TwoWay}"
-                                AutomationProperties.Name="图片质量百分比"
+                                controls:WorkspaceLocalization.Name="图片质量百分比"
                                 IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
                             <TextBlock Text="%" Grid.Column="1" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" />
                             <Slider
@@ -206,7 +209,7 @@
                                 StepFrequency="1"
                                 Value="{x:Bind ViewModel.Quality, Mode=TwoWay}"
                                 IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                                AutomationProperties.Name="图片质量" />
+                                controls:WorkspaceLocalization.Name="图片质量" />
                         </Grid>
                     </Grid>
                     <Grid Style="{StaticResource OpPropertyRowStyle}" Visibility="{x:Bind ViewModel.ShowSize, Mode=OneWay}">
@@ -214,7 +217,7 @@
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="最长边 (px)" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="最长边 (px)" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <NumberBox
                             Grid.Column="1"
                             Style="{StaticResource OpSoftNumberBoxStyle}"
@@ -222,16 +225,16 @@
                             Minimum="0"
                             Maximum="16384"
                             SpinButtonPlacementMode="Hidden"
-                            AutomationProperties.Name="最长边（px，0 为原尺寸）"
+                            controls:WorkspaceLocalization.Name="最长边（px，0 为原尺寸）"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                            ToolTipService.ToolTip="0 表示保持原尺寸" />
+                            controls:WorkspaceLocalization.Tip="0 表示保持原尺寸" />
                     </Grid>
                     <Grid Style="{StaticResource OpPropertyRowStyle}" Visibility="{x:Bind ViewModel.ShowPdfDpi, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="PDF 分辨率" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="PDF 分辨率" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <NumberBox
                             Grid.Column="1"
                             Style="{StaticResource OpSoftNumberBoxStyle}"
@@ -240,14 +243,14 @@
                             Maximum="600"
                             SpinButtonPlacementMode="Hidden"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                            AutomationProperties.Name="PDF 导出分辨率（DPI）" />
+                            controls:WorkspaceLocalization.Name="PDF 导出分辨率（DPI）" />
                     </Grid>
                     <Grid Style="{StaticResource OpPropertyRowStyle}" Visibility="{x:Bind ViewModel.ShowVideo, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="视频码率" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="视频码率" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <NumberBox
                             Grid.Column="1"
                             Style="{StaticResource OpSoftNumberBoxStyle}"
@@ -256,14 +259,14 @@
                             Maximum="100000"
                             SpinButtonPlacementMode="Hidden"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                            AutomationProperties.Name="视频码率（kbps）" />
+                            controls:WorkspaceLocalization.Name="视频码率（kbps）" />
                     </Grid>
                     <Grid Style="{StaticResource OpPropertyRowStyle}" Visibility="{x:Bind ViewModel.ShowAudioBitrate, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="音频码率" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="音频码率" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <NumberBox
                             Grid.Column="1"
                             Style="{StaticResource OpSoftNumberBoxStyle}"
@@ -271,59 +274,62 @@
                             Minimum="1"
                             SpinButtonPlacementMode="Hidden"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                            AutomationProperties.Name="音频码率（kbps）" />
+                            controls:WorkspaceLocalization.Name="音频码率（kbps）" />
                     </Grid>
                     <Grid Style="{StaticResource OpPropertyRowStyle}" Visibility="{x:Bind ViewModel.ShowSampleRate, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="采样率" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="采样率" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <controls:SelectionDropDown
                             Grid.Column="1"
                             Style="{StaticResource OpSoftDropDownStyle}"
+                            controls:WorkspaceLocalization.Options="True"
                             ItemsSource="{x:Bind ViewModel.SampleRates}"
                             SelectedValue="{x:Bind ViewModel.SampleRate, Mode=TwoWay}"
                             HorizontalAlignment="Stretch"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                            AutomationProperties.Name="音频采样率" />
+                            controls:WorkspaceLocalization.Name="音频采样率" />
                     </Grid>
                     <Grid Style="{StaticResource OpPropertyRowStyle}" Visibility="{x:Bind ViewModel.ShowDelimited, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="文本编码" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="文本编码" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <controls:SelectionDropDown
                             Grid.Column="1"
                             Style="{StaticResource OpSoftDropDownStyle}"
+                            controls:WorkspaceLocalization.Options="True"
                             ItemsSource="{x:Bind ViewModel.Encodings}"
                             SelectedValue="{x:Bind ViewModel.EncodingValue, Mode=TwoWay}"
                             HorizontalAlignment="Stretch"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                            AutomationProperties.Name="表格文本编码" />
+                            controls:WorkspaceLocalization.Name="表格文本编码" />
                     </Grid>
                     <Grid Style="{StaticResource OpPropertyRowStyle}" Visibility="{x:Bind ViewModel.ShowSeparator, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="CSV 分隔符" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="CSV 分隔符" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <controls:SelectionDropDown
                             Grid.Column="1"
                             Style="{StaticResource OpSoftDropDownStyle}"
+                            controls:WorkspaceLocalization.Options="True"
                             ItemsSource="{x:Bind ViewModel.Separators}"
                             SelectedValue="{x:Bind ViewModel.SeparatorValue, Mode=TwoWay}"
                             HorizontalAlignment="Stretch"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                            AutomationProperties.Name="CSV 分隔符" />
+                            controls:WorkspaceLocalization.Name="CSV 分隔符" />
                     </Grid>
                     <Grid Style="{StaticResource OpPropertyRowStyle}" Visibility="{x:Bind ViewModel.ShowSheet, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="导出工作表" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="导出工作表" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <NumberBox
                             Grid.Column="1"
                             Style="{StaticResource OpSoftNumberBoxStyle}"
@@ -331,8 +337,8 @@
                             Minimum="0"
                             SpinButtonPlacementMode="Hidden"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                            AutomationProperties.Name="导出工作表（0 表示全部）"
-                            ToolTipService.ToolTip="0 表示全部工作表" />
+                            controls:WorkspaceLocalization.Name="导出工作表（0 表示全部）"
+                            controls:WorkspaceLocalization.Tip="0 表示全部工作表" />
                     </Grid>
 
                     <Border Style="{StaticResource OpDividerStyle}" />
@@ -341,7 +347,7 @@
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="保存位置" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="保存位置" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <Grid Grid.Column="1" CornerRadius="6" Background="{ThemeResource OpSoftBrush}" BorderBrush="{ThemeResource OpFieldEdgeBrush}" BorderThickness="1">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -351,10 +357,10 @@
                                 Style="{StaticResource OpSoftTextBoxStyle}"
                                 BorderThickness="0"
                                 Text="{x:Bind ViewModel.OutputDirectory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                PlaceholderText="{x:Bind ViewModel.OutputPlaceholder, Mode=OneWay}"
+                                controls:WorkspaceLocalization.Placeholder="{x:Bind ViewModel.OutputPlaceholder, Mode=OneWay}"
                                 IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                                 ToolTipService.ToolTip="{x:Bind ViewModel.OutputDirectory, Mode=OneWay}"
-                                AutomationProperties.Name="转换输出文件夹" />
+                                controls:WorkspaceLocalization.Name="转换输出文件夹" />
                             <Button
                                 Grid.Column="1"
                                 Style="{StaticResource WorkspaceIconButtonStyle}"
@@ -365,8 +371,8 @@
                                 Padding="0"
                                 Click="PickOutput_Click"
                                 IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
-                                ToolTipService.ToolTip="选择输出文件夹"
-                                AutomationProperties.Name="选择输出文件夹">
+                                controls:WorkspaceLocalization.Tip="选择输出文件夹"
+                                controls:WorkspaceLocalization.Name="选择输出文件夹">
                                 <FontIcon Glyph="&#xE838;" FontSize="15" Foreground="{ThemeResource WorkspaceCategoryFolderBrush}" />
                             </Button>
                         </Grid>
@@ -376,14 +382,15 @@
                             <ColumnDefinition Width="2*" />
                             <ColumnDefinition Width="3*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="同名策略" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock controls:WorkspaceLocalization.Text="同名策略" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <controls:SelectionDropDown
                             Grid.Column="1"
                             Style="{StaticResource OpSoftDropDownStyle}"
+                            controls:WorkspaceLocalization.Options="True"
                             ItemsSource="{x:Bind ViewModel.ConflictPolicies}"
                             SelectedValue="{x:Bind ViewModel.ConflictPolicyValue, Mode=TwoWay}"
                             HorizontalAlignment="Stretch"
-                            AutomationProperties.Name="转换同名策略"
+                            controls:WorkspaceLocalization.Name="转换同名策略"
                             IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
                     </Grid>
                     <Border Style="{StaticResource OpPreviewStyle}" Visibility="{x:Bind ViewModel.HasFormats, Mode=OneWay}">
@@ -393,7 +400,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="产物" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock controls:WorkspaceLocalization.Text="产物" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             <TextBlock
                                 Text="{x:Bind ViewModel.ProductName, Mode=OneWay}"
                                 Grid.Column="1"
@@ -422,7 +429,7 @@
                             Style="{StaticResource OpDisclosureStyle}"
                             IsEnabled="{x:Bind ViewModel.HasPreviewDetails, Mode=OneWay}"
                             ToolTipService.ToolTip="{x:Bind ViewModel.PlanSummary, Mode=OneWay}"
-                            AutomationProperties.Name="查看计划明细">
+                            controls:WorkspaceLocalization.Name="查看计划明细">
                             <Button.Flyout>
                                 <Flyout Placement="Left">
                                     <ListView
@@ -432,7 +439,7 @@
                                         MaxHeight="360"
                                         Width="340"
                                         Padding="0"
-                                        AutomationProperties.Name="转换计划明细" />
+                                        controls:WorkspaceLocalization.Name="转换计划明细" />
                                 </Flyout>
                             </Button.Flyout>
                             <Grid ColumnSpacing="4">
@@ -442,12 +449,12 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock
-                                    Text="转换计划明细"
+                                    controls:WorkspaceLocalization.Text="转换计划明细"
                                     Style="{StaticResource OpLabelStyle}"
                                     VerticalAlignment="Center"
                                     TextTrimming="CharacterEllipsis" />
                                 <TextBlock
-                                    Text="{x:Bind ViewModel.PlanCount, Mode=OneWay}"
+                                    controls:WorkspaceLocalization.Text="{x:Bind ViewModel.PlanCount, Mode=OneWay}"
                                     Grid.Column="1"
                                     Style="{StaticResource OpLabelStyle}"
                                     VerticalAlignment="Center" />
@@ -458,8 +465,8 @@
                             Grid.Column="1"
                             Command="{x:Bind ViewModel.BuildPlanCommand}"
                             Style="{StaticResource WorkspaceIconButtonStyle}"
-                            AutomationProperties.Name="刷新转换计划"
-                            ToolTipService.ToolTip="重新检查文件和输出路径">
+                            controls:WorkspaceLocalization.Name="刷新转换计划"
+                            controls:WorkspaceLocalization.Tip="重新检查文件和输出路径">
                             <FontIcon Glyph="&#xE72C;" FontSize="13" />
                         </Button>
                     </Grid>
@@ -469,7 +476,7 @@
                         TextWrapping="Wrap"
                         Visibility="{x:Bind ViewModel.HasStatusMessage, Mode=OneWay}"
                         AutomationProperties.LiveSetting="Polite" />
-                    <Button Content="预览所选文件" FontSize="12" Padding="9,4" Visibility="{x:Bind ViewModel.Input.HasSelection, Mode=OneWay}">
+                    <Button controls:WorkspaceLocalization.Content="预览所选文件" FontSize="12" Padding="9,4" Visibility="{x:Bind ViewModel.Input.HasSelection, Mode=OneWay}">
                         <Button.Flyout>
                             <Flyout Placement="Left">
                                 <StackPanel Width="310" Spacing="6">
@@ -491,14 +498,14 @@
                     </Button>
                     <!-- In-Place Collapsible Advanced & Format Notes Drawer (Zero Subpage Jump) -->
                     <Border Style="{StaticResource OpDividerStyle}" />
-                    <Button x:Name="AdvancedToggle" Style="{StaticResource OpDisclosureStyle}" Click="ToggleAdvanced_Click" AutomationProperties.Name="高级选项与格式说明">
+                    <Button x:Name="AdvancedToggle" Style="{StaticResource OpDisclosureStyle}" Click="ToggleAdvanced_Click" controls:WorkspaceLocalization.Name="高级选项与格式说明">
                         <Grid ColumnSpacing="5">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <FontIcon x:Name="AdvancedChevron" Glyph="&#xE76C;" FontSize="10" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
-                            <TextBlock Grid.Column="1" Text="高级选项与格式说明" VerticalAlignment="Center" FontSize="12" Style="{StaticResource OpLabelStyle}" />
+                            <TextBlock Grid.Column="1" controls:WorkspaceLocalization.Text="高级选项与格式说明" VerticalAlignment="Center" FontSize="12" Style="{StaticResource OpLabelStyle}" />
                         </Grid>
                     </Button>
                     <ContentControl x:Name="AdvancedBody" Visibility="Collapsed" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" HorizontalContentAlignment="Stretch">
@@ -508,17 +515,17 @@
                                     <ColumnDefinition Width="2*" />
                                     <ColumnDefinition Width="3*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="音轨序号" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock controls:WorkspaceLocalization.Text="音轨序号" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 <NumberBox
                                     Grid.Column="1"
                                     Style="{StaticResource OpSoftNumberBoxStyle}"
                                     Value="{x:Bind ViewModel.AudioTrack, Mode=TwoWay}"
                                     Minimum="1"
                                     SpinButtonPlacementMode="Hidden"
-                                    AutomationProperties.Name="音轨序号（从 1 开始）" />
+                                    controls:WorkspaceLocalization.Name="音轨序号（从 1 开始）" />
                             </Grid>
                             <CheckBox
-                                Content="TIFF 处理全部页面"
+                                controls:WorkspaceLocalization.Content="TIFF 处理全部页面"
                                 FontSize="12"
                                 MinHeight="28"
                                 IsChecked="{x:Bind ViewModel.AllTiffPages, Mode=TwoWay}"
@@ -528,23 +535,23 @@
                                     <ColumnDefinition Width="2*" />
                                     <ColumnDefinition Width="3*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="静态帧 / 页" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock controls:WorkspaceLocalization.Text="静态帧 / 页" Style="{StaticResource OpLabelStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 <NumberBox
                                     Grid.Column="1"
                                     Style="{StaticResource OpSoftNumberBoxStyle}"
                                     Value="{x:Bind ViewModel.Frame, Mode=TwoWay}"
                                     Minimum="1"
                                     SpinButtonPlacementMode="Hidden"
-                                    AutomationProperties.Name="静态图帧 / 页（从 1 开始）" />
+                                    controls:WorkspaceLocalization.Name="静态图帧 / 页（从 1 开始）" />
                             </Grid>
                             <CheckBox
-                                Content="导入时将等号开头内容作为公式"
+                                controls:WorkspaceLocalization.Content="导入时将等号开头内容作为公式"
                                 FontSize="12"
                                 MinHeight="28"
                                 IsChecked="{x:Bind ViewModel.ImportFormulas, Mode=TwoWay}"
                                 Visibility="{x:Bind ViewModel.ShowImportFormulas, Mode=OneWay}" />
                             <CheckBox
-                                Content="导出公式（不选则导出计算结果）"
+                                controls:WorkspaceLocalization.Content="导出公式（不选则导出计算结果）"
                                 FontSize="12"
                                 MinHeight="28"
                                 IsChecked="{x:Bind ViewModel.ExportFormulas, Mode=TwoWay}"
@@ -556,26 +563,16 @@
                         </StackPanel>
                     </ContentControl>
                 </StackPanel>
-                <Border Visibility="{x:Bind ViewModel.IsExecuting, Mode=OneWay}">
-                    <StackPanel Spacing="10">
-                        <ProgressBar
-                            Value="{x:Bind ViewModel.ActiveJob.Progress, Mode=OneWay}"
-                            Maximum="100"
-                            Foreground="{ThemeResource WorkspaceAccentBrush}"
-                            AutomationProperties.Name="转换进度" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.ActiveJob.Status, Mode=OneWay}"
-                            TextWrapping="Wrap"
-                            Style="{StaticResource WorkspaceCaptionStyle}" />
-                    </StackPanel>
-                </Border>
+                <controls:BatchProgressCard
+                    Visibility="{x:Bind ViewModel.IsExecuting, Mode=OneWay}"
+                    controls:WorkspaceLocalization.Text="正在执行格式转换…"
+                    Progress="{x:Bind ViewModel.ActiveJob.Progress, Mode=OneWay}"
+                    Status="{x:Bind ViewModel.ActiveJob.Status, Mode=OneWay}"
+                    controls:WorkspaceLocalization.Name="转换进度" />
                 <Border Visibility="{x:Bind ViewModel.ShowResultPanel, Mode=OneWay}">
                     <StackPanel Spacing="10">
-                        <TextBlock
-                            Text="{x:Bind ViewModel.ResultSummary, Mode=OneWay}"
-                            TextWrapping="Wrap"
-                            Style="{StaticResource WorkspaceSectionLabelStyle}" />
-                        <Button Content="查看结果明细" HorizontalAlignment="Left" Visibility="{x:Bind ViewModel.HasPreviewDetails, Mode=OneWay}">
+                        <controls:BatchResultHeader Summary="{x:Bind ViewModel.ResultSummary, Mode=OneWay}" />
+                        <Button controls:WorkspaceLocalization.Content="查看结果明细" HorizontalAlignment="Left" Visibility="{x:Bind ViewModel.HasPreviewDetails, Mode=OneWay}">
                             <Button.Flyout>
                                 <Flyout Placement="Left">
                                     <ListView
@@ -585,7 +582,7 @@
                                         MaxHeight="360"
                                         Width="340"
                                         Padding="0"
-                                        AutomationProperties.Name="转换结果明细" />
+                                        controls:WorkspaceLocalization.Name="转换结果明细" />
                                 </Flyout>
                             </Button.Flyout>
                         </Button>
@@ -595,7 +592,7 @@
                             Visibility="{x:Bind ViewModel.HasOutputs, Mode=OneWay}">
                             <StackPanel Spacing="8">
                                 <TextBlock
-                                    Text="继续处理本次产物"
+                                    controls:WorkspaceLocalization.Text="继续处理本次产物"
                                     Style="{StaticResource WorkspaceCaptionStyle}"
                                     FontWeight="SemiBold" />
                                 <Grid ColumnSpacing="6">
@@ -604,30 +601,30 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Button
-                                        Content="用新文件去改名"
+                                        controls:WorkspaceLocalization.Content="用新文件去改名"
                                         Click="HandoffToNaming_Click"
                                         FontSize="12"
                                         Padding="8,5"
                                         HorizontalAlignment="Stretch"
-                                        ToolTipService.ToolTip="将本次转换生成的新文件送入批量改名" />
+                                        controls:WorkspaceLocalization.Tip="将本次转换生成的新文件送入批量改名" />
                                     <Button
                                         Grid.Column="1"
-                                        Content="用新文件去整理"
+                                        controls:WorkspaceLocalization.Content="用新文件去整理"
                                         Click="HandoffToCopy_Click"
                                         FontSize="12"
                                         Padding="8,5"
                                         HorizontalAlignment="Stretch"
-                                        ToolTipService.ToolTip="将本次转换生成的新文件送入文件整理" />
+                                        controls:WorkspaceLocalization.Tip="将本次转换生成的新文件送入文件整理" />
                                 </Grid>
                                 <Button
-                                    Content="新文件加入暂存区"
+                                    controls:WorkspaceLocalization.Content="新文件加入暂存区"
                                     Click="HandoffToStaging_Click"
                                     FontSize="12"
                                     Padding="10,5"
                                     HorizontalAlignment="Stretch"
-                                    ToolTipService.ToolTip="将本次生成的新文件加入暂存区，方便后续跨模块复用" />
+                                    controls:WorkspaceLocalization.Tip="将本次生成的新文件加入暂存区，方便后续跨模块复用" />
                                 <Button
-                                    Content="查看本次输出"
+                                    controls:WorkspaceLocalization.Content="查看本次输出"
                                     Command="{x:Bind ViewModel.ShowOutputsCommand}"
                                     FontSize="12"
                                     Padding="10,5"
@@ -646,8 +643,8 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <ProgressBar IsIndeterminate="True" VerticalAlignment="Center" AutomationProperties.Name="正在检查转换计划" />
-                        <Button Content="取消检查" Command="{x:Bind ViewModel.CancelCommand}" Grid.Column="1" />
+                        <ProgressBar IsIndeterminate="True" VerticalAlignment="Center" controls:WorkspaceLocalization.Name="正在检查转换计划" />
+                        <Button controls:WorkspaceLocalization.Content="取消检查" Command="{x:Bind ViewModel.CancelCommand}" Grid.Column="1" />
                     </Grid>
                     <Grid>
                         <Grid ColumnSpacing="6" Visibility="{x:Bind ViewModel.ShowSettings, Mode=OneWay}">
@@ -656,13 +653,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock
-                                Text="{x:Bind ViewModel.FooterScope, Mode=OneWay}"
+                                controls:WorkspaceLocalization.Text="{x:Bind ViewModel.FooterScope, Mode=OneWay}"
                                 VerticalAlignment="Center"
                                 Style="{StaticResource OpLabelStyle}"
                                 TextTrimming="CharacterEllipsis"
                                 ToolTipService.ToolTip="{x:Bind ViewModel.ExecutionScope, Mode=OneWay}"
                                 AutomationProperties.LiveSetting="Polite" />
-                            <Button Content="开始转换" Command="{x:Bind ViewModel.RunCommand}" Grid.Column="1" Style="{StaticResource OpActionStyle}" />
+                            <Button controls:WorkspaceLocalization.Content="开始转换" Command="{x:Bind ViewModel.RunCommand}" Grid.Column="1" Style="{StaticResource OpActionStyle}" />
                         </Grid>
                         <Grid ColumnSpacing="6" Visibility="{x:Bind ViewModel.IsExecuting, Mode=OneWay}">
                             <Grid.ColumnDefinitions>
@@ -670,14 +667,14 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock
-                                Text="{x:Bind ViewModel.FooterScope, Mode=OneWay}"
+                                controls:WorkspaceLocalization.Text="{x:Bind ViewModel.FooterScope, Mode=OneWay}"
                                 VerticalAlignment="Center"
                                 Style="{StaticResource OpLabelStyle}"
                                 TextTrimming="CharacterEllipsis"
                                 ToolTipService.ToolTip="{x:Bind ViewModel.ExecutionScope, Mode=OneWay}"
                                 AutomationProperties.LiveSetting="Polite" />
                             <Button
-                                Content="取消转换"
+                                controls:WorkspaceLocalization.Content="取消转换"
                                 Command="{x:Bind ViewModel.CancelCommand}"
                                 Grid.Column="1"
                                 Style="{StaticResource OpActionStyle}" />
@@ -695,7 +692,7 @@
                                 ToolTipService.ToolTip="{x:Bind ViewModel.ResultSummary, Mode=OneWay}"
                                 AutomationProperties.LiveSetting="Polite" />
                             <Button
-                                Content="继续设置"
+                                controls:WorkspaceLocalization.Content="继续设置"
                                 Command="{x:Bind ViewModel.ContinueEditingCommand}"
                                 Grid.Column="1"
                                 Style="{StaticResource OpActionStyle}" />

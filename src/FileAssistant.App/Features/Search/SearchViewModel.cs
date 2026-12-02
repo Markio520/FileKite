@@ -246,6 +246,21 @@ public partial class SearchViewModel : ObservableObject
         needsSearch = !IsLoadingMore;
         Cancel();
     }
+
+    public bool ReleaseCachedResults()
+    {
+        if (IsBusy || Results.Count == 0 && SelectedItem is null) return false;
+        CancelIndexRefresh();
+        Results = [];
+        fetched = 0;
+        Total = 0;
+        SelectedItem = null;
+        SelectionCount = 0;
+        completedRequest = null;
+        needsSearch = true;
+        NotifyResultActions();
+        return true;
+    }
     private void Schedule()
     {
         needsSearch = true;

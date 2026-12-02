@@ -52,7 +52,7 @@ public sealed partial class FileInputView
         if (e.PropertyName == nameof(WorkspaceViewModel.SelectionCount))
         {
             var next = ViewModel.SelectionCount;
-            if (next > 0 && next != lastIslandSelectionCount) Controls.WorkspaceMotion.PlayPopBounce(IslandSummaryText, 1.14f);
+            if (next > 0 && next != lastIslandSelectionCount) Controls.WorkspaceMotion.PlayPopBounce(IslandSummaryBadge, 1.16f);
             lastIslandSelectionCount = next;
         }
         if (e.PropertyName == nameof(WorkspaceViewModel.CollectionRevision) ||

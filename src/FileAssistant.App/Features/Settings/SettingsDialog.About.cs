@@ -12,7 +12,7 @@ public sealed partial class SettingsDialog
 {
     private void BuildAbout()
     {
-        AddSection("版本与运行环境", "Version & environment", "纸鸢 FileKite Markio 作者 关于 软件 版本 环境 检查更新 更新公告 更新日志 QQ群 交流群 1135467486 GitHub 仓库 反馈 Issues .NET Windows App SDK WinUI 3 SQLite author specifications release feedback",
+        AddSection("版本与运行环境", "Version & environment", "纸鸢 FileKite Markio 作者 关于 软件 版本 环境 检查更新 更新公告 更新日志 诊断 日志 排障 QQ群 交流群 1135467486 GitHub 仓库 反馈 Issues .NET Windows App SDK WinUI 3 SQLite author specifications release feedback logs diagnostics",
             cards =>
         {
             var name = Label(InterfaceText.Brand, "SettingHeading");
@@ -91,21 +91,68 @@ public sealed partial class SettingsDialog
             cards.Children.Add(header);
             SwitchRow(cards, T("启动时自动检查更新提醒", "Check for updates at startup"), s => s.CheckUpdatesAtStartup, (s, v) => s with { CheckUpdatesAtStartup = v },
                 T("首次打开主窗口时检查 GitHub 正式版，离线时不提示", "Checks GitHub when the main window first opens. No reminder while offline."));
-            Row(cards, T("官方交流 QQ 群", "Official QQ Group"), ActionButton(T("复制群号", "Copy group ID"), () =>
+            Button copyQqBtn = null!;
+            copyQqBtn = ActionButton(T("复制群号", "Copy group ID"), () =>
             {
-                const string qqGroup = "1135467486";
-                var data = new DataPackage(); data.SetText(qqGroup);
+                var data = new DataPackage(); data.SetText(SettingsOperations.OfficialQqGroup);
                 Clipboard.SetContent(data);
-                Notify(T("已复制官方 QQ 群号", "QQ Group ID copied"), qqGroup, InfoBarSeverity.Success);
+                Controls.WorkspaceMotion.FlashCopied(copyQqBtn);
                 return Task.CompletedTask;
-            }), T("群号：1135467486 · 欢迎交流使用技巧与反馈建议", "Group ID: 1135467486 · Share feedback and tips"));
-            Row(cards, T("运行环境规格", "Runtime specifications"), ActionButton(T("复制规格信息", "Copy specifications"), () =>
+            });
+            Row(cards, T("官方交流 QQ 群", "Official QQ Group"), copyQqBtn,
+                string.Format(T("群号：{0} · 欢迎交流使用技巧与反馈建议", "Group ID: {0} · Share feedback and tips"), SettingsOperations.OfficialQqGroup));
+            Button copySpecsBtn = null!;
+            copySpecsBtn = ActionButton(T("复制规格信息", "Copy specifications"), () =>
             {
                 var data = new DataPackage(); data.SetText(SettingsOperations.RuntimeDetails);
                 Clipboard.SetContent(data);
-                Notify(T("运行环境信息已复制", "Runtime information copied"), "", InfoBarSeverity.Success);
+                Controls.WorkspaceMotion.FlashCopied(copySpecsBtn);
                 return Task.CompletedTask;
-            }), SettingsOperations.RuntimeSummary);
+            });
+            Row(cards, T("运行环境规格", "Runtime specifications"), copySpecsBtn, SettingsOperations.RuntimeSummary);
+
+            var logDir = Path.Combine(App.ProfileDirectory, "Logs");
+            var logFile = Path.Combine(logDir, "app-errors.log");
+            var openLogsBtn = ActionButton(T("打开日志目录", "Open logs"), async () =>
+            {
+                Directory.CreateDirectory(logDir);
+                var folder = await StorageFolder.GetFolderFromPathAsync(logDir);
+                if (!await Launcher.LaunchFolderAsync(folder))
+                    throw new IOException(T("无法打开日志目录。", "Could not open the log folder."));
+            });
+            Button copyDiagBtn = null!;
+            copyDiagBtn = ActionButton(T("复制诊断摘要", "Copy diagnostics"), () =>
+            {
+                var summary = new System.Text.StringBuilder();
+                summary.AppendLine(SettingsOperations.RuntimeDetails);
+                summary.AppendLine($"Profile: {App.ProfileDirectory}");
+                summary.AppendLine($"WorkingSet: {Environment.WorkingSet / (1024d * 1024d):0.0} MiB");
+                summary.AppendLine($"Theme: {App.Preferences.Current.Mode} / {App.Preferences.Current.Palette}");
+                if (File.Exists(logFile))
+                {
+                    var tail = File.ReadLines(logFile).TakeLast(20).ToArray();
+                    if (tail.Length > 0)
+                    {
+                        summary.AppendLine("--- Recent Error Log ---");
+                        foreach (var line in tail) summary.AppendLine(line);
+                    }
+                }
+                else
+                {
+                    summary.AppendLine("Recent Error Log: none");
+                }
+                var data = new DataPackage(); data.SetText(summary.ToString());
+                Clipboard.SetContent(data);
+                Controls.WorkspaceMotion.FlashCopied(copyDiagBtn);
+                return Task.CompletedTask;
+            });
+            var diagActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            diagActions.Children.Add(openLogsBtn);
+            diagActions.Children.Add(copyDiagBtn);
+            Row(cards, T("诊断日志与排障", "Diagnostic logs & troubleshooting"), diagActions,
+                File.Exists(logFile)
+                    ? T("已记录本机异常日志，反馈问题时可一键复制诊断摘要", "Error logs are saved locally. Copy a diagnostic summary when reporting issues.")
+                    : T("当前无异常日志记录，点击可查看日志目录或复制运行摘要", "No error logs recorded. Open the log folder or copy a runtime summary."));
             var links = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             var repoBtn = ActionButton(T("GitHub 仓库 ↗", "GitHub ↗"), () => OpenExternalUriAsync(SettingsOperations.RepositoryUrl));
             var issuesBtn = ActionButton(T("反馈问题 ↗", "Report issue ↗"), () => OpenExternalUriAsync(SettingsOperations.IssuesUrl));

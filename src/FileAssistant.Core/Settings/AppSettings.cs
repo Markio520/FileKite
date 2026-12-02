@@ -71,6 +71,7 @@ public sealed record AppSettings
     public DropDestination DropTarget { get; init; }
     public Features.Launcher.LauncherFilter LauncherDefault { get; init; }
     public bool ExplorerMenu { get; init; }
+    public ExplorerMenuItems ExplorerItems { get; init; } = ExplorerMenuItems.All;
 
     public OutputLocation OutputLocation { get; init; }
     public string OutputFolder { get; init; } = "";

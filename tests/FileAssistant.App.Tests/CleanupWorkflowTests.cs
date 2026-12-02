@@ -59,7 +59,7 @@ public sealed class CleanupWorkflowTests
         Assert.Same(software, model.SelectedSoftware);
 
         model.SetMode(false);
-        Assert.Contains(isProtected ? "受保护" : "卸载向导", model.Message);
+        Assert.Contains(isProtected ? "受保护" : "其他卸载方式", model.Message);
         Assert.Equal(2, model.Paths.Length);
     }
 

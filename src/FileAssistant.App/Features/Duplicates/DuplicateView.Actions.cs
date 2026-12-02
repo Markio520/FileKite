@@ -31,11 +31,15 @@ public sealed partial class DuplicateView
         var files = rows.Select(row => row.Review.Original).ToArray();
         var scope = rows.Select(row => row.Review).ToArray();
         var menu = MakeFileMenu(files);
-        AddMenuItem(menu, "对比副本", () => ToggleCompare(), rows.Length == 1);
+        AddMenuItem(menu, T("对比副本", "Compare copies"), () => ToggleCompare(), rows.Length == 1);
         menu.Items.Add(new MenuFlyoutSeparator());
-        AddMenuItem(menu, rows.Length == 1 ? "清理本组副本…" : $"清理所选 {rows.Length} 组副本…",
+        AddMenuItem(menu, rows.Length == 1
+                ? T("清理本组副本…", "Clean copies in this group…")
+                : T($"清理所选 {rows.Length} 组副本…", $"Clean copies in {rows.Length} selected groups…"),
             async () => await ConfirmRecycleAsync(scope));
-        AddMenuItem(menu, rows.Length == 1 ? "回收整组（含保留项）…" : $"回收所选 {rows.Length} 组全部文件…",
+        AddMenuItem(menu, rows.Length == 1
+                ? T("回收整组（含保留项）…", "Recycle whole group (incl. keeper)…")
+                : T($"回收所选 {rows.Length} 组全部文件…", $"Recycle all files in {rows.Length} selected groups…"),
             async () => await ConfirmRecycleAsync(scope, wholeGroups: true));
         ShowContextMenu(GroupList, e, menu);
     }
@@ -47,12 +51,12 @@ public sealed partial class DuplicateView
         var menu = MakeFileMenu(copies.Select(row => row.File).ToArray());
         menu.Items.Add(new MenuFlyoutSeparator());
         bool oneCopy = copies.Length == 1 && !copies[0].IsKeeper;
-        AddMenuItem(menu, "与原件对比", () => ToggleCompare(), oneCopy);
-        AddMenuItem(menu, "设为保留原件", () => ChooseKeeper(copies[0]), oneCopy);
-        AddMenuItem(menu, "将所选副本移入回收站…", async () => await CleanCopiesAsync(copies),
+        AddMenuItem(menu, T("与原件对比", "Compare with original"), () => ToggleCompare(), oneCopy);
+        AddMenuItem(menu, T("设为保留原件", "Mark as original"), () => ChooseKeeper(copies[0]), oneCopy);
+        AddMenuItem(menu, T("将所选副本移入回收站…", "Move selected copies to Recycle Bin…"), async () => await CleanCopiesAsync(copies),
             copies.Length > 0 && copies.All(row => !row.IsKeeper));
         var group = selectedGroup.Review;
-        AddMenuItem(menu, "回收整组（含保留项）…", async () => await ConfirmRecycleAsync([group], wholeGroups: true));
+        AddMenuItem(menu, T("回收整组（含保留项）…", "Recycle whole group (incl. keeper)…"), async () => await ConfirmRecycleAsync([group], wholeGroups: true));
         ShowContextMenu(CopiesList, e, menu);
     }
 
@@ -91,13 +95,23 @@ public sealed partial class DuplicateView
         var shell = new WindowsFileInteraction();
         bool single = files.Length == 1;
         SearchFile ToFile(DuplicateFile file) => new(file.Path, false, file.Size, DateTimeOffset.FromFileTime(file.Stamp.Modified));
-        AddMenuItem(menu, "打开文件", () => shell.Open(ToFile(files[0])), single);
-        AddMenuItem(menu, "打开所在位置", () => shell.Reveal(ToFile(files[0])), single);
-        AddMenuItem(menu, "快速预览", async () => await QuickLookDialog.ShowAsync(this, files.Select(ToFile).ToArray()));
+        AddMenuItem(menu, T("打开文件", "Open file"), () => shell.Open(ToFile(files[0])), single);
+        AddMenuItem(menu, T("打开所在位置", "Open containing folder"), () => shell.Reveal(ToFile(files[0])), single);
+        AddMenuItem(menu, T("快速预览", "Quick Look"), async () => await QuickLookDialog.ShowAsync(this, files.Select(ToFile).ToArray()));
         menu.Items.Add(new MenuFlyoutSeparator());
-        AddMenuItem(menu, "复制完整路径", () => shell.CopyText(string.Join(Environment.NewLine, files.Select(f => f.Path))));
-        AddMenuItem(menu, "复制文件名", () => shell.CopyText(string.Join(Environment.NewLine, files.Select(f => Path.GetFileName(f.Path)))));
-        AddMenuItem(menu, "加入暂存区", async () =>
+        AddMenuItem(menu, T("复制完整路径", "Copy full path"), () =>
+        {
+            shell.CopyText(string.Join(Environment.NewLine, files.Select(f => f.Path)));
+            StatusText.Text = T("已复制路径 ✓", "Path copied ✓");
+            WorkspaceMotion.PlayPopBounce(StatusText, 1.04f);
+        });
+        AddMenuItem(menu, T("复制文件名", "Copy file name"), () =>
+        {
+            shell.CopyText(string.Join(Environment.NewLine, files.Select(f => Path.GetFileName(f.Path))));
+            StatusText.Text = T("已复制文件名 ✓", "File name copied ✓");
+            WorkspaceMotion.PlayPopBounce(StatusText, 1.04f);
+        });
+        AddMenuItem(menu, T("加入暂存区", "Add to Staging"), async () =>
         {
             var result = await App.Workspace.QueueImportPathsAsync(files.Select(f => f.Path).ToArray(), App.InputStopping);
             StatusText.Text = result.Summary;
@@ -162,13 +176,18 @@ public sealed partial class DuplicateView
         if (plan.Length == 0) return;
 
         string size = FileDisplay.Size(plan.Sum(file => Math.Max(0, file.Allocated)));
-        string explanation = $"将 {plan.Length:N0} 份文件（{size}）移入回收站。";
+        string explanation = T(
+            $"将 {plan.Length:N0} 份文件（{size}）移入回收站。",
+            $"Move {plan.Length:N0} file{(plan.Length == 1 ? "" : "s")} ({size}) to the Recycle Bin.");
         if (allFiles.Count > 0)
-            explanation += $"其中 {allFiles.Count:N0} 组将回收全部文件，剩余 0 份。";
+            explanation += T(
+                $"其中 {allFiles.Count:N0} 组将回收全部文件，剩余 0 份。",
+                $" {allFiles.Count:N0} group{(allFiles.Count == 1 ? "" : "s")} will have all files recycled (0 remaining).");
         if (wholeGroups && scope.Any(group => group.KeepsOriginal))
-            explanation += "这包括标为保留原件的文件。";
-        if (allFiles.Count < scope.Length) explanation += "其余各组至少留一份。";
-        explanation += "可从 Windows 回收站还原。";
+            explanation += T("这包括标为保留原件的文件。", " This includes files marked as originals.");
+        if (allFiles.Count < scope.Length)
+            explanation += T("其余各组至少留一份。", " At least one copy will remain in all other groups.");
+        explanation += T("可从 Windows 回收站还原。", " You can restore them from the Windows Recycle Bin.");
         var snapshot = review;
         int revision = navigation;
         confirmingRecycle = true;
@@ -176,14 +195,16 @@ public sealed partial class DuplicateView
         {
             XamlRoot = XamlRoot,
             RequestedTheme = ActualTheme,
-            Title = allFiles.Count > 0 ? "回收整组" : "移入回收站",
+            Title = allFiles.Count > 0 ? T("回收整组", "Recycle whole group") : T("移入回收站", "Move to Recycle Bin"),
             Content = new TextBlock
             {
                 Text = explanation,
                 TextWrapping = TextWrapping.Wrap
             },
-            PrimaryButtonText = allFiles.Count == scope.Length ? "回收全部文件" : "移入回收站",
-            CloseButtonText = "取消",
+            PrimaryButtonText = allFiles.Count == scope.Length
+                ? T("回收全部文件", "Recycle all files")
+                : T("移入回收站", "Move to Recycle Bin"),
+            CloseButtonText = T("取消", "Cancel"),
             DefaultButton = ContentDialogButton.Close
         });
         confirm.Background = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceDialogBrush");

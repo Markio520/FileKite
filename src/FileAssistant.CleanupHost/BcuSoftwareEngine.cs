@@ -47,7 +47,7 @@ internal sealed partial class BcuSoftwareEngine
             entry.UninstallerKind.ToString(), isProtected, canOpenWizard || quiet.Length > 0,
             "", wizard, entry.RegistryKeyName ?? "")
             { QuietUninstallString = quiet, CanOpenUninstallWizard = canOpenWizard,
-                CanDirectUninstall = !isProtected && DirectDirectory(entry) is not null };
+                CanDirectUninstall = !isProtected && (IsManagedMsi(entry) || DirectDirectory(entry) is not null) };
         return software with { Fingerprint = RegistryCleanup.Hash(software) };
     }
 
@@ -69,6 +69,10 @@ internal sealed partial class BcuSoftwareEngine
 
     private static string MsiCommand(Guid product, bool quiet) =>
         $"\"{Path.Combine(Environment.SystemDirectory, "msiexec.exe")}\" /x {product:B}{(quiet ? " /qn" : "")} /norestart";
+
+    private static bool IsManagedMsi(ApplicationUninstallerEntry entry) =>
+        IsDesktopRegistration(entry.RegistryPath, entry.RegistryKeyName) &&
+        Guid.TryParse(entry.RegistryKeyName, out var registered) && MsiProduct(entry) == registered;
 
     private static string QuietCommand(ApplicationUninstallerEntry entry, Guid? product)
     {

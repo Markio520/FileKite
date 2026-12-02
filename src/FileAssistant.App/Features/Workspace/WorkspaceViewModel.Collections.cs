@@ -7,11 +7,15 @@ namespace FileAssistant.App.Features.Workspace;
 
 public sealed record FolderBreadcrumb(Guid Id, string Name)
 {
+    public bool IsRoot => Id == Guid.Empty;
+    public bool IsCustom => Id != Guid.Empty;
     public override string ToString() => Name;
 }
 public sealed record FolderChoice(Guid Id, string Label) { public override string ToString() => Label; }
 public sealed record FolderNavigationItem(Guid Id, string Name, int Count, Guid ParentId)
 {
+    public bool IsRoot => Id == Guid.Empty;
+    public bool IsCustom => Id != Guid.Empty;
     public override string ToString() => $"{Name}，{Count} 个文件";
 }
 

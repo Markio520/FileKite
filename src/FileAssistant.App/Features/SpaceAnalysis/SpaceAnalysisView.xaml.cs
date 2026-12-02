@@ -52,10 +52,13 @@ public sealed partial class SpaceAnalysisView : UserControl
         };
         KindMenu.ItemsSource = Enum.GetValues<SpaceKind>().Where(kind => kind != SpaceKind.Folder)
             .Select(kind => new SelectionOption((int)kind, SpaceKinds.Label(kind))).ToArray();
-        Loaded += (_, _) => { model.Changed += ModelChanged; model.SetIndexViewActive(active); Render(); };
-        Unloaded += (_, _) => { model.SetIndexViewActive(false); model.Changed -= ModelChanged; FilePreview.File = null; };
+        Loaded += (_, _) => { model.Changed += ModelChanged; WorkspaceLocalization.LanguageChanged += OnLanguageChanged; model.SetIndexViewActive(active); Render(); };
+        Unloaded += (_, _) => { model.SetIndexViewActive(false); model.Changed -= ModelChanged; WorkspaceLocalization.LanguageChanged -= OnLanguageChanged; FilePreview.File = null; };
         ActualThemeChanged += (_, _) => { shownTypes = null; Render(); };
     }
+
+    private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
+    private void OnLanguageChanged(object? sender, EventArgs e) { shownTypes = null; Render(); }
 
     public void SetActive(bool value)
     {
@@ -71,7 +74,7 @@ public sealed partial class SpaceAnalysisView : UserControl
                     new SelectionOption(index + 1, drive.Label, drive.Root))).ToArray();
                 UpdateDriveSelection();
             }
-            catch (Exception error) { model.ShowMessage("无法列出磁盘。" + error.Message); }
+            catch (Exception error) { model.ShowMessage(T("无法列出磁盘。", "Unable to list drives. ") + error.Message); }
             Render();
         }
         else FilePreview.File = null;
@@ -83,18 +86,20 @@ public sealed partial class SpaceAnalysisView : UserControl
         ScopeBox.Focus(FocusState.Programmatic);
     }
 
-    private async void EndAnalysis_Click(object sender, RoutedEventArgs e)
+    internal void ReleaseVisualTreeCache()
     {
-        if (!model.CanEndAnalysis) return;
-        var largeSnapshot = model.Snapshot!.Entries is not IIndexedSpaceView && model.Snapshot.Entries.Count >= 250_000;
-        await model.EndAnalysisAsync();
-        if (largeSnapshot)
-        {
-            // Give the list, tree and inspector one dispatcher turn to drop their old item sources first.
-            await Task.Yield();
-            if (!model.IsBusy && model.Snapshot is null)
-                await Task.Run(() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true));
-        }
+        FilePreview.File = null;
+        if (model.Snapshot is not null) return;
+        Treemap.SetData(null, null);
+        RebuildTree(null);
+        shownSnapshot = null;
+        shownResult = null;
+        shownTypes = null;
+        shownFolder = -1;
+        inspecting = null;
+        pageRows = [];
+        Rows.ItemsSource = Types.ItemsSource = Crumbs.ItemsSource = null;
+        RenderDistributionBar(null, []);
     }
 
     private void PathHeader_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -135,17 +140,15 @@ public sealed partial class SpaceAnalysisView : UserControl
             DriveMenu.IsEnabled = ScopeBox.IsEnabled = BrowseButton.IsEnabled = !busy;
             ScanButton.IsEnabled = !busy && ReadScope().Length > 0;
             var rescanning = snapshot is not null && string.Equals(snapshot.Root, ReadScope(), StringComparison.OrdinalIgnoreCase);
-            ScanButton.Content = rescanning ? "重新扫描" : "开始扫描";
+            ScanButton.Content = rescanning ? T("重新扫描", "Rescan") : T("开始扫描", "Start scan");
             ScanButton.Visibility = Show(!busy);
             ScanButton.Style = (Style)Application.Current.Resources[rescanning ? "WorkspaceToolbarButtonStyle" : "WorkspaceToolbarAccentStyle"];
-            EndAnalysisButton.Visibility = Show(snapshot is not null && !busy);
-            EndAnalysisButton.IsEnabled = model.CanEndAnalysis;
-            ToolTipService.SetToolTip(EndAnalysisButton, model.Pending.Count > 0 ? "处理或移出待处理项后可结束分析" : "释放本次扫描结果");
             CancelButton.Visibility = Show(busy);
             CancelButton.IsEnabled = !model.IsCancelling;
-            CancelButton.Content = model.IsCancelling ? "正在停止…" : model.Recycling ? "停止后续项目" : "取消扫描";
+            CancelButton.Content = model.IsCancelling ? T("正在停止…", "Stopping…") : model.Recycling ? T("停止后续项目", "Stop remaining") : T("取消扫描", "Cancel scan");
             ScanIndicator.Visibility = Show(busy);
             ScanIndicator.IsIndeterminate = !model.Recycling;
+            UpdateRadarAnimation(busy);
             if (model.Recycling && model.RecycleProgress is { } work)
             {
                 ScanIndicator.Maximum = Math.Max(1, work.Total);
@@ -189,9 +192,9 @@ public sealed partial class SpaceAnalysisView : UserControl
             KindMenu.SelectedValue = (int)model.Filter.Kind;
             var hasBounds = model.Filter.Minimum.HasValue || model.Filter.Maximum.HasValue ||
                 model.Filter.ModifiedFrom.HasValue || model.Filter.ModifiedBefore.HasValue;
-            var metric = model.LogicalSize ? "大小" : "占用";
-            FilterButton.Content = metric + "与日期" + (hasBounds ? " · 已筛选" : "");
-            FilterSizeHeading.Text = (model.LogicalSize ? "文件逻辑大小" : "磁盘占用") + "（MiB）";
+            var metric = model.LogicalSize ? T("大小与日期", "Size & date") : T("占用与日期", "Space & date");
+            FilterButton.Content = metric + (hasBounds ? T(" · 已筛选", " · Filtered") : "");
+            FilterSizeHeading.Text = model.LogicalSize ? T("文件逻辑大小（MiB）", "Logical file size (MiB)") : T("磁盘占用（MiB）", "Allocated space (MiB)");
             Filters.Visibility = Show(snapshot is not null && model.View == SpaceView.LargeFiles);
             SummaryBanner.Visibility = Show(snapshot is not null || busy);
             ScanSummary.Visibility = Visibility.Visible;
@@ -229,9 +232,9 @@ public sealed partial class SpaceAnalysisView : UserControl
                 if (snapshot is not null)
                 {
                     var total = snapshot.Entries[0].TotalBytes(model.LogicalSize);
-                    Types.ItemsSource = shownTypes.Select(group => new SpaceTypeRow(group.Kind, SpaceKinds.Label(group.Kind),
-                        $"{group.Count:N0} 个文件", SpaceLabels.Size(group.Bytes), Percentage(group.Bytes, total),
-                        group.Unknown == 0 ? "" : $"{group.Unknown:N0} 个占用未知", SpaceChartColors.SegmentBrush(group.Kind, ActualTheme))).ToArray();
+                    Types.ItemsSource = shownTypes.Select(group => new SpaceTypeRow(group.Kind, WorkspaceLocalization.Translate(SpaceKinds.Label(group.Kind)),
+                        T($"{group.Count:N0} 个文件", $"{group.Count:N0} files"), SpaceLabels.Size(group.Bytes), Percentage(group.Bytes, total),
+                        group.Unknown == 0 ? "" : T($"{group.Unknown:N0} 个占用未知", $"{group.Unknown:N0} unknown"), SpaceChartColors.SegmentBrush(group.Kind, ActualTheme))).ToArray();
                 }
                 else Types.ItemsSource = null;
             }
@@ -261,32 +264,34 @@ public sealed partial class SpaceAnalysisView : UserControl
             selectedVolume = SpaceVolume.ReadLocalRoot(scope);
         }
         IssuesButton.Visibility = Show(snapshot is { IsPartial: true });
-        IssuesButton.Content = snapshot is { Skipped: > 0 } ? $"扫描详情 · {snapshot.Skipped:N0}" : "扫描详情";
+        IssuesButton.Content = snapshot is { Skipped: > 0 } ? T($"扫描详情 · {snapshot.Skipped:N0}", $"Scan details · {snapshot.Skipped:N0}") : T("扫描详情", "Scan details");
         VolumeSummary.Visibility = Show(snapshot is not null || model.Scanning || model.Recycling || selectedVolume is not null);
         if (model.Scanning && model.ScanProgress is { } progress)
         {
             ScopeSummary.Text = selectedVolume is { } scanning ? Capacity(scanning) : progress.Stage;
-            VolumeSummary.Text = $"{progress.Stage} · 已统计 {SpaceLabels.Size(progress.Bytes)} · {progress.Files:N0} 个文件 · {progress.Folders:N0} 个目录 · 跳过或变化 {progress.Skipped:N0} · {SpaceLabels.Elapsed(progress.Elapsed)}";
+            VolumeSummary.Text = T(
+                $"{progress.Stage} · 已统计 {SpaceLabels.Size(progress.Bytes)} · {progress.Files:N0} 个文件 · {progress.Folders:N0} 个目录 · 跳过或变化 {progress.Skipped:N0} · {SpaceLabels.Elapsed(progress.Elapsed)}",
+                $"{progress.Stage} · {SpaceLabels.Size(progress.Bytes)} scanned · {progress.Files:N0} files · {progress.Folders:N0} folders · {progress.Skipped:N0} skipped · {SpaceLabels.Elapsed(progress.Elapsed)}");
         }
         else if (model.Recycling && model.RecycleProgress is { } work)
         {
-            ScopeSummary.Text = $"正在移入回收站 · {work.Finished:N0} / {work.Total:N0} 项";
+            ScopeSummary.Text = T($"正在移入回收站 · {work.Finished:N0} / {work.Total:N0} 项", $"Moving to Recycle Bin · {work.Finished:N0} / {work.Total:N0}");
             VolumeSummary.Text = work.Path;
         }
         else if (selectedVolume is { } selectedDisk && snapshot is not null &&
             !string.Equals(snapshot.Root, selectedDisk.Root, StringComparison.OrdinalIgnoreCase))
         {
             ScopeSummary.Text = Capacity(selectedDisk);
-            VolumeSummary.Text = $"下方显示 {snapshot.Root} 的目录统计。扫描可查看 {selectedDisk.Root} 的目录占用。";
+            VolumeSummary.Text = T($"下方显示 {snapshot.Root} 的目录统计。扫描可查看 {selectedDisk.Root} 的目录占用。", $"Showing stats for {snapshot.Root}. Scan to inspect {selectedDisk.Root}.");
         }
         else if (snapshot is not null)
         {
-            var state = snapshot.Cancelled ? "已取消 · 部分结果" : snapshot.IsPartial ? "部分结果" : "扫描完成";
+            var state = snapshot.Cancelled ? T("已取消 · 部分结果", "Cancelled · Partial") : snapshot.IsPartial ? T("部分结果", "Partial") : T("扫描完成", "Scan complete");
             var totalSize = SpaceLabels.Size(snapshot.Entries[0].TotalBytes(model.LogicalSize));
-            ScopeSummary.Text = $"{(model.LogicalSize ? "文件逻辑大小" : "已统计空间")} {totalSize}   ·   {state}";
-            if (!string.Equals(snapshot.Root, ReadScope(), StringComparison.OrdinalIgnoreCase)) ScopeSummary.Text += "   ·   当前结果 " + snapshot.Root;
+            ScopeSummary.Text = $"{(model.LogicalSize ? T("文件逻辑大小", "Logical size") : T("已统计空间", "Scanned space"))} {totalSize}   ·   {state}";
+            if (!string.Equals(snapshot.Root, ReadScope(), StringComparison.OrdinalIgnoreCase)) ScopeSummary.Text += T("   ·   当前结果 ", "   ·   Showing ") + snapshot.Root;
             ToolTipService.SetToolTip(ScopeSummary, snapshot.Root);
-            var stats = $"{snapshot.ScanMethod} · {snapshot.Files:N0} 个文件 · {snapshot.Folders:N0} 个目录";
+            var stats = T($"{snapshot.ScanMethod} · {snapshot.Files:N0} 个文件 · {snapshot.Folders:N0} 个目录", $"{snapshot.ScanMethod} · {snapshot.Files:N0} files · {snapshot.Folders:N0} folders");
             if (snapshot.Entries is not IIndexedSpaceView) stats += " · " + SpaceLabels.Elapsed(snapshot.Elapsed);
             if (snapshot.IsWholeVolume && snapshot.Volume is { } savedDisk)
             {
@@ -294,27 +299,28 @@ public sealed partial class SpaceAnalysisView : UserControl
                 ScopeSummary.Text = Capacity(disk);
                 var attributed = snapshot.Entries[0].CountedBytes;
                 var difference = disk.DifferenceFrom(attributed) - disk.ReservedBytes - savedDisk.NtfsAttributeBytes - savedDisk.IndexCacheBytes;
-                var reserved = disk.ReservedBytes > 0 ? $" · Windows 预留 {SpaceLabels.Size(disk.ReservedBytes)}" : "";
-                var cache = savedDisk.IndexCacheBytes > 0 ? $" · 本机索引缓存 {SpaceLabels.Size(savedDisk.IndexCacheBytes)}" : "";
-                var attributes = savedDisk.NtfsAttributeBytes > 0 ? $" · NTFS 索引及附加流 {SpaceLabels.Size(savedDisk.NtfsAttributeBytes)}" : "";
-                var remainder = difference == 0 ? "已核对全部已用空间" : difference > 0 ? $"尚未归属 {SpaceLabels.Size(difference)}" : $"快照比当前磁盘已用多 {SpaceLabels.Size(-difference)}";
-                VolumeSummary.Text = $"已归属文件 {SpaceLabels.Size(attributed)}{reserved}{attributes}{cache} · {remainder} · {state} · {stats}";
-                if (model.LogicalSize) VolumeSummary.Text = $"文件逻辑大小 {totalSize} · " + VolumeSummary.Text;
+                var reserved = disk.ReservedBytes > 0 ? T($" · Windows 预留 {SpaceLabels.Size(disk.ReservedBytes)}", $" · Windows reserved {SpaceLabels.Size(disk.ReservedBytes)}") : "";
+                var cache = savedDisk.IndexCacheBytes > 0 ? T($" · 本机索引缓存 {SpaceLabels.Size(savedDisk.IndexCacheBytes)}", $" · Index cache {SpaceLabels.Size(savedDisk.IndexCacheBytes)}") : "";
+                var attributes = savedDisk.NtfsAttributeBytes > 0 ? T($" · NTFS 索引及附加流 {SpaceLabels.Size(savedDisk.NtfsAttributeBytes)}", $" · NTFS metadata {SpaceLabels.Size(savedDisk.NtfsAttributeBytes)}") : "";
+                var remainder = difference == 0 ? T("已核对全部已用空间", "All used space accounted") : difference > 0 ? T($"尚未归属 {SpaceLabels.Size(difference)}", $"Unattributed {SpaceLabels.Size(difference)}") : T($"快照比当前磁盘已用多 {SpaceLabels.Size(-difference)}", $"Snapshot exceeds current usage by {SpaceLabels.Size(-difference)}");
+                VolumeSummary.Text = T($"已归属文件 {SpaceLabels.Size(attributed)}{reserved}{attributes}{cache} · {remainder} · {state} · {stats}", $"Files {SpaceLabels.Size(attributed)}{reserved}{attributes}{cache} · {remainder} · {state} · {stats}");
+                if (model.LogicalSize) VolumeSummary.Text = T($"文件逻辑大小 {totalSize} · ", $"Logical size {totalSize} · ") + VolumeSummary.Text;
             }
             else if (snapshot.Volume is { } containing) VolumeSummary.Text = stats + "   |   " + Capacity(containing);
             else VolumeSummary.Text = stats;
         }
         else
         {
-            ScopeSummary.Text = selectedVolume is { } disk ? Capacity(disk) : "选择要分析的磁盘或文件夹。";
+            ScopeSummary.Text = selectedVolume is { } disk ? Capacity(disk) : T("选择要分析的磁盘或文件夹。", "Select a drive or folder to analyze.");
             ToolTipService.SetToolTip(ScopeSummary, null);
-            VolumeSummary.Text = selectedVolume is null ? "" : "开始扫描后可查看各目录的占用。";
+            VolumeSummary.Text = selectedVolume is null ? "" : T("开始扫描后可查看各目录的占用。", "Start a scan to inspect folder usage.");
         }
         ToolTipService.SetToolTip(VolumeSummary, VolumeSummary.Text);
     }
 
     private static string Capacity(SpaceVolume disk) =>
-        $"{disk.Root} 磁盘已用 {SpaceLabels.Size(disk.UsedBytes)} / {SpaceLabels.Size(disk.TotalBytes)} · 可用 {SpaceLabels.Size(disk.FreeBytes)}";
+        T($"{disk.Root} 磁盘已用 {SpaceLabels.Size(disk.UsedBytes)} / {SpaceLabels.Size(disk.TotalBytes)} · 可用 {SpaceLabels.Size(disk.FreeBytes)}",
+          $"{disk.Root} Used {SpaceLabels.Size(disk.UsedBytes)} / {SpaceLabels.Size(disk.TotalBytes)} · Free {SpaceLabels.Size(disk.FreeBytes)}");
 
     private void RenderDistributionBar(SpaceSnapshot? snapshot, IReadOnlyList<SpaceTypeTotal> groups)
     {
@@ -342,8 +348,8 @@ public sealed partial class SpaceAnalysisView : UserControl
         foreach (var group in nonEmpty)
         {
             var size = SpaceLabels.Size(group.Bytes);
-            var summary = $"{SpaceKinds.Label(group.Kind)} · {size}（{Percentage(group.Bytes, counted + remaining):0.#}%）";
-            var segment = new SpaceUsageSegment(group.Kind, SpaceChartColors.SegmentBrush(group.Kind, ActualTheme), size, summary, style, SelectSegment);
+            var summary = $"{WorkspaceLocalization.Translate(SpaceKinds.Label(group.Kind))} · {size} ({Percentage(group.Bytes, counted + remaining):0.#}%)";
+            var segment = new SpaceUsageSegment(group.Kind, SpaceChartColors.SegmentBrush(group.Kind, ActualTheme), size, summary, style, SelectSegment, FocusHoveredSegment);
             Grid.SetColumn(segment.Bar, segments.Count);
             SegmentedStorageBar.ColumnDefinitions.Add(new ColumnDefinition
             {
@@ -354,15 +360,15 @@ public sealed partial class SpaceAnalysisView : UserControl
             SegmentedStorageBar.Children.Add(segment.Bar);
             SegmentLegend.Children.Add(segment.Legend);
         }
-        AddVolumeSegment("Windows 预留", reserved, "由 Windows 报告的卷预留空间。");
-        AddVolumeSegment("NTFS 索引及附加流", attributes, "包含 NTFS 目录索引、命名数据流和其他非驻留属性。");
-        AddVolumeSegment("本机索引缓存", indexCache, "当前卷上自建索引数据库及日志的实际占用。");
-        AddVolumeSegment("尚未归属", unresolved, "本次快照未核对到的已用空间，包含扫描期间的变化。");
+        AddVolumeSegment(T("Windows 预留", "Windows reserved"), reserved, T("由 Windows 报告的卷预留空间。", "Volume space reserved by Windows."));
+        AddVolumeSegment(T("NTFS 索引及附加流", "NTFS metadata"), attributes, T("包含 NTFS 目录索引、命名数据流和其他非驻留属性。", "Includes NTFS directory indexes, alternate data streams, and non-resident attributes."));
+        AddVolumeSegment(T("本机索引缓存", "Index cache"), indexCache, T("当前卷上自建索引数据库及日志的实际占用。", "Disk space used by the local FileKite search index on this drive."));
+        AddVolumeSegment(T("尚未归属", "Unattributed"), unresolved, T("本次快照未核对到的已用空间，包含扫描期间的变化。", "Used space not matched in this snapshot, including concurrent changes."));
 
         void AddVolumeSegment(string title, long amount, string explanation)
         {
             if (amount <= 0) return;
-            var gap = new Border { Height = 9, Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["WorkspaceBorderBrush"], CornerRadius = new CornerRadius(3) };
+            var gap = new Border { Height = 9, Background = FileAssistant.App.Resources.WorkspaceMaterials.ThemeBrush(ActualTheme, "WorkspaceBorderBrush"), CornerRadius = new CornerRadius(3) };
             Grid.SetColumn(gap, SegmentedStorageBar.ColumnDefinitions.Count);
             SegmentedStorageBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength((double)amount / Math.Max(1, counted + remaining), GridUnitType.Star), MinWidth = 2 });
             SegmentedStorageBar.Children.Add(gap);
@@ -388,6 +394,25 @@ public sealed partial class SpaceAnalysisView : UserControl
         catch (Exception) { }
     }
 
+    private bool radarSpinning;
+    private void UpdateRadarAnimation(bool active)
+    {
+        if (SpaceRadarBadge is null) return;
+        SpaceRadarBadge.Visibility = Show(active);
+        if (radarSpinning == active) return;
+        radarSpinning = active;
+        if (Resources["SpaceRadarSpinStoryboard"] is Microsoft.UI.Xaml.Media.Animation.Storyboard board)
+        {
+            if (active && WorkspaceMotion.Enabled) board.Begin(); else board.Stop();
+        }
+    }
+
+    private void FocusHoveredSegment(SpaceKind? hovered)
+    {
+        foreach (var seg in segments)
+            seg.SetDimmed(hovered.HasValue && seg.Kind != hovered.Value);
+    }
+
     private void SelectSegment(SpaceKind kind)
     {
         if (!model.IsBusy) model.SetFilter(new(kind));
@@ -404,18 +429,18 @@ public sealed partial class SpaceAnalysisView : UserControl
         PageNumber.Text = $"{page + 1:N0} / {totalPages:N0}";
         PageFooter.Visibility = Visibility.Visible;
         ResultsSummary.Text = snapshot is null
-            ? (selectedVolume is { } disk ? $"{Capacity(disk)}   ·   点击「开始扫描」查看目录与大文件" : "0 项   ·   选择磁盘或文件夹后开始扫描")
-            : showTypes ? "扫描范围内的类型分布 · 选择类型查看文件"
+            ? (selectedVolume is { } disk ? $"{Capacity(disk)}   ·   " + T("点击「开始扫描」查看目录与大文件", "Click \"Start scan\" to inspect folders and large files") : T("0 项   ·   选择磁盘或文件夹后开始扫描", "0 items   ·   Choose a drive or folder to start scanning"))
+            : showTypes ? T("扫描范围内的类型分布 · 选择类型查看文件", "Type breakdown in scope · Select a type to view files")
             : result is null ? "" : ResultLabel(result);
         ToolTipService.SetToolTip(ResultsSummary, ResultsSummary.Text);
-        NameHeader.Content = SortLabel("名称", SpaceSort.Name);
+        NameHeader.Content = SortLabel(T("名称", "Name"), SpaceSort.Name);
         var primary = model.LogicalSize ? SpaceSort.Logical : SpaceSort.Allocated;
         var secondary = model.LogicalSize ? SpaceSort.Allocated : SpaceSort.Logical;
         SpaceHeader.Tag = primary.ToString();
         SizeHeader.Tag = secondary.ToString();
-        SpaceHeader.Content = SortLabel(model.LogicalSize ? "逻辑大小" : "占用空间", primary);
-        SizeHeader.Content = SortLabel(model.LogicalSize ? "占用空间" : "逻辑大小", secondary);
-        DateHeader.Content = SortLabel("修改日期", SpaceSort.Modified);
+        SpaceHeader.Content = SortLabel(model.LogicalSize ? T("逻辑大小", "Logical size") : T("占用空间", "Allocated"), primary);
+        SizeHeader.Content = SortLabel(model.LogicalSize ? T("占用空间", "Allocated") : T("逻辑大小", "Logical size"), secondary);
+        DateHeader.Content = SortLabel(T("修改日期", "Modified"), SpaceSort.Modified);
 
         var busy = model.IsBusy;
         Empty.Visibility = Show(model.IsLoadingView || snapshot is null || (showTypes ? model.TypeTotals.Count == 0 : count == 0));
@@ -423,42 +448,42 @@ public sealed partial class SpaceAnalysisView : UserControl
         EmptyScanButton.IsEnabled = !busy && ReadScope().Length > 0;
         if (model.Scanning)
         {
-            EmptyTitle.Text = "正在统计目录占用";
+            EmptyTitle.Text = T("正在统计目录占用", "Calculating folder usage");
             EmptyBody.Text = model.ScanProgress is { LargestFolders.Count: > 0 } progress
                 ? string.Join("\n", progress.LargestFolders.Select(item => $"{item.Name}   {SpaceLabels.Size(item.Bytes)}"))
-                : "文件和目录数量会随扫描更新。";
+                : T("文件和目录数量会随扫描更新。", "File and folder counts update as the scan progresses.");
         }
         else if (snapshot is null)
         {
-            EmptyTitle.Text = "开始空间分析";
+            EmptyTitle.Text = T("开始空间分析", "Start Space Analysis");
             EmptyBody.Text = selectedVolume is { } selectedDisk
-                ? $"{Capacity(selectedDisk)}\n点击「开始扫描」查看目录占用排行、大文件与空间矩形图。"
-                : "选择磁盘或文件夹后开始扫描，查看彩色容量分布条、目录占用排行、大文件与空间矩形图。";
+                ? $"{Capacity(selectedDisk)}\n" + T("点击「开始扫描」查看目录占用排行、大文件与空间矩形图。", "Click \"Start scan\" to view largest folders, large files, and treemap.")
+                : T("选择磁盘或文件夹后开始扫描，查看彩色容量分布条、目录占用排行、大文件与空间矩形图。", "Choose a drive or folder to inspect usage distribution, largest folders, large files, and treemap.");
         }
         else if (model.IsLoadingView)
         {
-            EmptyTitle.Text = "正在整理结果";
+            EmptyTitle.Text = T("正在整理结果", "Organizing results");
             EmptyBody.Text = "";
         }
         else
         {
-            EmptyTitle.Text = model.View == SpaceView.LargeFiles ? "没有符合条件的文件" :
-                model.View == SpaceView.Types ? "没有可统计的文件" :
-                snapshot.Entries[model.Folder].IsPartial ? "未读取到目录内容" : "此目录没有内容";
-            EmptyBody.Text = model.View == SpaceView.LargeFiles ? "可调整类型、占用或日期筛选。" :
-                snapshot.Entries[model.Folder].IsPartial ? "可从扫描详情查看原因。" : "";
+            EmptyTitle.Text = model.View == SpaceView.LargeFiles ? T("没有符合条件的文件", "No matching files") :
+                model.View == SpaceView.Types ? T("没有可统计的文件", "No files to summarize") :
+                snapshot.Entries[model.Folder].IsPartial ? T("未读取到目录内容", "Could not read folder contents") : T("此目录没有内容", "This folder is empty");
+            EmptyBody.Text = model.View == SpaceView.LargeFiles ? T("可调整类型、占用或日期筛选。", "Try adjusting type, size, or date filters.") :
+                snapshot.Entries[model.Folder].IsPartial ? T("可从扫描详情查看原因。", "Open Scan details to see why.") : "";
         }
     }
 
     private string ResultLabel(SpaceQueryResult result)
     {
         if (model.View == SpaceView.Directory && model.Snapshot is { } snapshot && snapshot.Entries[model.Folder].UnknownAllocation && result.Indices.Length == 0)
-            return "此目录的占用未知";
-        var scope = model.View == SpaceView.Directory ? "本层已统计" :
-            model.Filter == new SpaceFilter() ? "扫描范围内文件占用" : "筛选结果占用";
-        var unknown = result.Unknown > 0 ? $" · {result.Unknown:N0} 项不完整" : "";
-        if (model.LogicalSize) scope = model.View == SpaceView.Directory ? "本层逻辑大小" : "文件逻辑大小";
-        return $"{result.Indices.Length:N0} 项 · {scope} {SpaceLabels.Size(result.Bytes)}{unknown}";
+            return T("此目录的占用未知", "Allocated size unavailable for this folder");
+        var scope = model.View == SpaceView.Directory ? T("本层已统计", "Current level") :
+            model.Filter == new SpaceFilter() ? T("扫描范围内文件占用", "Total in scope") : T("筛选结果占用", "Filtered total");
+        var unknown = result.Unknown > 0 ? T($" · {result.Unknown:N0} 项不完整", $" · {result.Unknown:N0} partial") : "";
+        if (model.LogicalSize) scope = model.View == SpaceView.Directory ? T("本层逻辑大小", "Current level logical") : T("文件逻辑大小", "Logical size");
+        return T($"{result.Indices.Length:N0} 项 · {scope} {SpaceLabels.Size(result.Bytes)}{unknown}", $"{result.Indices.Length:N0} items · {scope} {SpaceLabels.Size(result.Bytes)}{unknown}");
     }
 
     private string SortLabel(string title, SpaceSort sort) => title + (model.Sort != sort ? "" : model.Descending ? " ↓" : " ↑");
@@ -506,9 +531,9 @@ public sealed partial class SpaceAnalysisView : UserControl
         var shown = snapshot is not null && map?.Folder == model.Folder;
         MapRegion.Visibility = Show(shown);
         MapSummary.Text = map is { Bytes: > 0 }
-            ? $"本层 · {SpaceLabels.Size(map.Bytes)}"
-            : "本层没有可绘制的已统计占用";
-        ToolTipService.SetToolTip(MapSummary, "面积表示占用空间，颜色表示类型。单击定位，双击文件夹进入。");
+            ? T($"本层 · {SpaceLabels.Size(map.Bytes)}", $"Current level · {SpaceLabels.Size(map.Bytes)}")
+            : T("本层没有可绘制的已统计占用", "No measured usage to display here");
+        ToolTipService.SetToolTip(MapSummary, T("面积表示占用空间，颜色表示类型。单击定位，双击文件夹进入。", "Area shows allocated space; color shows type. Click to locate, double-click folders to open."));
         UpdateMapHeight();
     }
 
@@ -520,7 +545,7 @@ public sealed partial class SpaceAnalysisView : UserControl
         var expanded = canResize && mapHeight >= MinimumMapHeight;
         MapResize.Visibility = Show(canResize);
         MapToggle.IsEnabled = canResize;
-        MapToggle.Content = expanded ? "收起空间矩形图" : "展开空间矩形图";
+        MapToggleLabel.Text = expanded ? T("收起空间矩形图", "Collapse treemap") : T("展开空间矩形图", "Expand treemap");
         Treemap.Visibility = Show(expanded);
         MapRow.Height = expanded ? new GridLength(Math.Min(mapHeight, available)) : GridLength.Auto;
         Treemap.SetData(expanded ? model.Snapshot : null, expanded ? model.Map : null);
@@ -535,14 +560,14 @@ public sealed partial class SpaceAnalysisView : UserControl
             return Math.Clamp(height - (model.View == SpaceView.LargeFiles ? 250 : 212), 0, 380);
         }
     }
-    private double CollapsedMapHeight => MapHeader.ActualHeight + MapHeader.Margin.Bottom + MapRegion.Margin.Bottom;
+    private double CollapsedMapHeight => MapToggle.ActualHeight + MapRegion.Margin.Bottom + 4;
 
     private void RenderFooter()
     {
         var selection = CurrentSelection();
         var waiting = model.Pending.Count;
-        SelectionSummary.Text = $"已选 {selection.Length:N0} 项   ·   待处理 {waiting:N0} 项";
-        ReviewButton.Content = $"核对待处理 · {waiting:N0}";
+        SelectionSummary.Text = T($"已选 {selection.Length:N0} 项   ·   待处理 {waiting:N0} 项", $"{selection.Length:N0} selected   ·   {waiting:N0} pending");
+        ReviewButton.Content = T($"核对待处理 · {waiting:N0}", $"Review · {waiting:N0}");
         ReviewButton.IsEnabled = FooterReview.IsEnabled = !model.IsBusy && waiting > 0;
         FooterReview.Visibility = Show(!DetailsPane.IsPaneOpen && waiting > 0);
         ResultButton.Visibility = Show(model.RecycleReport is not null);
@@ -577,7 +602,7 @@ public sealed partial class SpaceAnalysisView : UserControl
         InspectorItem.IsHitTestVisible = !model.IsBusy;
         InspectorName.Text = row.Name;
         InspectorPath.Text = row.Path;
-        InspectorStats.Text = $"{row.Kind} · {row.DateAndTime}\n占用空间 {row.Allocated}\n文件大小 {row.Logical}";
+        InspectorStats.Text = T($"{row.Kind} · {row.DateAndTime}\n占用空间 {row.Allocated}\n文件大小 {row.Logical}", $"{WorkspaceLocalization.Translate(row.Kind)} · {row.DateAndTime}\nAllocated {row.Allocated}\nLogical {row.Logical}");
         InspectorNote.Text = row.Note;
         InspectorNote.Visibility = Show(row.Note.Length > 0);
         VerifyVolume.Visibility = Show(!snapshot.ScanMethod.Contains("NTFS", StringComparison.OrdinalIgnoreCase) && entry.IsDirectory && entry.IsPartial && !entry.IsCloud && !entry.Stamp.IsReparsePoint &&
@@ -649,8 +674,8 @@ public sealed partial class SpaceAnalysisView : UserControl
         if (model.IsBusy || showingDialog || scope.Length == 0) return;
         if (model.Pending.Count > 0)
         {
-            var dialog = FileCollectionDialogs.Dialog(this, "重新扫描",
-                new TextBlock { Text = "本次扫描会清空待处理清单。需要处理的项目可从新结果中重新选择。", TextWrapping = TextWrapping.Wrap }, "重新扫描");
+            var dialog = FileCollectionDialogs.Dialog(this, T("重新扫描", "Rescan"),
+                new TextBlock { Text = T("本次扫描会清空待处理清单。需要处理的项目可从新结果中重新选择。", "This scan will clear the pending review list. You can re-select items from the new results."), TextWrapping = TextWrapping.Wrap }, T("重新扫描", "Rescan"));
             if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
         }
         var rescan = model.Snapshot is { } current && string.Equals(Path.TrimEndingDirectorySeparator(scope),current.Root,StringComparison.OrdinalIgnoreCase);
@@ -664,7 +689,7 @@ public sealed partial class SpaceAnalysisView : UserControl
             var paths = await FileInputSources.PickFolderAsync();
             if (!model.IsBusy && paths.Count > 0) ScopeBox.Text = paths[0];
         }
-        catch (Exception error) { model.ShowMessage("无法打开文件夹选择器。" + error.Message); }
+        catch (Exception error) { model.ShowMessage(T("无法打开文件夹选择器。", "Could not open folder picker. ") + error.Message); }
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => model.Cancel();
@@ -695,12 +720,12 @@ public sealed partial class SpaceAnalysisView : UserControl
     {
         if (!TryBytes(MinimumSize.Text, out var min) || !TryBytes(MaximumSize.Text, out var max) || min > max)
         {
-            FilterError.Text = "请输入有效的占用范围，最小值应小于或等于最大值。";
+            FilterError.Text = T("请输入有效的占用范围，最小值应小于或等于最大值。", "Enter a valid size range where Min is less than or equal to Max.");
             return;
         }
         if (ModifiedFrom.Date?.Date > ModifiedThrough.Date?.Date)
         {
-            FilterError.Text = "开始日期不能晚于结束日期。";
+            FilterError.Text = T("开始日期不能晚于结束日期。", "Start date cannot be later than end date.");
             return;
         }
         try
@@ -710,7 +735,7 @@ public sealed partial class SpaceAnalysisView : UserControl
             model.SetFilter(new((SpaceKind)KindMenu.SelectedValue, min, max, from, before));
             FilterFlyout.Hide();
         }
-        catch (ArgumentException) { FilterError.Text = "该日期无法用于筛选，请选择其他日期。"; }
+        catch (ArgumentException) { FilterError.Text = T("该日期无法用于筛选，请选择其他日期。", "This date cannot be used for filtering."); }
     }
     private static bool TryBytes(string input, out long? result)
     {
@@ -727,7 +752,6 @@ public sealed partial class SpaceAnalysisView : UserControl
     private void Map_Resize(object? sender, double delta)
     {
         if (MapResize.Visibility != Visibility.Visible) return;
-        // Thumb deltas can arrive before the grid's next arrange. Accumulate against the requested height.
         var maximum = MaximumMapHeight;
         var collapsed = Math.Min(CollapsedMapHeight, maximum);
         var next = Math.Clamp(Math.Min(mapHeight, maximum) - delta, collapsed, maximum);

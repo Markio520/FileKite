@@ -32,10 +32,11 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Title = InterfaceText.WindowTitle;
+        SyncWindowTitle();
         ApplyAppearance();
         if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.IsAlwaysOnTop = App.Preferences.Current.AlwaysOnTop;
         App.Appearance.PropertyChanged += AppearanceChanged;
+        Controls.WorkspaceLocalization.LanguageChanged += OnLanguageChanged;
         Closed += (_, _) => ReleaseThemeHandlers();
 
         ExtendsContentIntoTitleBar = true;
@@ -72,6 +73,19 @@ public sealed partial class MainWindow : Window
         icons.Dispose();
         WindowRoot.ActualThemeChanged -= WindowRoot_ActualThemeChanged;
         App.Appearance.PropertyChanged -= AppearanceChanged;
+        Controls.WorkspaceLocalization.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (!released) SyncWindowTitle();
+    }
+
+    private void SyncWindowTitle()
+    {
+        var title = InterfaceText.WindowTitle;
+        Title = title;
+        if (AppWindow is not null) AppWindow.Title = title;
     }
 
     internal async Task SwitchAppearanceWithRippleAsync(WorkspaceAppearance next, Point? originInWindowRoot)
@@ -251,7 +265,7 @@ public sealed partial class MainWindow : Window
         if (previous.AlwaysOnTop != next.AlwaysOnTop) WorkspacePage?.ApplyAlwaysOnTop(next.AlwaysOnTop, animate: true);
         if (previous.Mode != next.Mode || previous.Palette != next.Palette || previous.Mica != next.Mica) ApplyAppearance();
         if (previous.Shortcuts != next.Shortcuts) WorkspacePage?.RebindShortcuts();
-        if (previous.Language != next.Language) Title = InterfaceText.WindowTitle;
+        if (previous.Language != next.Language) SyncWindowTitle();
         if (previous.AppIcon != next.AppIcon) ApplyAppIcon(next.AppIcon);
         if (previous.AppIcon != next.AppIcon || previous.Language != next.Language) WorkspacePage?.ApplyBrand(next);
     }

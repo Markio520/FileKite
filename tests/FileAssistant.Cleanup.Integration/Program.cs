@@ -18,11 +18,19 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
-        if (args.Length == 4 && args[0] == "--inspect-software")
+        if (args.Length == 2 && args[0] is "--locksmith-holder" or "--locksmith-tray-holder")
+            return LocksmithHolder.Run(args[1], args[0] == "--locksmith-tray-holder");
+        if (args.Length == 4 && args[0] is "--inspect-software" or "--inspect-plan")
         {
             var service = new CleanupService(Path.GetFullPath(args[1]));
             var response = await service.RunAsync(new(CleanupOperation.ListSoftware), false, null, default);
             var matches = response.Software.Where(item => item.Name == args[2]).ToArray();
+            if (args[0] == "--inspect-plan" && matches.Length == 1)
+            {
+                var plan = await service.RunAsync(new(CleanupOperation.PlanDirectUninstall) { Software = matches[0] }, false, null, default);
+                File.WriteAllText(args[3], JsonSerializer.Serialize(new { plan.DirectPlan, plan.Error, registry = plan.Residues.Count(item => item.AutoCleanRegistry) }));
+                return plan.DirectPlan is null ? 1 : 0;
+            }
             File.WriteAllText(args[3], JsonSerializer.Serialize(matches, new JsonSerializerOptions { WriteIndented = true }));
             return response.Error.Length == 0 && matches.Length == 1 ? 0 : 1;
         }
@@ -61,6 +69,8 @@ internal static class Program
         }
         if (args.Length != 2) return 2;
         var results = new List<string>(); var fixtureId = Guid.NewGuid().ToString("N"); var fixture = Root(fixtureId);
+        var publisher = "FixtureStudio" + fixtureId;
+        var publisherKey = @"Software\" + publisher;
         Process? holder = null;
         try
         {
@@ -194,9 +204,14 @@ internal static class Program
             var program = Path.Combine(directPath, "program.exe");
             File.WriteAllText(brokenUninstaller, "This file cannot be executed.");
             File.WriteAllText(program, "isolated program file");
+            using (var settings = Registry.CurrentUser.CreateSubKey(publisherKey + "\\" + software.Name))
+                settings.SetValue("InstallDir", directPath);
+            using (var sibling = Registry.CurrentUser.CreateSubKey(publisherKey + @"\OtherProgram"))
+                sibling.SetValue("Keep", "yes");
             using (var key = Registry.CurrentUser.CreateSubKey(Key(fixtureId)))
             {
                 key.SetValue("DisplayName", software.Name);
+                key.SetValue("Publisher", publisher);
                 key.SetValue("DisplayIcon", $"\"{program}\",0");
                 key.SetValue("UninstallString", $"\"{brokenUninstaller}\"");
             }
@@ -221,7 +236,7 @@ internal static class Program
             var prepared = await Run(directRequest);
             Require(prepared.DirectPlan?.InstallPath == directPath && prepared.DirectPlan.InstallDirectory is not null,
                 "Direct uninstall did not provide the program and registry targets.");
-            Require(prepared.Residues.All(item => item.Confidence >= 5 &&
+            Require(prepared.Residues.All(item => (item.Confidence >= 5 || item.AutoCleanRegistry) &&
                 !item.Path.Equals(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FileAssistant"), StringComparison.OrdinalIgnoreCase)),
                 "The direct-uninstall preview included weakly associated or protected application data.");
             var executeDirect = new CleanupRequest(CleanupOperation.RunDirectUninstall)
@@ -240,15 +255,23 @@ internal static class Program
             try
             {
                 Environment.SetEnvironmentVariable(profileVariable, backupProfile);
-                directResult = await Run(executeDirect with { DirectPlan = prepared.DirectPlan });
+                var automatic = prepared.Residues.Where(item => item.AutoCleanRegistry).ToArray();
+                Require(automatic.Any(item => item.Path.EndsWith(publisherKey[8..] + "\\" + software.Name, StringComparison.OrdinalIgnoreCase)),
+                    "The exact product settings were not selected for cleanup: " + JsonSerializer.Serialize(prepared.Residues));
+                directResult = await Run(executeDirect with { DirectPlan = prepared.DirectPlan, Residues = automatic });
             }
             finally { Environment.SetEnvironmentVariable(profileVariable, previousProfile); }
             using (var key = Registry.CurrentUser.OpenSubKey(Key(fixtureId)))
                 Require(directResult.SoftwareRegistrationRemoved && directResult.Results.All(item => item.Status == CleanupStatus.Succeeded) &&
                     key is null && !Directory.Exists(directPath), "Direct uninstall did not remove the broken program and its registration.");
             var saved = Directory.GetFiles(Path.Combine(backupProfile, "cleanup-backups"), "*.reg", SearchOption.AllDirectories);
-            Require(saved.Length == 1 && File.ReadAllText(saved[0]).Contains(fixtureId, StringComparison.Ordinal), "Direct uninstall registry backup is missing.");
+            Require(saved.Length >= 2 && saved.Any(path => File.ReadAllText(path).Contains(publisherKey + "\\" + software.Name, StringComparison.OrdinalIgnoreCase)),
+                "Direct uninstall registry backups are missing.");
+            using (var settings = Registry.CurrentUser.OpenSubKey(publisherKey + "\\" + software.Name))
+            using (var sibling = Registry.CurrentUser.OpenSubKey(publisherKey + @"\OtherProgram"))
+                Require(settings is null && sibling is not null, "Cleanup did not isolate the selected product's registry settings.");
             results.Add("Direct uninstall removes a program with a broken vendor executable and backs up registration: passed");
+            await TestSteamFixture(fixture, service, results);
 
             var locked = Path.Combine(fixture, "locked.txt"); File.WriteAllText(locked, "locked fixture");
             holder = Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { Arguments = "--hold-fixture " + fixtureId, UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden });
@@ -275,8 +298,58 @@ internal static class Program
         {
             if (holder is not null) { if (!holder.HasExited) holder.Kill(); holder.WaitForExit(5000); holder.Dispose(); }
             Registry.CurrentUser.DeleteSubKeyTree(Key(fixtureId), false);
+            Registry.CurrentUser.DeleteSubKeyTree(publisherKey, false);
             // Re-resolve the exact GUID-owned test directory before recursive cleanup.
             if (fixture == Root(fixtureId) && Directory.Exists(fixture)) Directory.Delete(fixture, true);
         }
+    }
+
+    private static async Task TestSteamFixture(string fixture, CleanupService service, List<string> results)
+    {
+        var id = Random.Shared.Next(1_600_000_000, 2_000_000_000);
+        string registryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Steam App " + id;
+        using (var existing = Registry.CurrentUser.OpenSubKey(registryPath))
+            Require(existing is null, "Fixture ID is already registered.");
+        var apps = Path.Combine(fixture, "steamapps");
+        var install = Directory.CreateDirectory(Path.Combine(apps, "common", "Sample Editor")).FullName;
+        var manifest = Path.Combine(apps, $"appmanifest_{id}.acf");
+        var sibling = Path.Combine(apps, $"appmanifest_{id + 1}.acf");
+        string Manifest(int appId, string folder) => $"\"AppState\"\n{{\n\"appid\" \"{appId}\"\n\"installdir\" \"{folder}\"\n\"StateFlags\" \"4\"\n}}";
+        File.WriteAllText(manifest, Manifest(id, "Sample Editor"));
+        File.WriteAllText(sibling, Manifest(id + 1, "Sample Editor"));
+        File.WriteAllText(Path.Combine(install, "editor.exe"), "fixture");
+        try
+        {
+            using (var registration = Registry.CurrentUser.CreateSubKey(registryPath))
+            {
+                registration.SetValue("DisplayName", "Private Fixture " + id);
+                registration.SetValue("InstallLocation", install);
+                registration.SetValue("UninstallString", $"\"{Path.Combine(fixture, "steam.exe")}\" steam://uninstall/{id}");
+            }
+            var inventory = await service.RunAsync(new(CleanupOperation.ListSoftware), false, null, default);
+            var target = inventory.Software.Single(item => item.Id.Equals(@"HKEY_CURRENT_USER\" + registryPath, StringComparison.OrdinalIgnoreCase));
+            Require(target.CanDirectUninstall, "Unrecognized Steam installation.");
+            var request = new CleanupRequest(CleanupOperation.PlanDirectUninstall) { Software = target };
+            var shared = await service.RunAsync(request, false, null, default);
+            if (shared.Error.Contains("退出客户端", StringComparison.Ordinal))
+            {
+                results.Add("Running Steam client blocks direct removal: passed");
+                return;
+            }
+            Require(shared.Error.Contains("共用", StringComparison.Ordinal) && Directory.Exists(install), "Shared Steam directory was accepted.");
+            File.WriteAllText(sibling, Manifest(id + 1, "Other Product"));
+            var prepared = await service.RunAsync(request, false, null, default);
+            Require(prepared.DirectPlan?.SteamManifest?.Path == manifest, "Steam plan error: " + prepared.Error);
+            var run = new CleanupRequest(CleanupOperation.RunDirectUninstall) { Software = target, DirectPlan = prepared.DirectPlan };
+            File.AppendAllText(manifest, "\n");
+            var stale = await service.RunAsync(run, false, null, default);
+            Require(stale.Error.Length > 0 && Directory.Exists(install), "Changed Steam manifest did not invalidate the review.");
+            prepared = await service.RunAsync(request, false, null, default);
+            var result = await service.RunAsync(run with { DirectPlan = prepared.DirectPlan }, false, null, default);
+            Require(result.SoftwareRegistrationRemoved && result.Results.All(item => item.Status == CleanupStatus.Succeeded) &&
+                !Directory.Exists(install) && !File.Exists(manifest) && File.Exists(sibling), "Steam fixture did not uninstall: " + JsonSerializer.Serialize(result));
+            results.Add("Generic Steam app, shared folder, stale manifest, sibling preservation and removal without Steam: passed");
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(registryPath, false); }
     }
 }

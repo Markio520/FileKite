@@ -111,23 +111,25 @@ public sealed partial class CleanupView
             Search.ItemsSource = files
                 ? new[] { new SelectionOption(0, "所有类型"), new SelectionOption(1, "文件夹"), new SelectionOption(2, "文件") }
                 : new[] { new SelectionOption(0, "不限登记大小"), new SelectionOption(1, "有登记大小"), new SelectionOption(2, "无登记大小") };
-            Search.PlaceholderText = files ? "搜索目标名称或路径" : "搜索软件名称或发布者";
         }
+        Search.PlaceholderText = files ? T("搜索目标名称或路径", "Search target names or paths") : T("搜索软件名称或发布者", "Search apps or publishers");
         var category = files ? filesCategory : softwareCategory;
-        CategoryTitle.Text = files ? "清理目标" : "软件分类";
-        AllCategoryLabel.Text = files ? "全部目标" : "全部软件";
-        AvailableCategoryLabel.Text = files ? "未完成" : "可卸载";
+        CategoryTitle.Text = files ? T("清理目标", "Targets") : T("软件分类", "Categories");
+        AllCategoryLabel.Text = files ? T("全部目标", "All targets") : T("全部软件", "All apps");
+        AvailableCategoryLabel.Text = files ? T("未完成", "Unfinished") : T("可卸载", "Uninstallable");
+        ProtectedCategoryLabel.Text = T("受保护 / 无入口", "Protected / System");
         ProtectedCategory.Visibility = Visible(!files);
         AllCategory.IsChecked = category == 0; AvailableCategory.IsChecked = category == 1; ProtectedCategory.IsChecked = category == 2;
         foreach (var button in Categories.Children.OfType<Control>()) button.IsEnabled = !Model.IsBusy;
         Search.IsEnabled = SoftwareQuery.IsEnabled = SoftwareFilter.IsEnabled = !Model.IsBusy;
         Search.Visibility = Visible(files && !residue);
         SoftwareQueryField.Visibility = SoftwareFilter.Visibility = Visible(!files && !residue);
-        SoftwareFilter.Content = Search.SelectedValue > 0 ? "筛选 · 1" : "筛选";
+        SoftwareFilter.Content = Search.SelectedValue > 0 ? T("筛选 · 1", "Filters · 1") : T("筛选", "Filters");
         Back.Visibility = Visible(residue); FileActions.Visibility = AddButtons.Visibility = Visible(files);
         FromStaging.IsEnabled = AddButtons.IsEnabled = !Model.IsBusy;
-        ListTitle.Text = residue ? Model.DirectPlan is null ? "核对残留" : "自主卸载清单"
-            : files ? category == 0 ? "全部目标" : "未完成" : category switch { 1 => "可卸载", 2 => "受保护 / 无入口", _ => "已安装软件" };
+        ListTitle.Text = residue ? Model.DirectPlan is null ? T("核对残留", "Review leftovers") : T("自主卸载清单", "Direct uninstall list")
+            : files ? category == 0 ? T("全部目标", "All targets") : T("未完成", "Unfinished")
+            : category switch { 1 => T("可卸载", "Uninstallable"), 2 => T("受保护 / 无入口", "Protected / System"), _ => T("已安装软件", "Installed apps") };
     }
     private void RenderLists(bool files, bool residue)
     {
@@ -144,7 +146,7 @@ public sealed partial class CleanupView
             if (!viewingResults && Model.SelectedIsInstalled && SoftwareList.SelectedItem is null) Model.ClearSoftwareSelection();
         }
         SoftwareEmpty.Visibility = Visible(SoftwareList.Items.Count == 0);
-        SoftwareEmpty.Text = Model.IsBusy ? "正在读取软件…" : Model.HasLoaded ? "没有匹配的软件。" : "点击刷新，读取已安装软件。";
+        SoftwareEmpty.Text = Model.IsBusy ? T("正在读取软件…", "Loading installed apps…") : Model.HasLoaded ? T("没有匹配的软件。", "No matching apps.") : T("点击刷新，读取已安装软件。", "Click Refresh to load installed apps.");
         if (files && (!ReferenceEquals(pathsSource, Model.Paths) || !ReferenceEquals(planSource, Model.Plan) || !ReferenceEquals(resultsSource, Model.Results) ||
             displayedMethod != Model.Method || filesQuery != filesCategory + query))
         {
@@ -162,9 +164,9 @@ public sealed partial class CleanupView
             foreach (var row in rows.Where(row => selected.Contains(row.Path))) FilesList.SelectedItems.Add(row);
         }
         FilesEmpty.Visibility = Visible(FilesList.Items.Count == 0);
-        FilesEmptyTitle.Text = Model.Paths.Length == 0 ? "将文件或文件夹拖到这里" : "没有匹配的目标";
-        FilesEmptyHint.Text = Model.Paths.Length == 0 ? "也可点击右上角添加文件，或从暂存区导入。" : "调整分类或清空搜索，即可查看其他目标。";
-        ListCount.Text = $"{(files ? FilesList.Items.Count : residue ? Model.Residues.Length : SoftwareList.Items.Count):N0} 项";
+        FilesEmptyTitle.Text = Model.Paths.Length == 0 ? T("将文件或文件夹拖到这里", "Drop files or folders here") : T("没有匹配的目标", "No matching targets");
+        FilesEmptyHint.Text = Model.Paths.Length == 0 ? T("也可点击右上角添加文件，或从暂存区导入。", "Or add files from the top right or Staging.") : T("调整分类或清空搜索，即可查看其他目标。", "Change category or clear the search to view other targets.");
+        ListCount.Text = T($"{(files ? FilesList.Items.Count : residue ? Model.Residues.Length : SoftwareList.Items.Count):N0} 项", $"{(files ? FilesList.Items.Count : residue ? Model.Residues.Length : SoftwareList.Items.Count):N0} items");
         UpdateCategoryCounts(files);
     }
 

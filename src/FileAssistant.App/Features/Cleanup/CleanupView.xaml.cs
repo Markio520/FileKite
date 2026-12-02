@@ -40,13 +40,15 @@ public sealed partial class CleanupView : UserControl
             RadarOuterScale.ScaleX = RadarOuterScale.ScaleY = 0.45 + 0.65 * eased;
             RadarOuterRing.Opacity = Math.Clamp(0.95 * (1.0 - eased), 0, 1);
         };
-        Loaded += (_, _) => { Model.Changed += Model_Changed; Render(); };
-        Unloaded += (_, _) => { radarTimer?.Stop(); Model.Changed -= Model_Changed; };
+        Loaded += (_, _) => { Model.Changed += Model_Changed; WorkspaceLocalization.LanguageChanged += OnLanguageChanged; Render(); };
+        Unloaded += (_, _) => { radarTimer?.Stop(); Model.Changed -= Model_Changed; WorkspaceLocalization.LanguageChanged -= OnLanguageChanged; };
         var paste = new KeyboardAccelerator { Key = Windows.System.VirtualKey.V, Modifiers = Windows.System.VirtualKeyModifiers.Control };
         paste.Invoked += async (_, e) => { if (!Model.FilesMode || Model.IsBusy || FocusManager.GetFocusedElement(XamlRoot) is TextBox) return; e.Handled = true; await PasteAsync(); };
         KeyboardAccelerators.Add(paste);
         Render();
     }
+    private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
+    private void OnLanguageChanged(object? sender, EventArgs e) => Render();
     public async void SetActive(bool active) { if (active && !Model.HasLoaded && !Model.FilesMode && !Model.IsBusy) await Model.LoadSoftwareAsync(); }
     public void FocusQuery() { if (Model.FilesMode) Search.FocusQuery(); else if (!Model.ShowResidues) SoftwareQuery.Focus(FocusState.Programmatic); }
     private void Model_Changed(object? sender, EventArgs e)
@@ -75,13 +77,14 @@ public sealed partial class CleanupView : UserControl
             FilesArea.Visibility = Visible(files); ResidueArea.Visibility = Visible(residue);
             SoftwareOptions.Visibility = Visible(!busy && !files && !results && !residue);
             CleanupOptions.Visibility = Visible(!busy && !results && (files || residue));
-            OptionsTitle.Text = busy ? "正在处理" : results ? "本次处理结果" : files || residue ? "清理设置" : "卸载设置";
+            OptionsTitle.Text = busy ? T("正在处理", "Processing") : results ? T("本次处理结果", "Results") : files || residue ? T("清理设置", "Cleanup settings") : T("卸载设置", "Uninstall settings");
             FilesList.IsEnabled = SoftwareList.IsEnabled = ResidueList.IsEnabled = Back.IsEnabled = !busy;
             Method.IsEnabled = Administrator.IsEnabled = !busy; Method.SelectedValue = (int)Model.Method; Administrator.IsChecked = Model.Elevated;
-            MethodNote.Text = Model.Method == CleanupMethod.Recycle ? "文件移入回收站，不支持时会停止并报告。" : "永久删除无法通过回收站恢复。";
-            if (residue) MethodNote.Text += Model.BackupRegistry ? "注册表项会备份后移除。" : "注册表备份已关闭。";
-            ResidueReviewHint.Text = "勾选要清理的残留；个人设置和数据也可能包含在内，请逐项核对。";
+            MethodNote.Text = Model.Method == CleanupMethod.Recycle ? T("文件移入回收站，不支持时会停止并报告。", "Moves files to Recycle Bin; stops and reports if unsupported.") : T("永久删除无法通过回收站恢复。", "Permanent deletion cannot be recovered from the Recycle Bin.");
+            if (residue) MethodNote.Text += Model.BackupRegistry ? T(" 注册表项会备份后移除。", " Registry entries are backed up before removal.") : T(" 注册表备份已关闭。", " Registry backup is off.");
+            ResidueReviewHint.Text = T("勾选要清理的残留；个人设置和数据也可能包含在内，请逐项核对。", "Check leftovers to remove. Personal data or settings may be included — review carefully.");
             Status.Text = busy ? Model.ProgressText : string.Empty;
+            UpdateUninstallStepper(busy, Model.ProgressText);
             var hideIdleStatus = (!files && !residue && !results && Model.SelectedSoftware is not null &&
                 (Model.Message == Model.SoftwareSelectionHint || Model.Message.EndsWith("大小来自安装登记，可能不完整。", StringComparison.Ordinal)))
                 || direct;
@@ -101,7 +104,7 @@ public sealed partial class CleanupView : UserControl
             else if (estimatedBytes <= 0) lastAnimatedBytes = -1;
 
             Cancel.IsEnabled = !Model.IsCancelling;
-            Cancel.Content = !files && !residue ? "停止等待 / 检查" : "停止";
+            Cancel.Content = !files && !residue ? T("停止等待 / 检查", "Stop waiting / check") : T("停止", "Stop");
             Details.IsEnabled = Model.Results.Length + Model.Warnings.Length + (Model.Plan?.Issues.Count ?? 0) > 0;
             Details.Visibility = Visible(!uninstallResult && Details.IsEnabled);
             UninstallResultCard.Visibility = Visible(uninstallResult);
@@ -112,9 +115,9 @@ public sealed partial class CleanupView : UserControl
                 RemovedBadge.Visibility = Visible(!installed);
                 UninstallResultName.Text = resultSoftware.Name;
                 UninstallResultDescription.Text = installed
-                    ? uninstallOutcome + (Model.CanDirectUninstall ? " 可核对自主卸载清单。"
-                        : Model.CanOpenUninstallWizard ? " 可打开官方卸载向导重试。" : " 可刷新列表核对登记。")
-                    : uninstallOutcome + " 可以扫描关联的文件和注册表残留，再逐项核对。";
+                    ? uninstallOutcome + (Model.CanDirectUninstall ? T(" 可核对自主卸载清单。", " You can review the direct uninstall list.")
+                        : Model.CanOpenUninstallWizard ? T(" 可打开官方卸载向导重试。", " You can open the official uninstaller to retry.") : T(" 可刷新列表核对登记。", " Refresh the list to verify registration."))
+                    : uninstallOutcome;
                 DirectUninstallResult.Visibility = Visible(installed && Model.CanDirectUninstall);
                 OpenUninstallWizard.Visibility = Visible(installed && Model.CanOpenUninstallWizard);
                 OpenUninstallWizard.Style = Model.CanDirectUninstall
@@ -131,66 +134,64 @@ public sealed partial class CleanupView : UserControl
             if (!ReferenceEquals(locksSource, Model.Locks)) { locksSource = Model.Locks; LocksList.ItemsSource = Model.Locks.Select(item => new CleanupLockRow(item)).ToArray(); }
             LocksPanel.Visibility = Visible(!busy && Model.Locks.Length > 0); LocksList.IsEnabled = !busy;
             CloseLocks.IsEnabled = TerminateLocks.IsEnabled = !busy && SelectedLocks().Length > 0 && LocksList.SelectedItems.Cast<CleanupLockRow>().All(row => row.Item.CanClose);
-            SoftwareName.Text = Model.SelectedSoftware?.Name ?? "选择一个软件";
+            SoftwareName.Text = Model.SelectedSoftware?.Name ?? T("选择一个软件", "Select an app");
             var hasSelected = Model.SelectedSoftware is not null;
             SoftwareEmptyHint.Visibility = Visible(!hasSelected);
             SoftwareMetaDivider.Visibility = SoftwareMetaGrid.Visibility = SoftwareStatusBadge.Visibility = Visible(hasSelected);
             if (Model.SelectedSoftware is { } selected)
             {
-                SoftwarePublisher.Text = string.IsNullOrWhiteSpace(selected.Publisher) ? "未提供" : selected.Publisher;
-                SoftwareVersion.Text = string.IsNullOrWhiteSpace(selected.Version) ? "未提供" : selected.Version;
-                SoftwareSize.Text = selected.EstimatedBytes > 0 ? WorkspaceFile.FormatSize(selected.EstimatedBytes) : "未提供";
+                SoftwarePublisher.Text = string.IsNullOrWhiteSpace(selected.Publisher) ? T("未提供", "Not provided") : selected.Publisher;
+                SoftwareVersion.Text = string.IsNullOrWhiteSpace(selected.Version) ? T("未提供", "Not provided") : selected.Version;
+                SoftwareSize.Text = selected.EstimatedBytes > 0 ? WorkspaceFile.FormatSize(selected.EstimatedBytes) : T("未提供", "Not provided");
                 var hasLocation = !string.IsNullOrWhiteSpace(selected.InstallLocation);
                 SoftwareLocationLabel.Visibility = SoftwareLocation.Visibility = Visible(hasLocation);
                 SoftwareLocation.Text = selected.InstallLocation;
                 if (!Model.SelectedIsInstalled)
                 {
-                    SoftwareStatusText.Text = "登记已移除 · 可检查残留";
+                    SoftwareStatusText.Text = T("登记已移除 · 可检查残留", "Unregistered · Ready to scan leftovers");
                     SoftwareStatusBadge.Background = ResizableDialogShell.ResolveBrush(ActualTheme, "OpSuccessSoftBrush");
                     SoftwareStatusText.Foreground = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceSuccessBrush");
                 }
                 else if (selected.IsProtected)
                 {
-                    SoftwareStatusText.Text = "受保护 · 不可卸载";
+                    SoftwareStatusText.Text = T("受保护 · 不可卸载", "Protected · Cannot uninstall");
                     SoftwareStatusBadge.Background = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceSubtleBrush");
                     SoftwareStatusText.Foreground = ResizableDialogShell.ResolveBrush(ActualTheme, "SystemFillColorCautionBrush");
                 }
                 else if (selected.CanDirectUninstall || selected.CanUninstall)
                 {
-                    SoftwareStatusText.Text = selected.CanDirectUninstall ? "支持自主卸载与官方入口" : "支持官方卸载";
+                    SoftwareStatusText.Text = selected.CanDirectUninstall ? T("双击卸载并清理", "Double-click to uninstall & clean") : T("仅支持手动选择卸载方式", "Manual uninstall only");
                     SoftwareStatusBadge.Background = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceSubtleBrush");
                     SoftwareStatusText.Foreground = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceSecondaryBrush");
                 }
                 else
                 {
-                    SoftwareStatusText.Text = "未找到卸载入口";
+                    SoftwareStatusText.Text = T("未找到卸载入口", "No uninstaller found");
                     SoftwareStatusBadge.Background = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceSubtleBrush");
                     SoftwareStatusText.Foreground = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceSecondaryBrush");
                 }
             }
             ScanResidue.Visibility = Visible(Model.CanScanResidue);
             ScanResidue.IsEnabled = Model.CanScanResidue;
-            var showManualWizard = !residue && Model.CanOpenUninstallWizard &&
-                (Model.CanDirectUninstall || Model.SelectedSoftware?.CanUninstallQuietly == true);
-            var showQuietVendor = !residue && Model.CanDirectUninstall && Model.SelectedSoftware?.CanUninstallQuietly == true;
+            var showManualWizard = !residue && Model.CanOpenUninstallWizard;
+            var showQuietVendor = !residue && Model.CanUninstall && Model.SelectedSoftware?.CanUninstallQuietly == true;
             ManualUninstallWizard.Visibility = Visible(showManualWizard);
             QuietVendorUninstall.Visibility = Visible(showQuietVendor);
             VendorActionsCard.Visibility = Visible(showManualWizard || showQuietVendor);
-            Execute.Content = files ? $"{(Model.Method == CleanupMethod.Recycle ? "移入回收站" : "永久删除")} {targets.Length:N0} 项…"
-                : residue ? $"清理选中的 {ResidueList.SelectedItems.Count} 项…"
-                : Model.CanDirectUninstall ? "卸载软件…"
-                : Model.SelectedSoftware is { CanUninstall: true, CanUninstallQuietly: false } ? "打开官方卸载向导" : "卸载所选软件…";
+            Execute.Content = files ? T($"{(Model.Method == CleanupMethod.Recycle ? "移入回收站" : "永久删除")} {targets.Length:N0} 项…", $"{(Model.Method == CleanupMethod.Recycle ? "Recycle" : "Delete")} {targets.Length:N0} items…")
+                : residue ? T($"清理选中的 {ResidueList.SelectedItems.Count} 项…", $"Clean {ResidueList.SelectedItems.Count} selected…")
+                : T("卸载并清理…", "Uninstall & clean…");
             Execute.IsEnabled = files ? !busy && targets.Length > 0 : residue ? !busy && ResidueList.SelectedItems.Count > 0
-                : (Model.CanUninstall || Model.CanDirectUninstall) && SoftwareList.SelectedItem is SoftwareRow;
-            Execute.Visibility = Visible(!busy && !results);
+                : Model.CanDirectUninstall && SoftwareList.SelectedItem is SoftwareRow;
+            Execute.Visibility = Visible(!busy && !results && (files || residue || Model.CanDirectUninstall || !hasSelected));
             Execute.Style = (Style)Application.Current.Resources[(files || residue) && Model.Method == CleanupMethod.Permanent ? "WorkspaceDangerActionStyle" : "WorkspacePrimaryActionStyle"];
             ContinueSettings.Visibility = Visible(results);
-            ContinueSettings.Content = uninstallResult ? "返回软件信息" : "继续设置";
+            ContinueSettings.Content = uninstallResult ? T("返回软件信息", "Back to app details") : T("继续设置", "Back to settings");
             ContinueSettings.Style = (Style)Application.Current.Resources[uninstallResult ? "WorkspaceToolbarButtonStyle" : "OpActionStyle"];
             ActionNote.Visibility = Visible(!results);
-            var scope = files ? (FilesList.SelectedItems.Count > 0 ? $"已选 {targets.Length:N0} 项" : $"当前筛选列表 · {targets.Length:N0} 项") + " · 含文件夹内全部内容"
-                : residue ? $"已勾选 {ResidueList.SelectedItems.Count:N0} 项残留"
-                : Model.SelectedSoftware is { } target ? "卸载 " + target.Name : "请选择要卸载的软件";
+            var scope = files ? (FilesList.SelectedItems.Count > 0 ? T($"已选 {targets.Length:N0} 项", $"{targets.Length:N0} selected") : T($"当前筛选列表 · {targets.Length:N0} 项", $"Filtered list · {targets.Length:N0} items")) + T(" · 含文件夹内全部内容", " · includes folder contents")
+                : residue ? T($"已勾选 {ResidueList.SelectedItems.Count:N0} 项残留", $"{ResidueList.SelectedItems.Count:N0} leftovers checked")
+                : Model.SelectedSoftware is { } target ? T("卸载 ", "Uninstall ") + target.Name : T("请选择要卸载的软件", "Select an app to uninstall");
             ActionNote.Text = busy && actionScope.Length > 0 ? actionScope : scope;
             ToolTipService.SetToolTip(ActionNote, ActionNote.Text);
         }
@@ -200,9 +201,9 @@ public sealed partial class CleanupView : UserControl
     {
         if (Model.Results.FirstOrDefault(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) is { } result) return result.Message;
         if (Model.Plan?.Issues.FirstOrDefault(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) is { } issue) return issue.Message;
-        if (Model.Plan?.Roots.FirstOrDefault(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) is { } root) return $"可处理 · {WorkspaceFile.FormatSize(root.Bytes)} · {root.Nodes.Count:N0} 个项目";
-        if (Model.Plan?.Roots.Any(root => path.StartsWith(root.Path.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) == true) return "已包含在上级目标中";
-        return Model.Method == CleanupMethod.Recycle ? "拟移入回收站" : "拟永久删除";
+        if (Model.Plan?.Roots.FirstOrDefault(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) is { } root) return T($"可处理 · {WorkspaceFile.FormatSize(root.Bytes)} · {root.Nodes.Count:N0} 个项目", $"Ready · {WorkspaceFile.FormatSize(root.Bytes)} · {root.Nodes.Count:N0} items");
+        if (Model.Plan?.Roots.Any(root => path.StartsWith(root.Path.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) == true) return T("已包含在上级目标中", "Included in parent target");
+        return Model.Method == CleanupMethod.Recycle ? T("拟移入回收站", "To Recycle Bin") : T("拟永久删除", "Permanent delete");
     }
     private void Software_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -307,8 +308,6 @@ public sealed partial class CleanupView : UserControl
         }
         else if (Model.CanDirectUninstall)
             await ShowDirectPlanAsync();
-        else if (Model.SelectedSoftware is { } software)
-            await ConfirmUninstallAsync(software, software.CanUninstallQuietly);
     }
 
     private async void SoftwareList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
@@ -327,7 +326,6 @@ public sealed partial class CleanupView : UserControl
         SoftwareList.SelectedItem = row;
         Model.SelectSoftware(row.Item);
         if (Model.CanDirectUninstall) await ShowDirectPlanAsync();
-        else if (Model.CanUninstall) await ConfirmUninstallAsync(row.Item, row.Item.CanUninstallQuietly);
         else
         {
             confirmingUninstall = true;
@@ -374,20 +372,23 @@ public sealed partial class CleanupView : UserControl
     {
         if (confirmingUninstall || Model.IsBusy) return;
         viewingResults = false;
-        await Model.PlanDirectUninstallAsync();
-        if (Model.DirectPlan is not { } plan || Model.SelectedSoftware is not { } target) return;
         confirmingUninstall = true;
         try
         {
-            var dialog = new UninstallConfirmation(target, plan, Model.Residues, Model.Method);
+            await Model.PlanDirectUninstallAsync();
+            if (!IsLoaded || XamlRoot is null || Model.SelectedSoftware is not { } target) return;
+            if (Model.DirectPlan is not { } plan)
+            {
+                await CleanupDialog(new ContentDialog { Title = target.Name, Content = Model.Message, CloseButtonText = "知道了" }).ShowAsync();
+                return;
+            }
+            var dialog = new UninstallConfirmation(target, plan, Model.Residues);
             if (await dialog.ShowAsync(this) && Model.DirectPlan == plan)
             {
-                if (Model.Method != dialog.SelectedMethod)
-                    Model.SetOptions(dialog.SelectedMethod, Model.Elevated);
                 var selected = dialog.SelectedResidues;
                 await ShowOperationResultAsync(async () =>
                 {
-                    await Model.RunDirectUninstallAsync(selected);
+                    await Model.RunDirectUninstallAsync(selected, dialog.SelectedMethod);
                     uninstallOutcome = Model.Message;
                 });
             }
@@ -443,6 +444,31 @@ public sealed partial class CleanupView : UserControl
         var dialog = CleanupDialog(new ContentDialog { Title = "处理详情", CloseButtonText = "关闭",
             Content = new ScrollViewer { MaxHeight = 480, Content = new TextBlock { Text = string.Join("\n\n", lines), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, MaxWidth = 620 } } });
         await dialog.ShowAsync();
+    }
+
+    private void UpdateUninstallStepper(bool busy, string progressText)
+    {
+        if (UninstallStepper is null) return;
+        bool show = busy && (progressText.Contains("卸载", StringComparison.Ordinal) || progressText.Contains("残留", StringComparison.Ordinal) || progressText.Contains("注册表", StringComparison.Ordinal));
+        UninstallStepper.Visibility = Visible(show);
+        if (!show) return;
+        bool isResidue = progressText.Contains("残留", StringComparison.Ordinal) || progressText.Contains("注册表", StringComparison.Ordinal);
+        bool isDone = progressText.Contains("完成", StringComparison.Ordinal);
+        var okBrush = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceSuccessBrush");
+        var activeBrush = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceAccentBrush");
+        var mutedBrush = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceBorderBrush");
+        var textBrush = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceTextBrush");
+        var secBrush = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceSecondaryBrush");
+
+        Step1Dot.Background = isResidue || isDone ? okBrush : activeBrush;
+        StepLine1.Background = isResidue || isDone ? okBrush : mutedBrush;
+        Step2Dot.Background = isDone ? okBrush : isResidue ? activeBrush : mutedBrush;
+        StepLine2.Background = isDone ? okBrush : mutedBrush;
+        Step3Dot.Background = isDone ? okBrush : mutedBrush;
+
+        Step1Label.Foreground = textBrush;
+        Step2Label.Foreground = isResidue || isDone ? textBrush : secBrush;
+        Step3Label.Foreground = isDone ? textBrush : secBrush;
     }
 
     private ContentDialog CleanupDialog(ContentDialog dialog)

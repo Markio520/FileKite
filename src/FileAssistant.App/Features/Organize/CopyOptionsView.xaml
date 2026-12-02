@@ -326,7 +326,8 @@
                                 Style="{StaticResource OpSoftTextBoxStyle}"
                                 BorderThickness="0"
                                 Text="{x:Bind ViewModel.Destination, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                PlaceholderText="{x:Bind ViewModel.DestinationPlaceholder, Mode=OneWay}"
+                                PlaceholderText=""
+                                controls:WorkspaceLocalization.Placeholder="{x:Bind ViewModel.DestinationPlaceholder, Mode=OneWay}"
                                 IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                                 ToolTipService.ToolTip="{x:Bind ViewModel.Destination, Mode=OneWay}"
                                 controls:WorkspaceLocalization.Name="复制或整理目标目录" />
@@ -590,7 +591,7 @@
                                     ToolTipService.ToolTip="{x:Bind ViewModel.SkeletonSubtitle, Mode=OneWay}">
                                     <StackPanel Spacing="1">
                                         <TextBlock controls:WorkspaceLocalization.Text="只复制空文件夹结构" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{x:Bind ViewModel.SkeletonSubtitle, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextWrapping="Wrap" />
+                                        <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.SkeletonSubtitle, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </RadioButton>
 
@@ -756,7 +757,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock
-                            Text="{x:Bind ViewModel.PlanSummary, Mode=OneWay}"
+                            controls:WorkspaceLocalization.Text="{x:Bind ViewModel.PlanSummary, Mode=OneWay}"
                             FontSize="12"
                             Style="{StaticResource WorkspaceCaptionStyle}"
                             TextTrimming="CharacterEllipsis"
@@ -813,7 +814,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{x:Bind ViewModel.RecoveryDisclosureLabel, Mode=OneWay}" VerticalAlignment="Center" FontSize="12" />
+                            <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.RecoveryDisclosureLabel, Mode=OneWay}" VerticalAlignment="Center" FontSize="12" />
                             <FontIcon Grid.Column="1" Glyph="&#xE76C;" FontSize="11" VerticalAlignment="Center" />
                         </Grid>
                     </Button>
@@ -839,32 +840,17 @@
                 </StackPanel>
 
                 <!-- Progress Panel -->
-                <Border Visibility="{x:Bind ViewModel.ShowProgress, Mode=OneWay}">
-                    <StackPanel Spacing="10">
-                        <ProgressBar
-                            Value="{x:Bind ViewModel.ActiveJob.Progress, Mode=OneWay}"
-                            Maximum="100"
-                            Foreground="{ThemeResource WorkspaceAccentBrush}"
-                            controls:WorkspaceLocalization.Name="处理进度" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.ActiveJob.Status, Mode=OneWay}"
-                            TextWrapping="Wrap"
-                            Style="{StaticResource WorkspaceCaptionStyle}" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.Feedback, Mode=OneWay}"
-                            TextWrapping="Wrap"
-                            FontSize="12.5"
-                            AutomationProperties.LiveSetting="Polite" />
-                    </StackPanel>
-                </Border>
+                <controls:BatchProgressCard
+                    Visibility="{x:Bind ViewModel.ShowProgress, Mode=OneWay}"
+                    controls:WorkspaceLocalization.Text="正在复制与整理…"
+                    Progress="{x:Bind ViewModel.ActiveJob.Progress, Mode=OneWay}"
+                    Status="{x:Bind ViewModel.ActiveJob.Status, Mode=OneWay}"
+                    controls:WorkspaceLocalization.Name="处理进度" />
 
                 <!-- Results Panel -->
                 <Border Visibility="{x:Bind ViewModel.ShowResults, Mode=OneWay}">
                     <StackPanel Spacing="10">
-                        <TextBlock
-                            Text="{x:Bind ViewModel.ResultSummary, Mode=OneWay}"
-                            TextWrapping="Wrap"
-                            Style="{StaticResource WorkspaceSectionLabelStyle}" />
+                        <controls:BatchResultHeader Summary="{x:Bind ViewModel.ResultSummary, Mode=OneWay}" />
                         <TextBlock
                             Text="{x:Bind ViewModel.ResultFeedback, Mode=OneWay}"
                             TextWrapping="Wrap"
@@ -935,7 +921,7 @@
                             </StackPanel>
                         </Border>
                         <Button
-                            Content="{x:Bind ViewModel.RecoveryDisclosureLabel, Mode=OneWay}"
+                            controls:WorkspaceLocalization.Content="{x:Bind ViewModel.RecoveryDisclosureLabel, Mode=OneWay}"
                             Command="{x:Bind ViewModel.OpenRecoveryCommand}"
                             IsEnabled="{x:Bind ViewModel.CanChangePanel, Mode=OneWay}"
                             HorizontalAlignment="Stretch" />
@@ -975,12 +961,12 @@
                     </ListView>
                     <Button
                         x:Name="RestoreButton"
-                        Content="{x:Bind ViewModel.RestoreActionText, Mode=OneWay}"
+                        controls:WorkspaceLocalization.Content="{x:Bind ViewModel.RestoreActionText, Mode=OneWay}"
                         Click="Restore_Click"
                         IsEnabled="{x:Bind ViewModel.CanActOnSelectedRecovery, Mode=OneWay}"
                         HorizontalAlignment="Stretch" />
                     <Button
-                        Content="{x:Bind ViewModel.DiscardActionText, Mode=OneWay}"
+                        controls:WorkspaceLocalization.Content="{x:Bind ViewModel.DiscardActionText, Mode=OneWay}"
                         Click="Discard_Click"
                         IsEnabled="{x:Bind ViewModel.CanActOnSelectedRecovery, Mode=OneWay}"
                         HorizontalAlignment="Stretch" />
@@ -1040,7 +1026,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock
-                                Text="{x:Bind ViewModel.FooterScope, Mode=OneWay}"
+                                controls:WorkspaceLocalization.Text="{x:Bind ViewModel.FooterScope, Mode=OneWay}"
                                 VerticalAlignment="Center"
                                 Style="{StaticResource OpLabelStyle}"
                                 Typography.NumeralAlignment="Tabular"
@@ -1048,7 +1034,7 @@
                                 ToolTipService.ToolTip="{x:Bind ViewModel.ScopeSummary, Mode=OneWay}"
                                 AutomationProperties.LiveSetting="Polite" />
                             <Button
-                                Content="{x:Bind ViewModel.PrimaryActionText, Mode=OneWay}"
+                                controls:WorkspaceLocalization.Content="{x:Bind ViewModel.PrimaryActionText, Mode=OneWay}"
                                 Command="{x:Bind ViewModel.RunCommand}"
                                 Grid.Column="1"
                                 Style="{StaticResource OpActionStyle}" />
@@ -1059,7 +1045,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock
-                                Text="{x:Bind ViewModel.FooterScope, Mode=OneWay}"
+                                controls:WorkspaceLocalization.Text="{x:Bind ViewModel.FooterScope, Mode=OneWay}"
                                 VerticalAlignment="Center"
                                 Style="{StaticResource OpLabelStyle}"
                                 Typography.NumeralAlignment="Tabular"
@@ -1067,7 +1053,7 @@
                                 ToolTipService.ToolTip="{x:Bind ViewModel.ScopeSummary, Mode=OneWay}"
                                 AutomationProperties.LiveSetting="Polite" />
                             <Button
-                                Content="{x:Bind ViewModel.CancelActionText, Mode=OneWay}"
+                                controls:WorkspaceLocalization.Content="{x:Bind ViewModel.CancelActionText, Mode=OneWay}"
                                 Command="{x:Bind ViewModel.CancelCommand}"
                                 Grid.Column="1"
                                 Style="{StaticResource OpActionStyle}" />

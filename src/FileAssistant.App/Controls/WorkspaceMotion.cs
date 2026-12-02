@@ -29,6 +29,7 @@ internal static class WorkspaceMotion
         if (!Enabled || element is not FrameworkElement fe || !fe.IsLoaded) return;
         try
         {
+            ElementCompositionPreview.SetIsTranslationEnabled(fe, true);
             var visual = ElementCompositionPreview.GetElementVisual(element);
             var compositor = visual.Compositor;
             var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1f), new Vector2(0.36f, 1f));
@@ -43,7 +44,7 @@ internal static class WorkspaceMotion
             fadeAnim.InsertKeyFrame(1f, 1f, ease);
             fadeAnim.Duration = TimeSpan.FromMilliseconds(185);
 
-            visual.StartAnimation("Offset", offsetAnim);
+            visual.StartAnimation("Translation", offsetAnim);
             visual.StartAnimation("Opacity", fadeAnim);
         }
         catch (Exception) { }
@@ -173,6 +174,7 @@ internal static class WorkspaceMotion
         if (!Enabled || container is not FrameworkElement fe || index < 0 || index >= 12) return;
         try
         {
+            ElementCompositionPreview.SetIsTranslationEnabled(fe, true);
             var visual = ElementCompositionPreview.GetElementVisual(container);
             var compositor = visual.Compositor;
             var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1f), new Vector2(0.36f, 1f));
@@ -191,7 +193,7 @@ internal static class WorkspaceMotion
             fade.DelayTime = delay;
             fade.Duration = TimeSpan.FromMilliseconds(210);
 
-            visual.StartAnimation("Offset", offset);
+            visual.StartAnimation("Translation", offset);
             visual.StartAnimation("Opacity", fade);
         }
         catch (Exception) { }
@@ -365,6 +367,206 @@ internal static class WorkspaceMotion
             visual.StartAnimation("Opacity", fade);
         }
         catch (Exception) { }
+    }
+
+    public static void PlayFadeScaleSettle(UIElement? element, int durationMs = 180)
+    {
+        if (!Enabled || element is not FrameworkElement fe || !fe.IsLoaded) return;
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(fe);
+            UpdateCenterPoint(fe, visual);
+            var compositor = visual.Compositor;
+            var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1f), new Vector2(0.36f, 1f));
+
+            var fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0f, 0f);
+            fade.InsertKeyFrame(1f, 1f, ease);
+            fade.Duration = TimeSpan.FromMilliseconds(durationMs);
+
+            var scale = compositor.CreateVector3KeyFrameAnimation();
+            scale.InsertKeyFrame(0f, new Vector3(0.965f, 0.965f, 1f));
+            scale.InsertKeyFrame(1f, Vector3.One, ease);
+            scale.Duration = TimeSpan.FromMilliseconds(durationMs);
+
+            visual.StartAnimation("Opacity", fade);
+            visual.StartAnimation("Scale", scale);
+        }
+        catch (Exception) { }
+    }
+
+    public static void PlayHorizontalShake(UIElement? element, int durationMs = 340)
+    {
+        if (!Enabled || element is not FrameworkElement fe || !fe.IsLoaded) return;
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(fe, true);
+            var visual = ElementCompositionPreview.GetElementVisual(fe);
+            var compositor = visual.Compositor;
+            var anim = compositor.CreateScalarKeyFrameAnimation();
+            anim.InsertKeyFrame(0f, 0f);
+            anim.InsertKeyFrame(0.2f, -4.5f);
+            anim.InsertKeyFrame(0.45f, 4.5f);
+            anim.InsertKeyFrame(0.7f, -2.5f);
+            anim.InsertKeyFrame(0.88f, 2f);
+            anim.InsertKeyFrame(1f, 0f);
+            anim.Duration = TimeSpan.FromMilliseconds(durationMs);
+            visual.StartAnimation("Translation.X", anim);
+        }
+        catch (Exception) { }
+    }
+
+    public static void AnimateGlideY(UIElement? element, float targetY, int durationMs = 190)
+    {
+        if (element is not FrameworkElement fe) return;
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(fe, true);
+            var visual = ElementCompositionPreview.GetElementVisual(fe);
+            if (!Enabled || !fe.IsLoaded)
+            {
+                visual.StopAnimation("Translation.Y");
+                fe.Translation = new Vector3(0f, targetY, 0f);
+                return;
+            }
+            var compositor = visual.Compositor;
+            var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1f), new Vector2(0.36f, 1f));
+            var anim = compositor.CreateScalarKeyFrameAnimation();
+            anim.InsertKeyFrame(1f, targetY, ease);
+            anim.Duration = TimeSpan.FromMilliseconds(durationMs);
+            visual.StartAnimation("Translation.Y", anim);
+        }
+        catch (Exception) { }
+    }
+
+    private sealed class CopyButtonState
+    {
+        public object? OriginalContent;
+        public Microsoft.UI.Xaml.Media.Brush? OriginalBackground;
+        public Microsoft.UI.Xaml.Media.Brush? OriginalBorder;
+        public Microsoft.UI.Xaml.Media.Brush? OriginalForeground;
+        public DispatcherQueueTimer? Timer;
+    }
+
+    private static readonly ConditionalWeakTable<Button, CopyButtonState> copyButtonStates = new();
+
+    public static readonly DependencyProperty DiffFlashKeyProperty = DependencyProperty.RegisterAttached(
+        "DiffFlashKey", typeof(string), typeof(WorkspaceMotion),
+        new PropertyMetadata(null, OnDiffFlashKeyChanged));
+
+    public static string? GetDiffFlashKey(DependencyObject obj) => (string?)obj.GetValue(DiffFlashKeyProperty);
+    public static void SetDiffFlashKey(DependencyObject obj, string? value) => obj.SetValue(DiffFlashKeyProperty, value);
+
+    private static void OnDiffFlashKeyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (!Enabled || d is not Border border || !border.IsLoaded) return;
+        if (e.OldValue is not string oldStr || string.IsNullOrEmpty(oldStr) || e.NewValue is not string newStr || string.IsNullOrEmpty(newStr) || oldStr == newStr) return;
+        bool light = border.ActualTheme == ElementTheme.Light;
+        var baseColor = light ? Windows.UI.Color.FromArgb(46, 0x28, 0x70, 0x46) : Windows.UI.Color.FromArgb(56, 0x8C, 0xE0, 0xAE);
+        var brush = new Microsoft.UI.Xaml.Media.SolidColorBrush(baseColor);
+        border.Background = brush;
+        var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+        var anim = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+        {
+            From = 1d, To = 0d, Duration = TimeSpan.FromMilliseconds(460),
+            EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut }
+        };
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(anim, brush);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(anim, "Opacity");
+        sb.Children.Add(anim);
+        sb.Completed += (_, _) => { if (ReferenceEquals(border.Background, brush)) border.Background = null; };
+        sb.Begin();
+    }
+
+    public static readonly DependencyProperty ConflictShakeKeyProperty = DependencyProperty.RegisterAttached(
+        "ConflictShakeKey", typeof(Visibility), typeof(WorkspaceMotion),
+        new PropertyMetadata(Visibility.Collapsed, OnConflictShakeKeyChanged));
+
+    public static Visibility GetConflictShakeKey(DependencyObject obj) => (Visibility)obj.GetValue(ConflictShakeKeyProperty);
+    public static void SetConflictShakeKey(DependencyObject obj, Visibility value) => obj.SetValue(ConflictShakeKeyProperty, value);
+
+    private static void OnConflictShakeKeyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (!Enabled || d is not FrameworkElement fe || !fe.IsLoaded) return;
+        if (e.OldValue is Visibility.Collapsed && e.NewValue is Visibility.Visible)
+            PlayHorizontalShake(fe);
+    }
+
+    /// <summary>
+    /// In-place emerald checkmark morph for "复制路径" buttons (auto-reverts after 1.45s).
+    /// </summary>
+    public static void FlashCopied(Button? button, string? copiedText = null)
+    {
+        if (button is null || button.DispatcherQueue is not { } queue) return;
+        if (!copyButtonStates.TryGetValue(button, out var state))
+        {
+            state = new CopyButtonState
+            {
+                OriginalContent = button.Content,
+                OriginalBackground = button.Background,
+                OriginalBorder = button.BorderBrush,
+                OriginalForeground = button.Foreground
+            };
+            copyButtonStates.Add(button, state);
+        }
+        state.Timer?.Stop();
+
+        bool light = button.ActualTheme == ElementTheme.Light;
+        var okColor = light ? Windows.UI.Color.FromArgb(255, 0x28, 0x70, 0x46) : Windows.UI.Color.FromArgb(255, 0x8C, 0xE0, 0xAE);
+        var okSoft = Windows.UI.Color.FromArgb(light ? (byte)32 : (byte)38, okColor.R, okColor.G, okColor.B);
+        var okBorder = Windows.UI.Color.FromArgb(light ? (byte)78 : (byte)90, okColor.R, okColor.G, okColor.B);
+        var okBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(okColor);
+
+        var checkPath = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Width = 11,
+            Height = 9,
+            Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
+            Data = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(
+                typeof(Microsoft.UI.Xaml.Media.Geometry), "M 1,4.6 L 4.0,7.6 L 10.0,1.2"),
+            Stroke = okBrush,
+            StrokeThickness = 1.8,
+            StrokeStartLineCap = Microsoft.UI.Xaml.Media.PenLineCap.Round,
+            StrokeEndLineCap = Microsoft.UI.Xaml.Media.PenLineCap.Round,
+            StrokeLineJoin = Microsoft.UI.Xaml.Media.PenLineJoin.Round,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var label = new TextBlock
+        {
+            Text = copiedText ?? Features.Settings.InterfaceText.Get("已复制", "Copied"),
+            Foreground = okBrush,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        panel.Children.Add(checkPath);
+        panel.Children.Add(label);
+
+        button.Content = panel;
+        button.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(okSoft);
+        button.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(okBorder);
+        button.Foreground = okBrush;
+        PlayPopBounce(checkPath, 1.22f);
+
+        var timer = queue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(1450);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            button.Content = state.OriginalContent;
+            button.Background = state.OriginalBackground;
+            button.BorderBrush = state.OriginalBorder;
+            button.Foreground = state.OriginalForeground;
+        };
+        state.Timer = timer;
+        timer.Start();
     }
 
     public static void CancelWidthAnimation(object? tokenOwner)

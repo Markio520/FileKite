@@ -5,6 +5,7 @@ namespace FileAssistant.App;
 
 public partial class App
 {
+    private readonly HashSet<Features.Locksmith.LocksmithWindow> locksmithWindows = [];
     private Task activationDispatch = Task.CompletedTask;
 
     private Task DispatchExplorerAsync(ExplorerActivation request)
@@ -15,6 +16,14 @@ public partial class App
             try
             {
                 if (closing) return;
+                if (request.Action == ExplorerAction.Unlock)
+                {
+                    var window = new Features.Locksmith.LocksmithWindow(request.Paths, FileLockService);
+                    locksmithWindows.Add(window);
+                    window.Closed += (_, _) => locksmithWindows.Remove(window);
+                    window.Activate();
+                    return;
+                }
                 await collectionsLoading;
                 if (closing) return;
                 if (request.Action == ExplorerAction.Default) await ActivatePathsAsync(request.Paths);
@@ -30,6 +39,6 @@ public partial class App
         return completion.Task;
     }
 
-    private static void SetExplorerMenu(bool enabled) =>
-        ExplorerMenuRegistration.Apply(enabled, Environment.ProcessPath!, Core.AppProfile.OverrideDirectory);
+    private static void SetExplorerMenu(AppSettings settings) =>
+        ExplorerMenuRegistration.Apply(settings.ExplorerMenu, Environment.ProcessPath!, Core.AppProfile.OverrideDirectory, settings.ExplorerItems);
 }

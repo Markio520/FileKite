@@ -104,7 +104,7 @@
                                             <Button controls:WorkspaceLocalization.Content="批量改名" Style="{StaticResource WorkspaceIslandActionStyle}" Click="Rename_Click" />
                                             <Button controls:WorkspaceLocalization.Content="转格式" Style="{StaticResource WorkspaceIslandActionStyle}" Click="Convert_Click" />
                                             <Button controls:WorkspaceLocalization.Content="复制整理" Style="{StaticResource WorkspaceIslandActionStyle}" Click="Copy_Click" />
-                                            <Button controls:WorkspaceLocalization.Content="复制路径" Style="{StaticResource WorkspaceIslandActionStyle}" Command="{x:Bind ViewModel.CopyPathCommand}" />
+                                            <Button controls:WorkspaceLocalization.Content="复制路径" Style="{StaticResource WorkspaceIslandActionStyle}" Command="{x:Bind ViewModel.CopyPathCommand}" Click="CopyPath_Click" />
                                             <Button Content="✕" Style="{StaticResource WorkspaceIslandActionStyle}" Padding="8,3" Click="ClearSelection_Click" controls:WorkspaceLocalization.Name="取消勾选" controls:WorkspaceLocalization.Tip="取消勾选" />
                                         </StackPanel>
                                     </ContentControl>
@@ -177,7 +177,7 @@
                     <ListView Grid.Row="1" ItemsSource="{x:Bind ViewModel.Tasks}" SelectedValuePath="Value" SelectedValue="{x:Bind ViewModel.TaskId, Mode=OneWay}" SelectionChanged="SourceTask_SelectionChanged" SelectionMode="Single" Padding="8,8" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}" HorizontalContentAlignment="Stretch" controls:WorkspaceLocalization.Name="输出来源任务">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="controls:SelectionOption">
-                                <TextBlock Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Label}" FontSize="13" />
+                                <TextBlock controls:WorkspaceLocalization.Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Label}" FontSize="13" />
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>

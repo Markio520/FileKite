@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FileAssistant.Core.Features.Cleanup;
@@ -36,27 +36,7 @@ internal static class RegistryCleanup
                 }
                 var state = ReadRegistry(item.Path, item.ValueName, item.Kind == ResidueKind.RegistryValue);
                 if (Hash(state) != item.Fingerprint) throw new IOException("注册项已变化，未清理。");
-                string? backupFile = null;
-                if (backupRegistry)
-                {
-                    var backup = Path.Combine(backupDirectory ?? Path.Combine(FileAssistant.Core.AppProfile.Directory, "cleanup-backups"), DateTime.UtcNow.ToString("yyyyMMdd"));
-                    Directory.CreateDirectory(backup);
-                    backupFile = Path.Combine(backup, Guid.NewGuid().ToString("N") + ".reg");
-                    var temporary = backupFile + ".tmp";
-                    try
-                    {
-                        using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                        {
-                            using var writer = new StreamWriter(stream, Encoding.Unicode, leaveOpen: true);
-                            writer.Write(Export(state));
-                            writer.Flush();
-                            stream.Flush(flushToDisk: true);
-                        }
-                        token.ThrowIfCancellationRequested();
-                        File.Move(temporary, backupFile);
-                    }
-                    finally { if (File.Exists(temporary)) File.Delete(temporary); }
-                }
+                var backupFile = backupRegistry ? SaveBackup(state, token, backupDirectory) : null;
                 token.ThrowIfCancellationRequested();
                 if (Fingerprint(item.Kind, item.Path, item.ValueName, token) != item.Fingerprint) throw new IOException("执行前注册项发生变化，未清理。");
                 var (hive, subkey) = Parse(item.Path);
@@ -79,6 +59,35 @@ internal static class RegistryCleanup
             catch (Exception ex) { results.Add(new(item.Path, CleanupStatus.Failed, FileCleanupEngine.Describe(ex), [], item.Id)); }
         }
         return new() { Results = results.ToArray() };
+    }
+
+    internal static string BackupRegistryItem(CleanupResidue item, CancellationToken token)
+    {
+        var state = ReadRegistry(item.Path, item.ValueName, item.Kind == ResidueKind.RegistryValue);
+        if (Hash(state) != item.Fingerprint) throw new IOException("注册表记录已变化，请重新确认。");
+        return SaveBackup(state, token, null);
+    }
+
+    private static string SaveBackup(RegistryNode[] state, CancellationToken token, string? backupDirectory)
+    {
+        var backup = Path.Combine(backupDirectory ?? Path.Combine(FileAssistant.Core.AppProfile.Directory, "cleanup-backups"), DateTime.UtcNow.ToString("yyyyMMdd"));
+        Directory.CreateDirectory(backup);
+        var backupFile = Path.Combine(backup, Guid.NewGuid().ToString("N") + ".reg");
+        var temporary = backupFile + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using var writer = new StreamWriter(stream, Encoding.Unicode, leaveOpen: true);
+                writer.Write(Export(state));
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, backupFile);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        return backupFile;
     }
 
     private sealed record RegistryValue(string Name, RegistryValueKind Kind, string Data);

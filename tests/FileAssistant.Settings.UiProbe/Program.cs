@@ -47,6 +47,8 @@ internal sealed partial class Probe : MainApp
                     case "--branding-reopen": extraMode = "branding-reopen"; break;
                     case "--wave-one": extraMode = "wave-one"; break;
                     case "--launcher-chrome": extraMode = "launcher-chrome"; break;
+                    case "--tray-menu": extraMode = "tray-menu"; break;
+                    case "--locksmith": extraMode = "locksmith"; break;
                     case "--similar-svg": extraMode = "similar-svg"; break;
                     case "--staging-import": extraMode = "staging-import"; break;
                     case "--startup-update": extraMode = "startup-update"; break;
@@ -78,7 +80,7 @@ internal sealed partial class Probe : MainApp
             Directory.CreateDirectory(profile);
             if (!File.Exists(marker))
             {
-                if (ModeName is not ("probe" or "branding" or "selection-actions" or "task-appearance" or "wave-one" or "wave-memory" or "launcher-chrome" or "similar-svg" or "staging-import" or "startup-update" or "wide-space" or "duplicate-perf" or "cleanup-drop" or "uninstall-fallback") || Directory.EnumerateFileSystemEntries(profile).Any()) return Refuse("Expected an empty fixture or a previously marked probe fixture.");
+                if (ModeName is not ("probe" or "branding" or "selection-actions" or "task-appearance" or "wave-one" or "wave-memory" or "launcher-chrome" or "tray-menu" or "locksmith" or "similar-svg" or "staging-import" or "startup-update" or "wide-space" or "duplicate-perf" or "cleanup-drop" or "uninstall-fallback") || Directory.EnumerateFileSystemEntries(profile).Any()) return Refuse("Expected an empty fixture or a previously marked probe fixture.");
                 File.WriteAllText(marker, "FileAssistant native settings acceptance fixture");
             }
             Directory.CreateDirectory(output);
@@ -127,6 +129,7 @@ internal sealed partial class Probe : MainApp
         try
         {
             string[] roots = ModeName == "drive-scan" ? [scanVolume] : ModeName is "wave-one" or "wave-memory" ? [await Task.Run(SeedWaveFiles)] : performanceRoot is not null ? [await Task.Run(() => SeedDuplicateWorkload(performanceRoot))] : [];
+            if (ModeName == "tray-menu") roots = [Directory.CreateDirectory(Path.Join(profile, "tray-files")).FullName];
             await using var index = new SharedIndexEngine(Path.Combine(profile, "Indexes"), Path.Combine(profile, "no-elevated-helper"),
                 () => roots, interval: TimeSpan.FromMinutes(10));
             typeof(MainApp).GetField("indexRuntime", InstancePrivate)!.SetValue(this, index);
@@ -149,6 +152,8 @@ internal sealed partial class Probe : MainApp
             else if (extraMode == "wave-memory") await CheckIndexedMemory(index);
             else if (extraMode == "wave-one") await CheckWaveOne(index, workspace, roots[0]);
             else if (extraMode == "launcher-chrome") await CheckLauncherChrome();
+            else if (extraMode == "tray-menu") await CheckTrayMenu(index, workspace, roots.Single());
+            else if (extraMode == "locksmith") await CheckLocksmith(workspace);
             else if (extraMode == "similar-svg") await CheckSimilarSvg(workspace);
             else if (extraMode == "staging-import") await CheckStagingImport(root, workspace);
             else if (extraMode == "startup-update") await CheckStartupUpdate(root);
@@ -185,7 +190,9 @@ internal sealed partial class Probe : MainApp
                 pid = Environment.ProcessId, app = typeof(MainApp).Assembly.GetName().Version?.ToString(),
                 workbenchSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(typeof(MainApp).Assembly.Location))), observations = evidence };
             File.WriteAllText(Path.Combine(output, ModeName == "probe" ? "settings-ui.json" : ModeName + ".json"), JsonSerializer.Serialize(report, JsonOptions));
-            if (Window is null) Exit();
+            if (exitCode == 0 && ModeName == "tray-menu" && typeof(MainApp).GetField("trayMenu", InstancePrivate)!.GetValue(this) is Window tray)
+                InvokeButton((Button)((FrameworkElement)tray.Content).FindName("ExitAction"));
+            else if (Window is null) Exit();
             else await (Task)typeof(MainApp).GetMethod("RequestExitAsync", InstancePrivate)!.Invoke(this, [true])!;
         }
     }

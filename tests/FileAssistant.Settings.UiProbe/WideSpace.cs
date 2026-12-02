@@ -25,6 +25,20 @@ internal sealed partial class Probe
         await Until(() => tree.RootNodes.Count == 1 && ActualFolders() == 180, "First child batch did not display.");
         Require(Space.Snapshot is { Entries: IIndexedSpaceView } && tree.RootNodes.Single().Children[^1].Content is SpaceFolderRow { More: true },
             "The large folder should have a lazy directory page and a more entry.");
+        var toggle = (Button)view.FindName("MapToggle");
+        await Until(() => toggle.IsEnabled && toggle.ActualWidth > 0, "Treemap header missing.");
+        InvokeButton(toggle);
+        await Settle(view);
+        var header = (Grid)toggle.Content;
+        var offset = header.TransformToVisual(toggle).TransformPoint(new Windows.Foundation.Point()).X;
+        var centerError = Math.Abs(offset + header.ActualWidth / 2 - toggle.ActualWidth / 2);
+        var region = (Grid)view.FindName("MapRegion");
+        Require(view.FindName("MapResize") == null && centerError < 1 && region.ActualHeight <= 26 &&
+            ((TextBlock)view.FindName("MapToggleLabel")).Text == "展开空间矩形图", "Treemap header alignment, height or toggle state is incorrect.");
+        await SaveWorkspacePhoto("space-collapsed-center");
+        evidence.Add(new { collapsedHeight = region.ActualHeight, centerError });
+        InvokeButton(toggle);
+        await Until(() => region.ActualHeight > 26, "Treemap did not reopen.");
         var load = typeof(SpaceAnalysisView).GetMethod("LoadChildren", InstancePrivate)!;
         load.Invoke(view, [Space.Snapshot, 0]);
         await Until(() => ActualFolders() == 360, "The second tree batch did not display.");

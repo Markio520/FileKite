@@ -23,11 +23,11 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button Command="{x:Bind ViewModel.BrowseCreationParentCommand}" Style="{StaticResource WorkspaceIconButtonStyle}" VerticalAlignment="Center" AutomationProperties.Name="返回上一级目录" ToolTipService.ToolTip="返回上一级目录">
+                <Button Command="{x:Bind ViewModel.BrowseCreationParentCommand}" Style="{StaticResource WorkspaceIconButtonStyle}" VerticalAlignment="Center" controls:WorkspaceLocalization.Name="返回上一级目录" controls:WorkspaceLocalization.Tip="返回上一级目录">
                     <FontIcon Style="{StaticResource WorkspaceParentFolderIconStyle}" />
                 </Button>
                 <FontIcon Grid.Column="1" Glyph="&#xE8B7;" FontSize="14" Foreground="{ThemeResource WorkspaceCategoryFolderBrush}" VerticalAlignment="Center" />
-                <BreadcrumbBar Grid.Column="2" ItemsSource="{x:Bind ViewModel.CreationBreadcrumbs, Mode=OneWay}" ItemClicked="CreationBreadcrumb_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.Name="当前创建目录路径">
+                <BreadcrumbBar Grid.Column="2" ItemsSource="{x:Bind ViewModel.CreationBreadcrumbs, Mode=OneWay}" ItemClicked="CreationBreadcrumb_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" VerticalAlignment="Center" controls:WorkspaceLocalization.Name="当前创建目录路径">
                     <BreadcrumbBar.ItemTemplate>
                         <DataTemplate x:DataType="local:CreationBreadcrumb">
                             <controls:BreadcrumbLabel>
@@ -38,13 +38,13 @@
                 </BreadcrumbBar>
 
                 <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                    <Button x:Name="AddOutlineLineButton" Click="AddLine_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" Style="{StaticResource OpPillButtonStyle}" ToolTipService.ToolTip="新增一行待创建项 (Enter)">
+                    <Button x:Name="AddOutlineLineButton" Click="AddLine_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" Style="{StaticResource OpPillButtonStyle}" controls:WorkspaceLocalization.Tip="新增一行待创建项 (Enter)">
                         <StackPanel Orientation="Horizontal" Spacing="4">
                             <FontIcon Glyph="&#xE710;" FontSize="10" />
-                            <TextBlock Text="新增行" />
+                            <TextBlock controls:WorkspaceLocalization.Text="新增行" />
                         </StackPanel>
                     </Button>
-                    <DropDownButton x:Name="TemplateDropDownButton" Content="常用模板" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" MinHeight="24" Padding="9,2" CornerRadius="12" FontSize="11" Background="{ThemeResource OpSoftBrush}" BorderThickness="0" AutomationProperties.Name="常用目录模板">
+                    <DropDownButton x:Name="TemplateDropDownButton" controls:WorkspaceLocalization.Content="常用模板" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" MinHeight="24" Padding="9,2" CornerRadius="12" FontSize="11" Background="{ThemeResource OpSoftBrush}" BorderThickness="0" controls:WorkspaceLocalization.Name="常用目录模板">
                         <DropDownButton.Flyout>
                             <Flyout x:Name="TemplateFlyout" Placement="BottomEdgeAlignedLeft" Opening="TemplateFlyout_Opening" FlyoutPresenterStyle="{StaticResource SelectionDropDownPresenterStyle}">
                                 <StackPanel Width="284" Spacing="6" Padding="4,2">
@@ -58,8 +58,8 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBox x:Name="NewTemplateNameBox" Style="{StaticResource OpSoftTextBoxStyle}" PlaceholderText="输入名称，将当前大纲存为模板…" KeyDown="NewTemplateNameBox_KeyDown" AutomationProperties.Name="新模板名称" />
-                                            <Button Grid.Column="1" Content="存为模板" Click="SaveTemplate_Click" Style="{StaticResource OpActionStyle}" MinHeight="32" Padding="10,4" />
+                                            <TextBox x:Name="NewTemplateNameBox" Style="{StaticResource OpSoftTextBoxStyle}" controls:WorkspaceLocalization.Placeholder="输入名称，将当前大纲存为模板…" KeyDown="NewTemplateNameBox_KeyDown" controls:WorkspaceLocalization.Name="新模板名称" />
+                                            <Button Grid.Column="1" controls:WorkspaceLocalization.Content="存为模板" Click="SaveTemplate_Click" Style="{StaticResource OpActionStyle}" MinHeight="32" Padding="10,4" />
                                         </Grid>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -67,19 +67,19 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="TemplateFlyoutMessage" Visibility="Collapsed" FontSize="11" Foreground="{ThemeResource SystemFillColorCriticalBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                                            <Button Grid.Column="1" Content="恢复默认" Click="ResetTemplates_Click" Background="Transparent" BorderThickness="0" Padding="4,2" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Right" />
+                                            <Button Grid.Column="1" controls:WorkspaceLocalization.Content="恢复默认" Click="ResetTemplates_Click" Background="Transparent" BorderThickness="0" Padding="4,2" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Right" />
                                         </Grid>
                                     </StackPanel>
                                 </StackPanel>
                             </Flyout>
                         </DropDownButton.Flyout>
                     </DropDownButton>
-                    <Button Click="ClearOutline_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" Style="{StaticResource OpPillButtonStyle}" ToolTipService.ToolTip="清空当前目录的待创建草稿">
-                        <TextBlock Text="清空草稿" />
+                    <Button Click="ClearOutline_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" Style="{StaticResource OpPillButtonStyle}" controls:WorkspaceLocalization.Tip="清空当前目录的待创建草稿">
+                        <TextBlock controls:WorkspaceLocalization.Text="清空草稿" />
                     </Button>
                 </StackPanel>
 
-                <Button Grid.Column="4" Command="{x:Bind ViewModel.ReloadCreationContentsCommand}" Style="{StaticResource WorkspaceIconButtonStyle}" VerticalAlignment="Center" AutomationProperties.Name="刷新当前目录内容" ToolTipService.ToolTip="刷新当前目录内容">
+                <Button Grid.Column="4" Command="{x:Bind ViewModel.ReloadCreationContentsCommand}" Style="{StaticResource WorkspaceIconButtonStyle}" VerticalAlignment="Center" controls:WorkspaceLocalization.Name="刷新当前目录内容" controls:WorkspaceLocalization.Tip="刷新当前目录内容">
                     <FontIcon Glyph="&#xE72C;" FontSize="14" />
                 </Button>
             </Grid>
@@ -108,7 +108,7 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon x:Name="ExistingChevron" Glyph="&#xE76C;" FontSize="10" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                                         <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.ExistingCreationSummary, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="2" Text="点击展开查看 · 双击文件夹可进入" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" controls:WorkspaceLocalization.Text="点击展开查看 · 双击文件夹可进入" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                     </Grid>
                                 </Button>
                                 <ListView x:Name="ExistingListView" Visibility="Collapsed" ItemsSource="{x:Bind ViewModel.ExistingCreationContents, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedCreationContent, Mode=TwoWay}" SelectionMode="Single" MaxHeight="180" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}">
@@ -141,7 +141,7 @@
                             <Button x:Name="AppendLineGhostButton" Click="AddLine_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AllowDrop="True" DragOver="RootDropZone_DragOver" DragLeave="RootDropZone_DragLeave" Drop="RootDropZone_Drop" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,4,0,0" Foreground="{ThemeResource WorkspaceSecondaryBrush}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <FontIcon Glyph="&#xE710;" FontSize="11" VerticalAlignment="Center" />
-                                    <TextBlock Text="点击新增一行，或直接 Ctrl+V 粘贴多行大纲 / 拖拽至此移出到顶层…" FontSize="12" VerticalAlignment="Center" />
+                                    <TextBlock controls:WorkspaceLocalization.Text="点击新增一行，或直接 Ctrl+V 粘贴多行大纲 / 拖拽至此移出到顶层…" FontSize="12" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </StackPanel>
@@ -162,13 +162,13 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <TextBlock x:Name="OutlineListSummary" Text="0 / 0 项" Typography.NumeralAlignment="Tabular" Style="{StaticResource WorkspaceCaptionStyle}" />
+                        <TextBlock x:Name="OutlineListSummary" controls:WorkspaceLocalization.Text="0 / 0 项" Typography.NumeralAlignment="Tabular" Style="{StaticResource WorkspaceCaptionStyle}" />
                         <TextBlock Text="·" Style="{StaticResource WorkspaceCaptionStyle}" />
-                        <TextBlock x:Name="OutlineSelectionSummary" Text="未勾选 · 当前文件夹及子文件夹共 0 项" MaxWidth="520" TextTrimming="CharacterEllipsis" Style="{StaticResource WorkspaceCaptionStyle}" />
+                        <TextBlock x:Name="OutlineSelectionSummary" controls:WorkspaceLocalization.Text="未勾选 · 当前文件夹及子文件夹共 0 项" MaxWidth="520" TextTrimming="CharacterEllipsis" Style="{StaticResource WorkspaceCaptionStyle}" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                        <Button x:Name="PromoteSelectedOutlineButton" Content="移至顶层" FontSize="12" Padding="9,4" Visibility="Collapsed" Click="PromoteSelectedToRoot_Click" />
-                        <Button x:Name="RemoveSelectedOutlineButton" Content="移出列表" FontSize="12" Padding="10,4" IsEnabled="False" Click="DeleteSelectedRows_Click" ToolTipService.ToolTip="只移出待创建列表，不改动磁盘文件。" />
+                        <Button x:Name="PromoteSelectedOutlineButton" controls:WorkspaceLocalization.Content="移至顶层" FontSize="12" Padding="9,4" Visibility="Collapsed" Click="PromoteSelectedToRoot_Click" />
+                        <Button x:Name="RemoveSelectedOutlineButton" controls:WorkspaceLocalization.Content="移出列表" FontSize="12" Padding="10,4" IsEnabled="False" Click="DeleteSelectedRows_Click" controls:WorkspaceLocalization.Tip="只移出待创建列表，不改动磁盘文件。" />
                     </StackPanel>
                 </Grid>
             </Border>

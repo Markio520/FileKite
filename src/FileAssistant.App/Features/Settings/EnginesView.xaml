@@ -2,15 +2,45 @@
     x:Class="FileAssistant.App.Features.Settings.EnginesView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Storyboard x:Key="EngineSheenStoryboard" RepeatBehavior="Forever">
+            <DoubleAnimation Storyboard.TargetName="EngineSheenTransform" Storyboard.TargetProperty="X" From="-90" To="520" Duration="0:0:1.4">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
+    </UserControl.Resources>
     <StackPanel Spacing="7">
         <StackPanel x:Name="Rows" Spacing="4" />
         <Border x:Name="FeedbackPanel" Visibility="Collapsed" Background="{ThemeResource WorkspaceCardBrush}"
-                BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="14,10">
-            <StackPanel Spacing="5">
-                <TextBlock x:Name="FeedbackText" TextWrapping="Wrap" FontSize="12" AutomationProperties.LiveSetting="Polite" />
+                BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,11" UseLayoutRounding="True">
+            <StackPanel Spacing="8">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="FeedbackText" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceTextBrush}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="PercentText" Grid.Column="1" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceAccentBrush}" VerticalAlignment="Center" Visibility="Collapsed" />
+                </Grid>
                 <Grid x:Name="ProgressArea" ColumnSpacing="10">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                    <ProgressBar x:Name="DownloadProgress" Minimum="0" Maximum="100" VerticalAlignment="Center" />
+                    <Grid x:Name="DownloadProgress" Height="6" CornerRadius="3" Background="{ThemeResource WorkspaceSubtleBrush}" VerticalAlignment="Center" SizeChanged="Track_SizeChanged">
+                        <Border x:Name="BarFill" Height="6" CornerRadius="3" HorizontalAlignment="Left" Width="0" Background="{ThemeResource WorkspaceAccentBrush}">
+                            <Grid>
+                                <Grid.Clip><RectangleGeometry Rect="0,0,700,6" /></Grid.Clip>
+                                <Border Width="90" Height="6" HorizontalAlignment="Left" Opacity="0.45">
+                                    <Border.RenderTransform><TranslateTransform x:Name="EngineSheenTransform" X="-90" /></Border.RenderTransform>
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                            <GradientStop Color="#00FFFFFF" Offset="0" />
+                                            <GradientStop Color="#FFFFFFFF" Offset="0.5" />
+                                            <GradientStop Color="#00FFFFFF" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </Grid>
                     <Button x:Name="CancelDownload" Grid.Column="1" FontSize="12" MinHeight="28" Padding="10,3" Click="Cancel_Click" />
                 </Grid>
             </StackPanel>

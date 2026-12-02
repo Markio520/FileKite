@@ -32,19 +32,19 @@ public sealed partial class DuplicateView
             foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType is DriveType.Fixed or DriveType.Removable))
             {
                 var root = drive.RootDirectory.FullName;
-                var label = string.IsNullOrWhiteSpace(drive.VolumeLabel) ? $"本地磁盘 ({root.TrimEnd('\\')})" : $"{drive.VolumeLabel} ({root.TrimEnd('\\')})";
+                var label = string.IsNullOrWhiteSpace(drive.VolumeLabel) ? T($"本地磁盘 ({root.TrimEnd('\\')})", $"Local Disk ({root.TrimEnd('\\')})") : $"{drive.VolumeLabel} ({root.TrimEnd('\\')})";
                 var used = FileDisplay.Size(Math.Max(0, drive.TotalSize - drive.AvailableFreeSpace));
                 DriveNavList.Children.Add(MakeLeftNavButton(label, "\uEDA2", used, string.Equals(scopePath, root, StringComparison.OrdinalIgnoreCase), () => SelectScopeQuick(root)));
             }
         }
-        catch { }
+        catch (Exception error) { App.LogWarning("DuplicateView.Drives", error); }
 
         var commons = new (string Title, string Glyph, string Path)[]
         {
-            ("桌面", "\uE7F4", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)),
-            ("下载", "\uE896", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")),
-            ("文档", "\uE8A5", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)),
-            ("图片", "\uEB9F", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures))
+            (T("桌面", "Desktop"), "\uE7F4", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)),
+            (T("下载", "Downloads"), "\uE896", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")),
+            (T("文档", "Documents"), "\uE8A5", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)),
+            (T("图片", "Pictures"), "\uEB9F", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures))
         };
 
         foreach (var item in commons.Where(c => !string.IsNullOrWhiteSpace(c.Path) && Directory.Exists(c.Path)))
@@ -81,8 +81,8 @@ public sealed partial class DuplicateView
     {
         if (HasResults) return;
         var hasScope = !string.IsNullOrWhiteSpace(scopePath);
-        CenterSummary.Text = hasScope ? $"当前扫描范围：{scopePath}" : "选择或拖入目录，开始文件查重";
-        ScopeSummaryText.Text = hasScope ? scopePath : "尚未选择目录（可在左侧点击磁盘/常用位置，或拖入任意文件夹）";
+        CenterSummary.Text = hasScope ? T($"当前扫描范围：{scopePath}", $"Scope: {scopePath}") : T("选择或拖入目录，开始文件查重", "Select or drop folders to find duplicates");
+        ScopeSummaryText.Text = hasScope ? scopePath : T("尚未选择目录（可在左侧点击磁盘/常用位置，或拖入任意文件夹）", "No folder selected yet (pick a drive/folder on the left or drop one here)");
         EmptyScanButton.IsEnabled = hasScope && operation is null;
         UpdateFooterSummary();
     }
@@ -92,7 +92,7 @@ public sealed partial class DuplicateView
         if (review.Length == 0)
         {
             ResetToEmpty(preserveScope: true);
-            EmptyTitle.Text = IncludeSmall.IsChecked == true ? "未发现可清理的重复文件" : "未发现大于 100 KB 的重复文件，可勾选「包含小文件」重试";
+            EmptyTitle.Text = IncludeSmall.IsChecked == true ? T("未发现可清理的重复文件", "No duplicate files found") : T("未发现大于 100 KB 的重复文件，可勾选「包含小文件」重试", "No duplicates over 100 KB found — check \"Include small files\" to retry");
             return;
         }
 
@@ -100,17 +100,19 @@ public sealed partial class DuplicateView
         SortBar.Visibility = Visibility.Visible;
         ChangeScopeButton.Visibility = Visibility.Visible;
 
-        LeftPaneTitle.Text = "分类与位置";
+        LeftPaneTitle.Text = T("分类与位置", "Categories & folders");
         LeftScopePanel.Visibility = Visibility.Collapsed;
         LeftFilterPanel.Visibility = Visibility.Visible;
 
-        RightPaneTitle.Text = "副本对比与清理";
+        RightPaneTitle.Text = T("副本对比与清理", "Compare & clean");
         ScopeInfoCard.Visibility = Visibility.Collapsed;
         InspectorPanel.Visibility = Visibility.Visible;
 
         SetGalleryMode(galleryMode);
         RebuildLeftFilterNav();
         ApplyFiltersAndShowPage(0);
+        Controls.WorkspaceMotion.PlayStageEntrance(galleryMode ? GalleryStage : ListStage, 1);
+        Controls.WorkspaceMotion.PlayStageEntrance(InspectorPanel, 1);
     }
 
     private void RebuildLeftFilterNav()
@@ -119,7 +121,7 @@ public sealed partial class DuplicateView
         LocationNavList.Children.Clear();
 
         long allBytes = review.Sum(g => g.Bytes);
-        CategoryNavList.Children.Add(MakeLeftNavButton($"全部重复 ({review.Length:N0})", "\uE8A9", FileDisplay.Size(allBytes), selectedCategory == 0, () =>
+        CategoryNavList.Children.Add(MakeLeftNavButton(T($"全部重复 ({review.Length:N0})", $"All duplicates ({review.Length:N0})"), "\uE8A9", FileDisplay.Size(allBytes), selectedCategory == 0, () =>
         {
             selectedCategory = 0;
             RebuildLeftFilterNav();
@@ -133,7 +135,8 @@ public sealed partial class DuplicateView
             var bucket = byKind[i];
             int count = bucket.Count();
             long bytes = bucket.Sum(g => g.Bytes);
-            var category = MakeLeftNavButton($"{CategoryNames[i]} ({count:N0})", CategoryGlyphs[i], FileDisplay.Size(bytes), selectedCategory == idx, () =>
+            var catLabel = Controls.WorkspaceLocalization.Translate(CategoryNames[i]);
+            var category = MakeLeftNavButton($"{catLabel} ({count:N0})", CategoryGlyphs[i], FileDisplay.Size(bytes), selectedCategory == idx, () =>
             {
                 selectedCategory = idx;
                 RebuildLeftFilterNav();
@@ -151,7 +154,7 @@ public sealed partial class DuplicateView
             .Take(8)
             .ToArray();
 
-        LocationNavList.Children.Add(MakeLeftNavButton("全部位置", "\uE8B7", "", selectedLocationRoot is null, () =>
+        LocationNavList.Children.Add(MakeLeftNavButton(T("全部位置", "All locations"), "\uE8B7", "", selectedLocationRoot is null, () =>
         {
             selectedLocationRoot = null;
             RebuildLeftFilterNav();
@@ -284,8 +287,8 @@ public sealed partial class DuplicateView
         NextPageBtn.IsEnabled = groupPage + 1 < totalPages;
         UpdateResultSummary();
         StatusText.Text = filtered.Length > 0
-            ? "Ctrl 或 Shift 可多选本页 · 右键查看操作"
-            : "可尝试清空搜索词或切换左侧分类";
+            ? T("Ctrl 或 Shift 可多选本页 · 右键查看操作", "Use Ctrl or Shift to multi-select · Right-click for actions")
+            : T("可尝试清空搜索词或切换左侧分类", "Try clearing your search or switching categories");
 
         UpdateInspector();
     }
@@ -293,8 +296,8 @@ public sealed partial class DuplicateView
     private void UpdateResultSummary()
     {
         CenterSummary.Text = filtered.Length > 0
-            ? $"发现 {filtered.Length:N0} 组 · 可清理 {filteredCopyCount:N0} 份 · {FileDisplay.Size(filteredBytes)}"
-            : "当前筛选条件下没有重复文件";
+            ? T($"发现 {filtered.Length:N0} 组 · 可清理 {filteredCopyCount:N0} 份 · {FileDisplay.Size(filteredBytes)}", $"{filtered.Length:N0} groups · {filteredCopyCount:N0} removable · {FileDisplay.Size(filteredBytes)}")
+            : T("当前筛选条件下没有重复文件", "No duplicates match the current filter");
     }
 
     private void UpdateInspector()
@@ -314,7 +317,7 @@ public sealed partial class DuplicateView
         HeroImage.Visibility = Visibility.Collapsed;
         if (selectedGroup is not { } group) return;
         HeroName.Text = group.Name;
-        HeroMeta.Text = $"单份 {group.SingleSizeText} · 共 {group.CopyCount} 份 · 可省 {group.ReclaimText}";
+        HeroMeta.Text = T($"单份 {group.SingleSizeText} · 共 {group.CopyCount} 份 · 可省 {group.ReclaimText}", $"{group.SingleSizeText} each · {group.CopyCount} copies · Save {group.ReclaimText}");
         HeroIcon.Glyph = group.Glyph;
         HeroIcon.Visibility = Visibility.Visible;
         if (group.IsPhoto) _ = LoadHeroPreviewAsync(group.Path);
@@ -349,25 +352,25 @@ public sealed partial class DuplicateView
             var chosen = GroupList.SelectedItems.OfType<DuplicateGroupRow>().ToArray();
             bool wholeGroup = copies.Length > 0 && copies.Length == selectedGroup?.CopyCount;
             bool blocked = !wholeGroup && copies.Any(row => row.IsKeeper);
-            CopiesCaption.Text = copies.Length == 0 ? "所有副本" : $"已选 {copies.Length:N0} 份";
+            CopiesCaption.Text = copies.Length == 0 ? T("所有副本", "All copies") : T($"已选 {copies.Length:N0} 份", $"{copies.Length:N0} selected");
             CleanThisGroupBtn.Content = wholeGroup || copies.Length == 0 && selectedGroup?.Review.KeepsOriginal == false
-                ? "回收整组…" : copies.Length == 0 ? "清理本组" : "清理所选";
+                ? T("回收整组…", "Recycle group…") : copies.Length == 0 ? T("清理本组", "Clean group") : T("清理所选", "Clean selected");
             CleanThisGroupBtn.IsEnabled = selectedGroup is not null && !blocked;
 
             FooterSummary.Text = copies.Length > 0
-                ? blocked ? "所选包含保留原件" : $"{(wholeGroup ? "整组" : "所选")} {copies.Length:N0} 份 · {FileDisplay.Size(copies.Sum(row => Math.Max(0, row.File.Allocated)))}"
+                ? blocked ? T("所选包含保留原件", "Selection includes kept original") : T($"{(wholeGroup ? "整组" : "所选")} {copies.Length:N0} 份 · {FileDisplay.Size(copies.Sum(row => Math.Max(0, row.File.Allocated)))}", $"{(wholeGroup ? "Whole group" : "Selected")} {copies.Length:N0} · {FileDisplay.Size(copies.Sum(row => Math.Max(0, row.File.Allocated)))}")
                 : chosen.Length > 0
-                    ? $"所选 {chosen.Length:N0} 组 · 可清理 {chosen.Sum(row => row.RemoveCount):N0} 份"
-                    : $"筛选结果 · 可清理 {filteredCopyCount:N0} 份";
-            PrimaryActionButton.Content = wholeGroup ? "回收整组…" : "移入回收站";
+                    ? T($"所选 {chosen.Length:N0} 组 · 可清理 {chosen.Sum(row => row.RemoveCount):N0} 份", $"{chosen.Length:N0} groups · {chosen.Sum(row => row.RemoveCount):N0} removable")
+                    : T($"筛选结果 · 可清理 {filteredCopyCount:N0} 份", $"Filtered · {filteredCopyCount:N0} removable");
+            PrimaryActionButton.Content = wholeGroup ? T("回收整组…", "Recycle group…") : T("移入回收站", "Move to Recycle Bin");
             PrimaryActionButton.IsEnabled = filtered.Length > 0 && !blocked;
             ToolTipService.SetToolTip(PrimaryActionButton, FooterSummary.Text);
         }
         else
         {
             bool ready = !string.IsNullOrWhiteSpace(scopePath) && ReceiptStage.Visibility != Visibility.Visible;
-            FooterSummary.Text = ready ? "已就绪 · 点击开始查重" : "待选择扫描范围";
-            PrimaryActionButton.Content = "开始查重";
+            FooterSummary.Text = ready ? T("已就绪 · 点击开始查重", "Ready · Click to scan") : T("待选择扫描范围", "Select a scan scope");
+            PrimaryActionButton.Content = T("开始查重", "Start scan");
             PrimaryActionButton.IsEnabled = ready;
             ToolTipService.SetToolTip(PrimaryActionButton, null);
         }
@@ -384,7 +387,11 @@ public sealed partial class DuplicateView
         if (!HasResults) return;
         ListStage.Visibility = isGallery ? Visibility.Collapsed : Visibility.Visible;
         GalleryStage.Visibility = isGallery ? Visibility.Visible : Visibility.Collapsed;
-        if (selection is not null) ShowPage(groupPage, selection);
+        if (selection is not null)
+        {
+            ShowPage(groupPage, selection);
+            Controls.WorkspaceMotion.PlayStageEntrance(isGallery ? GalleryStage : ListStage, 1);
+        }
     }
 
     private void ListViewToggle_Click(object sender, RoutedEventArgs e) => SetGalleryMode(false);
@@ -406,10 +413,10 @@ public sealed partial class DuplicateView
 
     private void UpdateColumnHeaders()
     {
-        ColName.Content = sortMode == 3 ? "重复文件 ↑" : "重复文件";
-        ColCount.Content = sortMode == 1 ? "副本数 ↓" : "副本数";
-        ColSize.Content = sortMode == 2 ? "单份大小 ↓" : "单份大小";
-        ColReclaim.Content = sortMode == 0 ? "可释放 ↓" : "可释放";
+        ColName.Content = sortMode == 3 ? T("重复文件 ↑", "Duplicate file ↑") : T("重复文件", "Duplicate file");
+        ColCount.Content = sortMode == 1 ? T("副本数 ↓", "Copies ↓") : T("副本数", "Copies");
+        ColSize.Content = sortMode == 2 ? T("单份大小 ↓", "Size ↓") : T("单份大小", "Size");
+        ColReclaim.Content = sortMode == 0 ? T("可释放 ↓", "Reclaimable ↓") : T("可释放", "Reclaimable");
     }
 
     private void Groups_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -437,6 +444,22 @@ public sealed partial class DuplicateView
         if (active) UpdateFooterSummary();
     }
 
+    private void CopySelectedPath_Click(object sender, RoutedEventArgs e)
+    {
+        if (selectedGroup is null) return;
+        var copies = CopiesList.SelectedItems.OfType<DuplicateCopyRow>().ToArray();
+        var paths = copies.Length > 0
+            ? string.Join(Environment.NewLine, copies.Select(c => c.Path))
+            : selectedGroup.Path;
+        try
+        {
+            new WindowsFileInteraction().CopyText(paths);
+            Controls.WorkspaceMotion.FlashCopied(sender as Button);
+            StatusText.Text = T("已复制路径 ✓", "Path copied ✓");
+        }
+        catch (Exception error) { StatusText.Text = error.Message; }
+    }
+
     private void KeepBadge_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: DuplicateCopyRow copy }) ChooseKeeper(copy);
@@ -451,6 +474,8 @@ public sealed partial class DuplicateView
         filteredBytes += copy.Owner.Review.Bytes - previousBytes;
         filteredCopyCount += copy.Owner.RemoveCount - previousCount;
         foreach (var item in selectedCopies) item.RefreshState();
+        if (CopiesList.ContainerFromItem(copy) is UIElement cardContainer)
+            Controls.WorkspaceMotion.PlayPopBounce(cardContainer, 1.035f);
         UpdateResultSummary();
         UpdateHero();
         RenderPair();
@@ -474,8 +499,8 @@ public sealed partial class DuplicateView
             editingRule = true;
             try
             {
-                var input = new TextBox { AcceptsReturn = true, Text = string.Join(Environment.NewLine, priorityDirs), PlaceholderText = "每行一个绝对目录路径" };
-                var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme, Title = "优先保留这些目录", Content = input, PrimaryButtonText = "应用", CloseButtonText = "取消" };
+                var input = new TextBox { AcceptsReturn = true, Text = string.Join(Environment.NewLine, priorityDirs), PlaceholderText = T("每行一个绝对目录路径", "One absolute folder path per line") };
+                var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme, Title = T("优先保留这些目录", "Priority folders to keep"), Content = input, PrimaryButtonText = T("应用", "Apply"), CloseButtonText = T("取消", "Cancel") };
                 var result = await dialog.ShowAsync();
                 var dirs = input.Text.Split(['\n', '\r'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 if (result != ContentDialogResult.Primary || dirs.Length == 0 || dirs.Any(p => !Path.IsPathFullyQualified(p)))
@@ -552,11 +577,11 @@ public sealed partial class DuplicateView
             {
                 RebuildLeftFilterNav();
                 ApplyFiltersAndShowPage(groupPage);
-                StatusText.Text = result.Errors.FirstOrDefault() ?? $"已将 {removed.Count:N0} 份文件移入回收站";
+                StatusText.Text = result.Errors.FirstOrDefault() ?? T($"已将 {removed.Count:N0} 份文件移入回收站", $"Moved {removed.Count:N0} files to Recycle Bin");
             }
             else if (removed.Count == 0)
             {
-                StatusText.Text = result.Errors.FirstOrDefault() ?? "未移除任何文件";
+                StatusText.Text = result.Errors.FirstOrDefault() ?? T("未移除任何文件", "No files were removed");
             }
             else
             {
@@ -566,10 +591,11 @@ public sealed partial class DuplicateView
                 ListStage.Visibility = GalleryStage.Visibility = EmptyStage.Visibility = Expanded.Visibility = Visibility.Collapsed;
                 SortBar.Visibility = GroupPager.Visibility = InspectorPanel.Visibility = Visibility.Collapsed;
                 ReceiptStage.Visibility = Visibility.Visible;
-                ReceiptTitle.Text = removed.Count == plan.Length ? "清理完成" : "部分文件已回收";
-                ReleasedText.Text = $"已回收 {FileDisplay.Size(bytes)}";
-                RemovedText.Text = $"{removed.Count:N0} 个文件已移入 Windows 回收站";
-                StatusText.Text = result.Errors.FirstOrDefault() ?? "清理完成";
+                Controls.WorkspaceMotion.PlayFadeScaleSettle(ReceiptStage, 220);
+                ReceiptTitle.Text = removed.Count == plan.Length ? T("清理完成", "Cleanup complete") : T("部分文件已回收", "Partially recycled");
+                ReleasedText.Text = T($"已回收 {FileDisplay.Size(bytes)}", $"Reclaimed {FileDisplay.Size(bytes)}");
+                RemovedText.Text = T($"{removed.Count:N0} 个文件已移入 Windows 回收站", $"{removed.Count:N0} files moved to Windows Recycle Bin");
+                StatusText.Text = result.Errors.FirstOrDefault() ?? T("清理完成", "Cleanup complete");
             }
         });
     }

@@ -18,9 +18,16 @@ public sealed record InstalledSoftware(string Id, string Name, string Publisher,
 }
 
 public sealed record CleanupResidue(string Id, ResidueKind Kind, string Path, string? ValueName,
-    int Confidence, string Reason, string Fingerprint, string SoftwareId);
+    int Confidence, string Reason, string Fingerprint, string SoftwareId)
+{
+    public bool AutoCleanRegistry { get; init; }
+}
 
-public sealed record DirectUninstallPlan(string InstallPath, CleanupResidue? InstallDirectory, CleanupResidue Registration);
+public sealed record DirectUninstallPlan(string InstallPath, CleanupResidue? InstallDirectory, CleanupResidue Registration)
+{
+    public CleanupResidue? SteamManifest { get; init; }
+    public bool UseWindowsInstaller { get; init; }
+}
 
 public sealed record CleanupNode(string RelativePath, SpaceStamp Stamp, long Length);
 public sealed record CleanupRoot(string Path, IReadOnlyList<CleanupNode> Nodes)
@@ -46,6 +53,7 @@ public sealed record CleanupRequest(CleanupOperation Operation)
     public bool QuietUninstall { get; init; }
     public bool BackupRegistry { get; init; } = true;
     public bool Terminate { get; init; }
+    public bool QuickLockQuery { get; init; }
 }
 
 public sealed record CleanupResponse
@@ -57,6 +65,8 @@ public sealed record CleanupResponse
     public CleanupResult[] Results { get; init; } = [];
     public CleanupLock[] Locks { get; init; } = [];
     public string[] Warnings { get; init; } = [];
+    public bool LockQueryMayNeedElevation { get; init; }
+    public bool LockQueryPartial { get; init; }
     public string Error { get; init; } = "";
     public bool Cancelled { get; init; }
     public bool SoftwareRegistrationRemoved { get; init; }

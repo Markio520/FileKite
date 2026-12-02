@@ -19,6 +19,7 @@ internal sealed class SpaceUsageSegment
 
     private readonly Border stripe;
     private readonly Border dot;
+    private readonly Action<SpaceKind?>? onHover;
     private Button? hovered;
     private bool selected;
 
@@ -26,20 +27,22 @@ internal sealed class SpaceUsageSegment
     public Button Bar { get; }
     public Button Legend { get; }
 
-    public SpaceUsageSegment(SpaceKind kind, Brush color, string size, string summary, Style style, Action<SpaceKind> select)
+    public SpaceUsageSegment(SpaceKind kind, Brush color, string size, string summary, Style style, Action<SpaceKind> select, Action<SpaceKind?>? onHover = null)
     {
         Kind = kind;
+        this.onHover = onHover;
         stripe = new Border { Height = 9, Background = color, CornerRadius = new CornerRadius(3), CenterPoint = new Vector3(0, 4.5f, 0) };
         dot = new Border { Width = 8, Height = 8, Background = color, CornerRadius = new CornerRadius(4), CenterPoint = new Vector3(4, 4, 0), VerticalAlignment = VerticalAlignment.Center };
         if (Controls.WorkspaceMotion.Enabled)
         {
             stripe.ScaleTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(115) };
+            stripe.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) };
             dot.ScaleTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(115) };
         }
 
         var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
         label.Children.Add(dot);
-        label.Children.Add(new TextBlock { Text = $"{SpaceKinds.Label(kind)} {size}", FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+        label.Children.Add(new TextBlock { Text = $"{Controls.WorkspaceLocalization.Translate(SpaceKinds.Label(kind))} {size}", FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
         Bar = CreateButton(stripe);
         Legend = CreateButton(label);
 
@@ -61,15 +64,19 @@ internal sealed class SpaceUsageSegment
     {
         hovered = (Button)sender;
         UpdateHighlight();
+        onHover?.Invoke(Kind);
     }
 
     private void Leave(object sender, PointerRoutedEventArgs e)
     {
         if (ReferenceEquals(sender, hovered)) hovered = null;
         UpdateHighlight();
+        onHover?.Invoke(null);
     }
 
     private void FocusChanged(object sender, RoutedEventArgs e) => UpdateHighlight();
+
+    public void SetDimmed(bool dimmed) => stripe.Opacity = dimmed ? 0.30 : 1.0;
 
     public void SetSelected(bool value)
     {

@@ -86,7 +86,8 @@ public class SelectionDropDown : DropDownButton
     private void SynchronizeSelection()
     {
         var selected = (displayItems as IEnumerable<SelectionOption>)?.FirstOrDefault(item => item.Value == SelectedValue);
-        Content = ButtonContent ?? selected?.Label ?? string.Empty;
+        var button = ButtonContent is string text && WorkspaceLocalization.GetOptions(this) ? WorkspaceLocalization.Translate(text) : ButtonContent;
+        Content = button ?? selected?.Label ?? string.Empty;
         if (choices is not null) choices.SelectedItem = selected;
     }
 

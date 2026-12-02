@@ -2,10 +2,11 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using FileAssistant.Core.Settings;
 using Microsoft.Win32;
+using Windows.Graphics;
 
 namespace FileAssistant.Infrastructure.Windows;
 
-public enum TrayCommand { Open = 1, Index, Settings, Exit }
+public enum TrayCommand { Open = 1, Index, Settings, Exit, Launcher, Staging }
 
 /// <summary>Owns this window's notification icon, hotkeys and native callback for the UI thread.</summary>
 public sealed class DesktopShell : IDisposable
@@ -25,6 +26,7 @@ public sealed class DesktopShell : IDisposable
     public bool TrayAvailable { get; private set; }
     public IReadOnlyDictionary<ShortcutAction, string> Warnings => warnings;
     public event Action<TrayCommand>? Command;
+    public event Action<PointInt32>? ContextMenuRequested;
     public event Action<ShortcutAction>? Hotkey;
     public Func<TrayCommand, string> MenuLabel { get; set; } = command => command.ToString();
 
@@ -119,16 +121,22 @@ public sealed class DesktopShell : IDisposable
 
     private void ShowMenu()
     {
+        if (!GetCursorPos(out var at) && TryGetIconRect(out var iconRect))
+            at = new(iconRect.Left + (iconRect.Right - iconRect.Left) / 2, iconRect.Top);
+        if (ContextMenuRequested is { } requested)
+        {
+            requested(at);
+            return;
+        }
         var menu = CreatePopupMenu();
         if (menu == 0) return;
         try
         {
-            foreach (var entry in Enum.GetValues<TrayCommand>())
+            foreach (var entry in new[] { TrayCommand.Open, TrayCommand.Index, TrayCommand.Settings, TrayCommand.Exit })
             {
                 if (entry == TrayCommand.Exit) AppendMenu(menu, 0x800, 0, null);
                 AppendMenu(menu, 0, (nuint)entry, MenuLabel(entry));
             }
-            GetCursorPos(out var at);
             SetForegroundWindow(window);
             var result = TrackPopupMenuEx(menu, 0x0100 | 0x0002, at.X, at.Y, window, 0);
             PostMessage(window, 0, 0, 0);
@@ -241,7 +249,6 @@ public sealed class DesktopShell : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)] public struct NativeRect { public int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)]
     private struct IconIdentifier { public uint Size; public nint Window; public uint Id; public Guid Guid; }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -270,7 +277,7 @@ public sealed class DesktopShell : IDisposable
     [DllImport("user32.dll")] private static extern bool DestroyMenu(nint menu);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool AppendMenu(nint menu, uint flags, nuint id, string? text);
     [DllImport("user32.dll")] private static extern uint TrackPopupMenuEx(nint menu, uint flags, int x, int y, nint window, nint parameters);
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 point);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool PostMessage(nint window, uint message, nint wparam, nint lparam);
 }

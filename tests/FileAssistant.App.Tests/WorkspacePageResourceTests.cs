@@ -159,7 +159,9 @@ public sealed class WorkspacePageResourceTests
         // Create save destination & conflict dropdown sit at top of Create settings, with no two-step "加入待创建" button
         var allElements = naming.Descendants().ToList();
         var createDestIdx = allElements.FindIndex(el => (string?)el.Attribute(x + "Name") == "CreateDestinationBox");
-        var createConflictIdx = allElements.FindIndex(el => (string?)el.Attribute("AutomationProperties.Name") == "创建同名冲突处理");
+        var createConflictIdx = allElements.FindIndex(el =>
+            (string?)el.Attribute("AutomationProperties.Name") == "创建同名冲突处理" ||
+            (string?)el.Attribute(XName.Get("WorkspaceLocalization.Name", "using:FileAssistant.App.Controls")) == "创建同名冲突处理");
         Assert.True(createDestIdx > 0 && createConflictIdx > createDestIdx);
         Assert.DoesNotContain(naming.Descendants(ui + "Button"), b => (string?)b.Attribute("Content") == "加入待创建");
 
@@ -188,7 +190,10 @@ public sealed class WorkspacePageResourceTests
         Assert.Contains(outlineView.Descendants(ui + "Border"), b => (string?)b.Attribute(x + "Name") == "MarqueeRect");
         Assert.Contains(outlineView.Descendants(ui + "TextBlock"), t => (string?)t.Attribute(x + "Name") == "OutlineListSummary");
         Assert.Contains(outlineView.Descendants(ui + "TextBlock"), t => (string?)t.Attribute(x + "Name") == "OutlineSelectionSummary");
-        Assert.Contains(outlineView.Descendants(ui + "Button"), b => (string?)b.Attribute(x + "Name") == "RemoveSelectedOutlineButton" && (string?)b.Attribute("Content") == "移出列表");
+        Assert.Contains(outlineView.Descendants(ui + "Button"), b =>
+            (string?)b.Attribute(x + "Name") == "RemoveSelectedOutlineButton" &&
+            ((string?)b.Attribute("Content") == "移出列表" ||
+             (string?)b.Attribute(XName.Get("WorkspaceLocalization.Content", "using:FileAssistant.App.Controls")) == "移出列表"));
         Assert.DoesNotContain(outlineView.Descendants(ui + "TextBlock"), t => (string?)t.Attribute("Text") is "⇥ 缩进子目录" or "⇤ 升一级");
         var pathBar = outlineView.Descendants(ui + "Grid").Single(g => (string?)g.Attribute("Style") == "{StaticResource WorkspacePathBarStyle}");
         Assert.Contains(pathBar.Descendants(ui + "DropDownButton"), d => (string?)d.Attribute(x + "Name") == "TemplateDropDownButton");
@@ -543,16 +548,15 @@ public sealed class WorkspacePageResourceTests
         Assert.Contains("WorkspaceMotion.PlaySpinOnce(TitleSettingsIcon", workspacePageCs);
         Assert.Contains("SwitchAppearanceWithRippleAsync", workspacePageCs);
 
-        // Release metadata, update-check UX, and About repository/feedback links
+        // Shared release metadata, update-check UX, and About repository/feedback links
         var buildProps = File.ReadAllText(Path.Combine(dir!.FullName, "Directory.Build.props"));
         var appxManifest = File.ReadAllText(Path.Combine(appRoot, "Package.appxmanifest"));
         var settingsOpsCs = File.ReadAllText(Path.Combine(appRoot, "Features/Settings/SettingsOperations.cs"));
-        var version = System.Xml.Linq.XDocument.Parse(buildProps).Descendants("Version").Single().Value;
-        Assert.True(Version.TryParse(version, out var parsed) && parsed.Build >= 0 && parsed.Revision < 0);
-        Assert.Contains($"<AssemblyVersion>{version}.0</AssemblyVersion>", buildProps);
-        Assert.Contains($"<FileVersion>{version}.0</FileVersion>", buildProps);
+        var version = Version.Parse(System.Xml.Linq.XDocument.Parse(buildProps).Descendants("Version").Single().Value);
+        Assert.True(version.Build >= 0);
         Assert.Contains("<Authors>Markio</Authors>", buildProps);
-        Assert.Contains($"Version=\"{version}.0\"", appxManifest);
+        var identity = System.Xml.Linq.XDocument.Parse(appxManifest).Descendants().Single(e => e.Name.LocalName == "Identity");
+        Assert.Equal(version.ToString(3) + ".0", identity.Attribute("Version")?.Value);
         Assert.Contains("Publisher=\"CN=Markio\"", appxManifest);
         Assert.Contains("record UpdateCheckResult", settingsOpsCs);
         Assert.Contains("前往下载 ↗", aboutCs);
@@ -561,6 +565,32 @@ public sealed class WorkspacePageResourceTests
         Assert.Contains("\"Markio520/FileKite\"", settingsOpsCs);
         Assert.Contains("OpenExternalUriAsync(SettingsOperations.RepositoryUrl)", aboutCs);
         Assert.Contains("OpenExternalUriAsync(SettingsOperations.IssuesUrl)", aboutCs);
+
+        // Wave polish: i18n menus/dialogs, English rail width, Launcher upgrades, MainWindow title & TrayFileDrop chrome
+        var dupActionsCs = File.ReadAllText(Path.Combine(appRoot, "Features/Duplicates/DuplicateView.Actions.cs"));
+        var spaceActionsCs = File.ReadAllText(Path.Combine(appRoot, "Features/SpaceAnalysis/SpaceAnalysisView.Actions.cs"));
+        var namingMenuCs = File.ReadAllText(Path.Combine(appRoot, "Features/CreateOrRename/NamingCreationMenu.cs"));
+        var workspaceNavCs = File.ReadAllText(Path.Combine(appRoot, "Features/Workspace/WorkspacePage.Navigation.cs"));
+        var launcherXaml = File.ReadAllText(Path.Combine(appRoot, "Features/Launcher/LauncherWindow.xaml"));
+        var trayDropCs = File.ReadAllText(Path.Combine(appRoot, "Bootstrap/TrayFileDrop.cs"));
+
+        Assert.Contains("T(\"回收整组\"", dupActionsCs);
+        Assert.Contains("T(\"核对待处理清单\"", spaceActionsCs);
+        Assert.Contains("T(\"新建子文件夹…\"", namingMenuCs);
+        Assert.Contains("EnglishExpandedRailWidth", workspaceNavCs);
+        Assert.Contains("CanReorderItems=\"True\"", launcherXaml);
+        Assert.Contains("x:Name=\"FooterToast\"", launcherXaml);
+        Assert.DoesNotContain("Title=\"纸鸢 · FileKite\"", mainWindowXaml);
+        Assert.Contains("DwmSetWindowAttribute", trayDropCs);
+
+        // TitleBar global end-analysis & memory release button, SpaceAnalysis button removal, and multi-copy fullscreen compare
+        var spaceXaml = File.ReadAllText(Path.Combine(appRoot, "Features/SpaceAnalysis/SpaceAnalysisView.xaml"));
+        var duplicateXaml = File.ReadAllText(Path.Combine(appRoot, "Features/Duplicates/DuplicateView.xaml"));
+        var memoryReclaimerCs = File.ReadAllText(Path.Combine(appRoot, "Bootstrap/MemoryReclaimer.cs"));
+        Assert.Contains("x:Name=\"TitleMemoryReleaseButton\"", workspacePageXaml);
+        Assert.DoesNotContain("x:Name=\"EndAnalysisButton\"", spaceXaml);
+        Assert.Contains("x:Name=\"ExpandedScroll\"", duplicateXaml);
+        Assert.Contains("SetProcessWorkingSetSizeEx", memoryReclaimerCs);
     }
 
     [Fact]

@@ -47,7 +47,7 @@ public sealed partial class WorkspaceLocalization : DependencyObject
     public static readonly DependencyProperty TextProperty = Word("Text", d => d switch
     {
         TextBlock => TextBlock.TextProperty, Run => InlineTextProperty, MenuFlyoutItem => MenuFlyoutItem.TextProperty,
-        MenuFlyoutSubItem => MenuFlyoutSubItem.TextProperty, _ => null
+        MenuFlyoutSubItem => MenuFlyoutSubItem.TextProperty, BatchProgressCard => BatchProgressCard.TitleProperty, _ => null
     });
     public static string GetText(DependencyObject d) => (string)d.GetValue(TextProperty);
     public static void SetText(DependencyObject d, string value) => d.SetValue(TextProperty, value);
@@ -66,7 +66,8 @@ public sealed partial class WorkspaceLocalization : DependencyObject
 
     public static readonly DependencyProperty HeaderProperty = Word("Header", d => d switch
     {
-        TextBox => TextBox.HeaderProperty, PivotItem => PivotItem.HeaderProperty, _ => null
+        TextBox => TextBox.HeaderProperty, PivotItem => PivotItem.HeaderProperty,
+        Expander => Expander.HeaderProperty, CalendarDatePicker => CalendarDatePicker.HeaderProperty, _ => null
     });
     public static string GetHeader(DependencyObject d) => (string)d.GetValue(HeaderProperty);
     public static void SetHeader(DependencyObject d, string value) => d.SetValue(HeaderProperty, value);

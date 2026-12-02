@@ -12,7 +12,9 @@ public sealed partial class SettingsDialog
 {
     private sealed record IndexDrive(string Root, DriveType Type, bool Ready, string VolumeName);
     private IReadOnlyList<IndexDrive> driveSnapshot = [];
-    private TextBlock? indexTitle, indexDescription;
+    private TextBlock? indexTitle, indexDescription, indexPillText;
+    private Border? indexPill, indexPillDot;
+    private Microsoft.UI.Xaml.Media.Animation.Storyboard? indexDotBreath;
     private SettingsFlowPanel? volumeHost;
     private Button? indexSync, indexRebuild;
     private string? renderedVolumeSelection;
@@ -24,10 +26,20 @@ public sealed partial class SettingsDialog
         AddSection("NTFS 全盘索引", "NTFS volume index", "全盘索引 NTFS USN 增量 实时 同步 监听 重建 预热 驻留内存 卷 盘符 磁盘 排除目录 node_modules .git $Recycle.Bin System Volume Information include exclude volumes memory",
             cards =>
         {
-            var summary = new StackPanel { Spacing = 2 };
+            var summary = new StackPanel { Spacing = 3 };
             indexTitle = Label(T("正在读取索引状态…", "Reading index status…"), "SettingHeading");
+            indexPillDot = new Border { Width = 6, Height = 6, CornerRadius = new(3), Style = LocalStyle("SettingStatusDotMuted"), VerticalAlignment = VerticalAlignment.Center };
+            indexPillText = Label(T("检查中", "Checking"), "SettingCaption");
+            indexPillText.FontSize = 11;
+            indexPill = new Border
+            {
+                Style = LocalStyle("SettingInset"), BorderThickness = new(1), CornerRadius = new(10),
+                Padding = new(8, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center,
+                Child = Horizontal(5, indexPillDot, indexPillText)
+            };
             indexDescription = Label("", "SettingCaption");
-            summary.Children.Add(indexTitle); summary.Children.Add(indexDescription);
+            summary.Children.Add(Horizontal(8, indexTitle, indexPill));
+            summary.Children.Add(indexDescription);
             indexSync = ActionButton(T("同步", "Sync"), () => RunIndexAction(false), canExecute: CanRunIndexAction);
             indexRebuild = ActionButton(T("重建索引", "Rebuild index"), () => RunIndexAction(true), canExecute: CanRunIndexAction);
             cards.Children.Add(Card(Pair(Leading(Icon("\uEDA2"), summary), Flow(6, indexSync, indexRebuild), 410), 60));
@@ -102,6 +114,7 @@ public sealed partial class SettingsDialog
                 T("正在等待索引就绪", "Waiting for the index");
             indexDescription.Text = status + " · " + string.Format(T("就绪卷 {0}/{1} · 应用工作集 {2}", "{0}/{1} volumes ready · app working set {2}"),
                 state.Ready, state.Selected, FileDisplay.Size(Environment.WorkingSet, shown.Units));
+            UpdateIndexPill(state.Updating, state.Selected > 0 && state.Ready == state.Selected);
             indexReadyForAction = !state.Updating && state.Selected > 0;
             UpdateIndexButtons();
         }
@@ -115,6 +128,62 @@ public sealed partial class SettingsDialog
         }
         finally { readingIndexStatus = false; }
         LoadIndexDrives();
+    }
+
+    private void UpdateIndexPill(bool updating, bool ready)
+    {
+        if (indexPill is null || indexPillDot is null || indexPillText is null) return;
+        bool light = ActualTheme == ElementTheme.Light;
+        if (updating)
+        {
+            var c = light ? Windows.UI.Color.FromArgb(255, 0xA6, 0x65, 0x1A) : Windows.UI.Color.FromArgb(255, 0xE8, 0xB8, 0x6D);
+            indexPillDot.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(c);
+            indexPillText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(c);
+            indexPill.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(30, c.R, c.G, c.B));
+            indexPill.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(65, c.R, c.G, c.B));
+            indexPillText.Text = T("后台同步中", "Syncing");
+            if (Controls.WorkspaceMotion.Enabled)
+            {
+                if (indexDotBreath is null)
+                {
+                    indexDotBreath = new Microsoft.UI.Xaml.Media.Animation.Storyboard { RepeatBehavior = Microsoft.UI.Xaml.Media.Animation.RepeatBehavior.Forever, AutoReverse = true };
+                    var anim = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation { From = 1d, To = 0.3d, Duration = TimeSpan.FromMilliseconds(650) };
+                    Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(anim, indexPillDot);
+                    Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(anim, "Opacity");
+                    indexDotBreath.Children.Add(anim);
+                }
+                indexDotBreath.Begin();
+            }
+        }
+        else
+        {
+            indexDotBreath?.Stop();
+            indexPillDot.Opacity = 1;
+            if (ready)
+            {
+                indexPill.Style = LocalStyle("SettingStatusPillOk");
+                indexPillDot.Style = LocalStyle("SettingStatusDotOk");
+                indexPillDot.ClearValue(Border.BackgroundProperty);
+                indexPill.ClearValue(Border.BackgroundProperty);
+                indexPill.ClearValue(Border.BorderBrushProperty);
+                indexPillText.Style = LocalStyle("SettingSuccess");
+                indexPillText.FontSize = 11;
+                indexPillText.ClearValue(TextBlock.ForegroundProperty);
+                indexPillText.Text = T("索引就绪", "Ready");
+            }
+            else
+            {
+                indexPill.Style = LocalStyle("SettingInset");
+                indexPillDot.Style = LocalStyle("SettingStatusDotMuted");
+                indexPillDot.ClearValue(Border.BackgroundProperty);
+                indexPill.ClearValue(Border.BackgroundProperty);
+                indexPill.ClearValue(Border.BorderBrushProperty);
+                indexPillText.Style = LocalStyle("SettingCaption");
+                indexPillText.FontSize = 11;
+                indexPillText.ClearValue(TextBlock.ForegroundProperty);
+                indexPillText.Text = T("待就绪", "Pending");
+            }
+        }
     }
 
     private async Task RunIndexAction(bool rebuild)

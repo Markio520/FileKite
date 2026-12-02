@@ -7,6 +7,9 @@
     xmlns:controls="using:FileAssistant.App.Controls"
     xmlns:preview="using:FileAssistant.App.Features.Preview">
     <UserControl.Resources>
+        <Storyboard x:Key="SpaceRadarSpinStoryboard" RepeatBehavior="Forever">
+            <DoubleAnimation Storyboard.TargetName="SpaceRadarRotation" Storyboard.TargetProperty="Angle" From="0" To="360" Duration="0:0:1.5" />
+        </Storyboard>
         <DataTemplate x:Key="SpaceReviewItemTemplate" x:DataType="local:SpaceReviewRow">
             <StackPanel Spacing="3" Padding="0,5">
                 <TextBlock Text="{x:Bind Path}" TextWrapping="Wrap" />
@@ -19,7 +22,11 @@
         <Style x:Key="SpaceHeaderStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="0,4" />
+            <Setter Property="Padding" Value="6,0" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="FontSize" Value="11.5" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{ThemeResource WorkspaceSecondaryBrush}" />
@@ -46,16 +53,15 @@
 
         <Grid x:Name="TaskToolbar" Style="{StaticResource WorkspaceTaskToolbarStyle}" ColumnSpacing="8">
             <Grid.ColumnDefinitions><ColumnDefinition Width="164" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-            <controls:SelectionDropDown x:Name="DriveMenu" Style="{StaticResource WorkspaceToolbarSelectorStyle}" SelectionCommitted="Drive_SelectionCommitted" AutomationProperties.Name="选择要分析的磁盘" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
-            <TextBox x:Name="ScopeBox" Style="{StaticResource WorkspaceToolbarFieldStyle}" Grid.Column="1" PlaceholderText="输入磁盘或文件夹路径（如 C:\ 或 D:\项目）" KeyDown="Scope_KeyDown" TextChanged="Scope_TextChanged" AutomationProperties.Name="扫描路径" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
-            <Button x:Name="BrowseButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" Grid.Column="2" Content="选择文件夹" Click="Browse_Click" VerticalAlignment="Center" />
+            <controls:SelectionDropDown x:Name="DriveMenu" controls:WorkspaceLocalization.Options="True" Style="{StaticResource WorkspaceToolbarSelectorStyle}" SelectionCommitted="Drive_SelectionCommitted" controls:WorkspaceLocalization.Name="选择要分析的磁盘" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+            <TextBox x:Name="ScopeBox" Style="{StaticResource WorkspaceToolbarFieldStyle}" Grid.Column="1" controls:WorkspaceLocalization.Placeholder="输入磁盘或文件夹路径（如 C:\ 或 D:\项目）" KeyDown="Scope_KeyDown" TextChanged="Scope_TextChanged" controls:WorkspaceLocalization.Name="扫描路径" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+            <Button x:Name="BrowseButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" Grid.Column="2" controls:WorkspaceLocalization.Content="选择文件夹" Click="Browse_Click" VerticalAlignment="Center" />
             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
 
-                <Button x:Name="ScanButton" Content="开始扫描" Click="Scan_Click" Style="{StaticResource WorkspaceToolbarAccentStyle}" />
-                <Button x:Name="EndAnalysisButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" Content="结束分析" Visibility="Collapsed" Click="EndAnalysis_Click" />
-                <Button x:Name="CancelButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" Content="取消扫描" Click="Cancel_Click" Visibility="Collapsed" />
+                <Button x:Name="ScanButton" controls:WorkspaceLocalization.Content="开始扫描" Click="Scan_Click" Style="{StaticResource WorkspaceToolbarAccentStyle}" />
+                <Button x:Name="CancelButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="取消扫描" Click="Cancel_Click" Visibility="Collapsed" />
             </StackPanel>
-            <ProgressBar x:Name="ScanIndicator" Grid.ColumnSpan="4" IsIndeterminate="True" Visibility="Collapsed" AutomationProperties.Name="操作进度" Height="2" VerticalAlignment="Bottom" Margin="-16,0,-16,-8" IsHitTestVisible="False" />
+            <ProgressBar x:Name="ScanIndicator" Grid.ColumnSpan="4" IsIndeterminate="True" Visibility="Collapsed" controls:WorkspaceLocalization.Name="操作进度" Height="2" VerticalAlignment="Bottom" Margin="-16,0,-16,-8" IsHitTestVisible="False" />
         </Grid>
         <controls:ResizablePane x:Name="DetailsPane" Grid.Row="1" DefaultPaneWidth="284" WidthPreferenceKey="SpaceAnalysis.Details" MinimumContentWidth="586">
             <controls:ResizablePane.MainContent>
@@ -66,8 +72,8 @@
                             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                             <Border x:Name="FolderHeader" Style="{StaticResource WorkspacePaneHeaderStyle}">
                                 <Grid>
-                                    <TextBlock Text="目录占用" Style="{StaticResource WorkspacePaneTitleStyle}" />
-                                    <Button HorizontalAlignment="Right" Style="{StaticResource WorkspaceIconButtonStyle}" Click="ToggleFolders_Click" AutomationProperties.Name="收起目录树" ToolTipService.ToolTip="收起目录树" Content="" ContentTemplate="{StaticResource WorkspaceLeftPaneIconTemplate}" />
+                                    <TextBlock controls:WorkspaceLocalization.Text="目录占用" Style="{StaticResource WorkspacePaneTitleStyle}" />
+                                    <Button HorizontalAlignment="Right" Style="{StaticResource WorkspaceIconButtonStyle}" Click="ToggleFolders_Click" controls:WorkspaceLocalization.Name="收起目录树" controls:WorkspaceLocalization.Tip="收起目录树" Content="" ContentTemplate="{StaticResource WorkspaceLeftPaneIconTemplate}" />
                                 </Grid>
                             </Border>
                             <TreeView x:Name="Folders" Grid.Row="1" Margin="8,4,8,6" SelectionMode="Single" CanDragItems="False" CanReorderItems="False" ItemContainerStyle="{StaticResource WorkspaceFolderTreeItemStyle}" SelectionChanged="Folders_SelectionChanged" Expanding="Folders_Expanding" ItemInvoked="Folders_ItemInvoked" ContextRequested="Folders_ContextRequested" AutomationProperties.Name="按占用排序的目录树">
@@ -95,9 +101,9 @@
                         </Grid>
                     </Border>
                     <Border x:Name="FoldersCollapsed" Style="{StaticResource WorkspaceCollapsedPaneStyle}" CornerRadius="0,0,0,11" Visibility="Collapsed">
-                        <Button Style="{StaticResource WorkspaceIconButtonStyle}" VerticalAlignment="Top" HorizontalAlignment="Center" Click="ToggleFolders_Click" AutomationProperties.Name="展开目录树" ToolTipService.ToolTip="展开目录树" Content="" ContentTemplate="{StaticResource WorkspaceLeftPaneIconTemplate}" />
+                        <Button Style="{StaticResource WorkspaceIconButtonStyle}" VerticalAlignment="Top" HorizontalAlignment="Center" Click="ToggleFolders_Click" controls:WorkspaceLocalization.Name="展开目录树" controls:WorkspaceLocalization.Tip="展开目录树" Content="" ContentTemplate="{StaticResource WorkspaceLeftPaneIconTemplate}" />
                     </Border>
-                    <controls:ResizeHandle x:Name="FolderResize" Grid.Column="1" Canvas.ZIndex="20" ResizeRequested="Folders_Resize" ResetRequested="Folders_ResetRequested" AutomationProperties.Name="调整目录树宽度" />
+                    <controls:ResizeHandle x:Name="FolderResize" Grid.Column="1" Canvas.ZIndex="20" ResizeRequested="Folders_Resize" ResetRequested="Folders_ResetRequested" controls:WorkspaceLocalization.Name="调整目录树宽度" />
 
                     <Border x:Name="CenterSurface" Grid.Column="1" Grid.ColumnSpan="2" Margin="5,0,0,0" Style="{StaticResource WorkspaceSurfaceStyle}" Background="Transparent" Padding="0">
                         <Grid x:Name="Center" RowSpacing="0" SizeChanged="Center_SizeChanged">
@@ -113,8 +119,8 @@
 
                             <Grid x:Name="PathHeader" ColumnSpacing="4" Style="{StaticResource WorkspacePathBarStyle}" SizeChanged="PathHeader_SizeChanged">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <Button x:Name="ParentButton" Click="Parent_Click" Style="{StaticResource WorkspaceIconButtonStyle}" VerticalAlignment="Center" AutomationProperties.Name="返回上级目录" ToolTipService.ToolTip="返回上级目录"><FontIcon Style="{StaticResource WorkspaceParentFolderIconStyle}" /></Button>
-                                <BreadcrumbBar x:Name="Crumbs" Grid.Column="1" ItemClicked="Crumbs_ItemClicked" VerticalAlignment="Center" AutomationProperties.Name="当前目录路径">
+                                <Button x:Name="ParentButton" Click="Parent_Click" Style="{StaticResource WorkspaceIconButtonStyle}" VerticalAlignment="Center" controls:WorkspaceLocalization.Name="返回上级目录" controls:WorkspaceLocalization.Tip="返回上级目录"><FontIcon Style="{StaticResource WorkspaceParentFolderIconStyle}" /></Button>
+                                <BreadcrumbBar x:Name="Crumbs" Grid.Column="1" ItemClicked="Crumbs_ItemClicked" VerticalAlignment="Center" controls:WorkspaceLocalization.Name="当前目录路径">
                                     <BreadcrumbBar.ItemTemplate>
                                         <DataTemplate x:DataType="local:SpaceCrumb">
                                             <controls:BreadcrumbLabel>
@@ -123,48 +129,58 @@
                                         </DataTemplate>
                                     </BreadcrumbBar.ItemTemplate>
                                 </BreadcrumbBar>
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="分析视图">
-                                    <ToggleButton x:Name="DirectoryTab" Tag="Directory" Content="目录内容" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="Tab_Click" />
-                                    <ToggleButton x:Name="LargeTab" Tag="LargeFiles" Content="大文件" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="Tab_Click" />
-                                    <ToggleButton x:Name="TypeTab" Tag="Types" Content="文件类型" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="Tab_Click" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" Margin="12,0,0,0" VerticalAlignment="Center" controls:WorkspaceLocalization.Name="分析视图">
+                                    <ToggleButton x:Name="DirectoryTab" Tag="Directory" controls:WorkspaceLocalization.Content="目录内容" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="Tab_Click" />
+                                    <ToggleButton x:Name="LargeTab" Tag="LargeFiles" controls:WorkspaceLocalization.Content="大文件" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="Tab_Click" />
+                                    <ToggleButton x:Name="TypeTab" Tag="Types" controls:WorkspaceLocalization.Content="文件类型" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="Tab_Click" />
                                 </StackPanel>
                             </Grid>
 
                             <!-- Segmented Storage Distribution Card + Large-File Filter Strip (shown during or after scan) -->
                             <Border x:Name="SummaryBanner" Grid.Row="1" Visibility="Collapsed" Padding="14,8" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="0,0,0,1" Background="{ThemeResource WorkspaceCardBrush}">
                                 <StackPanel Spacing="7">
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                        <StackPanel x:Name="ScanSummary" Spacing="2" VerticalAlignment="Center">
-                                            <TextBlock x:Name="ScopeSummary" Text="选择要分析的磁盘或文件夹。" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <Border x:Name="SpaceRadarBadge" Width="30" Height="30" CornerRadius="8" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" VerticalAlignment="Center" Visibility="Collapsed">
+                                            <Canvas Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Ellipse Canvas.Left="2" Canvas.Top="2" Width="16" Height="16" Stroke="{ThemeResource WorkspaceBorderBrush}" StrokeThickness="1.8" />
+                                                <Canvas Width="20" Height="20">
+                                                    <Canvas.RenderTransform><RotateTransform x:Name="SpaceRadarRotation" CenterX="10" CenterY="10" /></Canvas.RenderTransform>
+                                                    <Path Data="M 10,2 A 8,8 0 0 1 18,10" Stroke="{ThemeResource WorkspaceAccentBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                </Canvas>
+                                                <Ellipse Canvas.Left="8" Canvas.Top="8" Width="4" Height="4" Fill="{ThemeResource WorkspaceAccentBrush}" />
+                                            </Canvas>
+                                        </Border>
+                                        <StackPanel x:Name="ScanSummary" Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock x:Name="ScopeSummary" controls:WorkspaceLocalization.Text="选择要分析的磁盘或文件夹。" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
                                             <TextBlock x:Name="VolumeSummary" Style="{StaticResource WorkspaceCaptionStyle}" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <StackPanel x:Name="Filters" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" VerticalAlignment="Center">
-                                                <controls:SelectionDropDown x:Name="KindMenu" SelectionCommitted="Kind_SelectionCommitted" AutomationProperties.Name="筛选文件类型" />
-                                                <Button x:Name="FilterButton" Content="占用与日期" AutomationProperties.Name="按占用和修改日期筛选">
+                                                <controls:SelectionDropDown x:Name="KindMenu" controls:WorkspaceLocalization.Options="True" SelectionCommitted="Kind_SelectionCommitted" controls:WorkspaceLocalization.Name="筛选文件类型" />
+                                                <Button x:Name="FilterButton" controls:WorkspaceLocalization.Content="占用与日期" controls:WorkspaceLocalization.Name="按占用和修改日期筛选">
                                                     <Button.Flyout>
                                                         <Flyout x:Name="FilterFlyout" Placement="BottomEdgeAlignedLeft" Opening="Filter_Opening">
                                                             <StackPanel Width="292" Spacing="9">
-                                                                <TextBlock x:Name="FilterSizeHeading" Text="占用空间（MiB）" Style="{StaticResource WorkspaceSectionStyle}" />
+                                                                <TextBlock x:Name="FilterSizeHeading" controls:WorkspaceLocalization.Text="占用空间（MiB）" Style="{StaticResource WorkspaceSectionStyle}" />
                                                                 <Grid ColumnSpacing="8">
                                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                                                    <TextBox x:Name="MinimumSize" PlaceholderText="最小值" AutomationProperties.Name="最小占用（MiB）" InputScope="Number" />
-                                                                    <TextBox x:Name="MaximumSize" Grid.Column="1" PlaceholderText="最大值" AutomationProperties.Name="最大占用（MiB）" InputScope="Number" />
+                                                                    <TextBox x:Name="MinimumSize" controls:WorkspaceLocalization.Placeholder="最小值" controls:WorkspaceLocalization.Name="最小占用（MiB）" InputScope="Number" />
+                                                                    <TextBox x:Name="MaximumSize" Grid.Column="1" controls:WorkspaceLocalization.Placeholder="最大值" controls:WorkspaceLocalization.Name="最大占用（MiB）" InputScope="Number" />
                                                                 </Grid>
-                                                                <CalendarDatePicker x:Name="ModifiedFrom" Header="修改日期从" PlaceholderText="不限" HorizontalAlignment="Stretch" />
-                                                                <CalendarDatePicker x:Name="ModifiedThrough" Header="修改日期到" PlaceholderText="不限" HorizontalAlignment="Stretch" />
+                                                                <CalendarDatePicker x:Name="ModifiedFrom" controls:WorkspaceLocalization.Header="修改日期从" controls:WorkspaceLocalization.Placeholder="不限" HorizontalAlignment="Stretch" />
+                                                                <CalendarDatePicker x:Name="ModifiedThrough" controls:WorkspaceLocalization.Header="修改日期到" controls:WorkspaceLocalization.Placeholder="不限" HorizontalAlignment="Stretch" />
                                                                 <TextBlock x:Name="FilterError" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" />
                                                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                    <Button Content="应用筛选" Click="ApplyFilter_Click" Style="{StaticResource AccentButtonStyle}" />
-                                                                    <Button Content="清除筛选" Click="ClearFilter_Click" />
+                                                                    <Button controls:WorkspaceLocalization.Content="应用筛选" Click="ApplyFilter_Click" Style="{StaticResource AccentButtonStyle}" />
+                                                                    <Button controls:WorkspaceLocalization.Content="清除筛选" Click="ClearFilter_Click" />
                                                                 </StackPanel>
                                                             </StackPanel>
                                                         </Flyout>
                                                     </Button.Flyout>
                                                 </Button>
                                             </StackPanel>
-                                            <Button x:Name="IssuesButton" Content="扫描详情" Click="Issues_Click" VerticalAlignment="Center" Visibility="Collapsed" />
+                                            <Button x:Name="IssuesButton" controls:WorkspaceLocalization.Content="扫描详情" Click="Issues_Click" VerticalAlignment="Center" Visibility="Collapsed" />
                                         </StackPanel>
                                     </Grid>
 
@@ -180,10 +196,10 @@
                             <Border x:Name="ListHeader" Grid.Row="2" Style="{StaticResource WorkspaceFileListHeaderStyle}">
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="2.2*" /><ColumnDefinition Width="1.15*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="1.1*" /></Grid.ColumnDefinitions>
-                                    <Button x:Name="NameHeader" Content="名称" Tag="Name" Click="Sort_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" />
-                                    <Button x:Name="SpaceHeader" Grid.Column="1" Content="占用空间 / 占比" Tag="Allocated" Click="Sort_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" />
-                                    <Button x:Name="SizeHeader" Grid.Column="2" Content="逻辑大小" Tag="Logical" Click="Sort_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" />
-                                    <Button x:Name="DateHeader" Grid.Column="3" Content="修改日期" Tag="Modified" Click="Sort_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" />
+                                    <Button x:Name="NameHeader" controls:WorkspaceLocalization.Content="名称" Tag="Name" Click="Sort_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" />
+                                    <Button x:Name="SpaceHeader" Grid.Column="1" controls:WorkspaceLocalization.Content="占用空间 / 占比" Tag="Allocated" Click="Sort_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" />
+                                    <Button x:Name="SizeHeader" Grid.Column="2" controls:WorkspaceLocalization.Content="逻辑大小" Tag="Logical" Click="Sort_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" />
+                                    <Button x:Name="DateHeader" Grid.Column="3" controls:WorkspaceLocalization.Content="修改日期" Tag="Modified" Click="Sort_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" />
                                 </Grid>
                             </Border>
 
@@ -266,38 +282,42 @@
                                                     <FontIcon Glyph="&#xE9D9;" FontSize="19" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </Grid>
-                                            <TextBlock x:Name="EmptyTitle" Text="开始空间分析" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" />
-                                            <TextBlock x:Name="EmptyBody" Text="选择磁盘或文件夹后开始扫描，查看彩色容量分布条、目录占用排行、大文件与空间矩形图。" FontSize="12.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="340" />
+                                            <TextBlock x:Name="EmptyTitle" controls:WorkspaceLocalization.Text="开始空间分析" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" />
+                                            <TextBlock x:Name="EmptyBody" controls:WorkspaceLocalization.Text="选择磁盘或文件夹后开始扫描，查看彩色容量分布条、目录占用排行、大文件与空间矩形图。" FontSize="12.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="340" />
                                             <StackPanel x:Name="EmptyActions" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
-                                                <Button Content="选择文件夹" Style="{StaticResource WorkspaceToolbarButtonStyle}" Click="Browse_Click" />
-                                                <Button x:Name="EmptyScanButton" Content="开始扫描" Style="{StaticResource WorkspaceToolbarAccentStyle}" Click="Scan_Click" />
+                                                <Button controls:WorkspaceLocalization.Content="选择文件夹" Style="{StaticResource WorkspaceToolbarButtonStyle}" Click="Browse_Click" />
+                                                <Button x:Name="EmptyScanButton" controls:WorkspaceLocalization.Content="开始扫描" Style="{StaticResource WorkspaceToolbarAccentStyle}" Click="Scan_Click" />
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
                                 </ContentControl>
                             </Grid>
 
-                            <controls:ResizeHandle x:Name="MapResize" Grid.Row="4" Height="10" Visibility="Collapsed" ResizeDirection="Vertical" ResizeRequested="Map_Resize" AutomationProperties.Name="调整空间矩形图高度" />
+                            <Grid Grid.Row="4" Height="5" IsHitTestVisible="False" />
 
                             <Border x:Name="PageFooter" Grid.Row="5" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="0,1,0,0" Padding="16,7">
                                 <Grid ColumnSpacing="6">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ResultsSummary" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" Style="{StaticResource WorkspaceCaptionStyle}" />
                                     <StackPanel x:Name="PageButtons" Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                                        <Button x:Name="PrevPage" Style="{StaticResource WorkspaceIconButtonStyle}" Width="26" Height="26" Click="PrevPage_Click" AutomationProperties.Name="上一页" ToolTipService.ToolTip="上一页"><FontIcon Glyph="&#xE76B;" FontSize="11" /></Button>
+                                        <Button x:Name="PrevPage" Style="{StaticResource WorkspaceIconButtonStyle}" Width="26" Height="26" Click="PrevPage_Click" controls:WorkspaceLocalization.Name="上一页" controls:WorkspaceLocalization.Tip="上一页"><FontIcon Glyph="&#xE76B;" FontSize="11" /></Button>
                                         <TextBlock x:Name="PageNumber" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" Style="{StaticResource WorkspaceCaptionStyle}" />
-                                        <Button x:Name="NextPage" Style="{StaticResource WorkspaceIconButtonStyle}" Width="26" Height="26" Click="NextPage_Click" AutomationProperties.Name="下一页" ToolTipService.ToolTip="下一页"><FontIcon Glyph="&#xE76C;" FontSize="11" /></Button>
+                                        <Button x:Name="NextPage" Style="{StaticResource WorkspaceIconButtonStyle}" Width="26" Height="26" Click="NextPage_Click" controls:WorkspaceLocalization.Name="下一页" controls:WorkspaceLocalization.Tip="下一页"><FontIcon Glyph="&#xE76C;" FontSize="11" /></Button>
                                     </StackPanel>
                                 </Grid>
                             </Border>
 
-                            <Grid x:Name="MapRegion" Grid.Row="6" Visibility="Collapsed" Margin="14,0,14,8">
+                            <controls:ResizeHandle x:Name="MapResize" Grid.Row="4" Grid.RowSpan="2" Height="10" VerticalAlignment="Top" Canvas.ZIndex="20" Visibility="Collapsed" ResizeDirection="Vertical" ResizeRequested="Map_Resize" controls:WorkspaceLocalization.Name="调整空间矩形图高度" />
+
+                            <Grid x:Name="MapRegion" Grid.Row="6" Visibility="Collapsed" Margin="8,0">
                                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                                <Grid x:Name="MapHeader" Margin="0,0,0,4">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                    <Button x:Name="MapToggle" Click="MapToggle_Click" Style="{StaticResource SpaceHeaderStyle}" Content="收起空间矩形图" />
-                                    <TextBlock x:Name="MapSummary" Grid.Column="1" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" Margin="8,0,4,0" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource WorkspaceCaptionStyle}" />
-                                </Grid>
+                                <Button x:Name="MapToggle" Click="MapToggle_Click" Style="{StaticResource SpaceHeaderStyle}">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="MapToggleLabel" VerticalAlignment="Center" controls:WorkspaceLocalization.Text="收起空间矩形图" />
+                                        <TextBlock x:Name="MapSummary" Grid.Column="1" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" Style="{StaticResource WorkspaceCaptionStyle}" />
+                                    </Grid>
+                                </Button>
                                 <local:SpaceTreemapView x:Name="Treemap" Grid.Row="1" TileInvoked="Treemap_TileInvoked" FolderInvoked="Treemap_FolderInvoked" />
                             </Grid>
                         </Grid>
@@ -311,8 +331,8 @@
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                         <Border x:Name="InspectorHeader" Style="{StaticResource WorkspacePaneHeaderStyle}">
                             <Grid>
-                                <TextBlock Text="选中项" Style="{StaticResource WorkspacePaneTitleStyle}" />
-                                <Button HorizontalAlignment="Right" Style="{StaticResource WorkspaceIconButtonStyle}" Click="ToggleDetails_Click" AutomationProperties.Name="收起详情" ToolTipService.ToolTip="收起详情" Content="" ContentTemplate="{StaticResource WorkspaceRightPaneIconTemplate}" />
+                                <TextBlock controls:WorkspaceLocalization.Text="选中项" Style="{StaticResource WorkspacePaneTitleStyle}" />
+                                <Button HorizontalAlignment="Right" Style="{StaticResource WorkspaceIconButtonStyle}" Click="ToggleDetails_Click" controls:WorkspaceLocalization.Name="收起详情" controls:WorkspaceLocalization.Tip="收起详情" Content="" ContentTemplate="{StaticResource WorkspaceRightPaneIconTemplate}" />
                             </Grid>
                         </Border>
                         <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto" Padding="14,12">
@@ -322,8 +342,8 @@
                                         <Border Width="38" Height="38" CornerRadius="19" Background="{ThemeResource WorkspaceSubtleBrush}" HorizontalAlignment="Center">
                                             <FontIcon Glyph="&#xE9D9;" FontSize="16" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
-                                        <TextBlock Text="选择目录或文件查看详情" FontSize="13.5" FontWeight="SemiBold" TextAlignment="Center" />
-                                        <TextBlock Text="选中一行或点击空间矩形图色块，可在此查看占用详情与快捷流转动作。" Style="{StaticResource WorkspaceCaptionStyle}" TextAlignment="Center" TextWrapping="Wrap" />
+                                        <TextBlock controls:WorkspaceLocalization.Text="选择目录或文件查看详情" FontSize="13.5" FontWeight="SemiBold" TextAlignment="Center" />
+                                        <TextBlock controls:WorkspaceLocalization.Text="选中一行或点击空间矩形图色块，可在此查看占用详情与快捷流转动作。" Style="{StaticResource WorkspaceCaptionStyle}" TextAlignment="Center" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Border>
                                 <StackPanel x:Name="InspectorItem" Spacing="10" Visibility="Collapsed">
@@ -333,7 +353,7 @@
                                         <StackPanel Spacing="6">
                                             <TextBlock x:Name="InspectorStats" TextWrapping="Wrap" FontSize="12" Typography.NumeralAlignment="Tabular" />
                                             <TextBlock x:Name="InspectorNote" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" />
-                                            <Button x:Name="VerifyVolume" Content="精确扫描此磁盘" Style="{StaticResource WorkspaceToolbarButtonStyle}" Visibility="Collapsed" HorizontalAlignment="Stretch" Click="VerifyVolume_Click" ToolTipService.ToolTip="通过 Windows 授权读取 NTFS 元数据，核对受保护目录的占用" />
+                                            <Button x:Name="VerifyVolume" controls:WorkspaceLocalization.Content="精确扫描此磁盘" Style="{StaticResource WorkspaceToolbarButtonStyle}" Visibility="Collapsed" HorizontalAlignment="Stretch" Click="VerifyVolume_Click" controls:WorkspaceLocalization.Tip="通过 Windows 授权读取 NTFS 元数据，核对受保护目录的占用" />
                                             <Border Height="1" Background="{ThemeResource WorkspaceBorderBrush}" />
                                             <TextBlock x:Name="InspectorPath" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="11.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                                         </StackPanel>
@@ -341,10 +361,10 @@
                                     <Grid ColumnSpacing="6" RowSpacing="6">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                                        <Button x:Name="OpenItem" Content="打开" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Open_Click" />
-                                        <Button Grid.Column="1" Content="定位" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Reveal_Click" />
-                                        <Button Grid.Row="1" Content="复制路径" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Copy_Click" />
-                                        <Button x:Name="TransferButton" Grid.Row="1" Grid.Column="1" Content="使用到…" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Transfer_Click" />
+                                        <Button x:Name="OpenItem" controls:WorkspaceLocalization.Content="打开" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Open_Click" />
+                                        <Button Grid.Column="1" controls:WorkspaceLocalization.Content="定位" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Reveal_Click" />
+                                        <Button Grid.Row="1" controls:WorkspaceLocalization.Content="复制路径" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Copy_Click" />
+                                        <Button x:Name="TransferButton" Grid.Row="1" Grid.Column="1" controls:WorkspaceLocalization.Content="使用到…" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Transfer_Click" />
                                     </Grid>
                                 </StackPanel>
                             </StackPanel>
@@ -352,13 +372,13 @@
                         <Border Grid.Row="2" Style="{StaticResource WorkspaceOperationFooterStyle}">
                             <StackPanel Spacing="6">
                                 <TextBlock x:Name="SelectionSummary" Style="{StaticResource WorkspaceScopeStyle}" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
-                                <Button x:Name="StageButton" HorizontalAlignment="Stretch" Content="加入待处理清单" Click="Stage_Click" Style="{StaticResource WorkspacePrimaryActionStyle}" />
+                                <Button x:Name="StageButton" HorizontalAlignment="Stretch" controls:WorkspaceLocalization.Content="加入待处理清单" Click="Stage_Click" Style="{StaticResource WorkspacePrimaryActionStyle}" />
                                 <Grid ColumnSpacing="6">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                    <Button x:Name="ReviewButton" HorizontalAlignment="Stretch" Style="{StaticResource WorkspaceToolbarButtonStyle}" Content="待处理清单" Click="Review_Click" />
-                                    <Button x:Name="RecycleBinButton" Grid.Column="1" HorizontalAlignment="Stretch" Style="{StaticResource WorkspaceToolbarButtonStyle}" Content="打开回收站" Click="RecycleBin_Click" />
+                                    <Button x:Name="ReviewButton" HorizontalAlignment="Stretch" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="待处理清单" Click="Review_Click" />
+                                    <Button x:Name="RecycleBinButton" Grid.Column="1" HorizontalAlignment="Stretch" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="打开回收站" Click="RecycleBin_Click" />
                                 </Grid>
-                                <Button x:Name="ResultButton" HorizontalAlignment="Stretch" Style="{StaticResource WorkspaceToolbarButtonStyle}" Content="处理结果" Click="Result_Click" Visibility="Collapsed" />
+                                <Button x:Name="ResultButton" HorizontalAlignment="Stretch" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="处理结果" Click="Result_Click" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -366,7 +386,7 @@
             </controls:ResizablePane.PaneContent>
             <controls:ResizablePane.CollapsedPaneContent>
                 <Border Style="{StaticResource WorkspaceCollapsedPaneStyle}" CornerRadius="0,0,11,0">
-                    <Button HorizontalAlignment="Center" VerticalAlignment="Top" Style="{StaticResource WorkspaceIconButtonStyle}" Click="ToggleDetails_Click" AutomationProperties.Name="展开详情" ToolTipService.ToolTip="展开详情" Content="" ContentTemplate="{StaticResource WorkspaceRightPaneIconTemplate}" />
+                    <Button HorizontalAlignment="Center" VerticalAlignment="Top" Style="{StaticResource WorkspaceIconButtonStyle}" Click="ToggleDetails_Click" controls:WorkspaceLocalization.Name="展开详情" controls:WorkspaceLocalization.Tip="展开详情" Content="" ContentTemplate="{StaticResource WorkspaceRightPaneIconTemplate}" />
                 </Border>
             </controls:ResizablePane.CollapsedPaneContent>
         </controls:ResizablePane>
@@ -376,8 +396,8 @@
             <StackPanel Spacing="2" VerticalAlignment="Center">
                 <TextBlock x:Name="Feedback" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
-            <Button x:Name="CollapsedResultButton" Grid.Column="1" Content="处理结果" Click="Result_Click" Visibility="Collapsed" />
-            <Button x:Name="FooterReview" Grid.Column="2" Content="核对待处理" Click="Review_Click" Visibility="Collapsed" />
+            <Button x:Name="CollapsedResultButton" Grid.Column="1" controls:WorkspaceLocalization.Content="处理结果" Click="Result_Click" Visibility="Collapsed" />
+            <Button x:Name="FooterReview" Grid.Column="2" controls:WorkspaceLocalization.Content="核对待处理" Click="Review_Click" Visibility="Collapsed" />
         </Grid>
     </Grid>
 </UserControl>

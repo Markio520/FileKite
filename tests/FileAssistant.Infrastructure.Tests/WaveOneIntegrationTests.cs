@@ -178,6 +178,25 @@ public sealed class WaveOneIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void ClearingAllVerbsRemovesTheIsolatedMenuAndPreservesNeighborKeys()
+    {
+        var key = ExplorerMenuRegistration.IsolatedKey(root);
+        var exe = Path.Combine(root, "FileKite.exe");
+        try
+        {
+            ExplorerMenuRegistration.Apply(true, exe, root);
+            using (var other = Registry.CurrentUser.CreateSubKey(key + @"\Directory\shell\OtherTool")) other.SetValue("label", "keep");
+            ExplorerMenuRegistration.Apply(true, exe, root, ExplorerMenuItems.None);
+            ExplorerMenuRegistration.Apply(false, exe, root);
+            using var hive = Registry.CurrentUser.OpenSubKey(key)!;
+            Assert.Equal(["Directory"], hive.GetSubKeyNames());
+            using var shell = hive.OpenSubKey(@"Directory\shell")!;
+            Assert.Equal(["OtherTool"], shell.GetSubKeyNames());
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(key, false); }
+    }
+
+    [Fact]
     public void CascadeHasContextSpecificQuotedVerbsAndUninstallsToIdenticalKeyTree()
     {
         string sandbox = ExplorerMenuRegistration.IsolatedKey(root);
@@ -188,16 +207,21 @@ public sealed class WaveOneIntegrationTests : IDisposable
             string executable = @"D:\Program Files\纸鸢\FileAssistant.App.exe";
             ExplorerMenuRegistration.Install(classes, executable);
             ExplorerMenuRegistration.Install(classes, executable);
-            foreach (var (target, actions) in new[] { ("*", "convert,rename,stage"), ("Directory", "analyze,rename,stage"),
-                (@"Directory\Background", "analyze,stage"), ("Drive", "analyze") })
+            foreach (var (target, groups) in new[] { ("*", "stage,rename,convert,organize|unlock"), ("Directory", "stage,search,rename,organize|analyze,duplicates|unlock"),
+                (@"Directory\Background", "stage,search,create|analyze,duplicates"), ("Drive", "search|analyze,duplicates") })
             {
                 using var parent = classes.OpenSubKey(target + @"\shell\FileKite")!;
                 Assert.Equal("纸鸢 · FileKite", parent.GetValue("MUIVerb"));
                 using var verbs = classes.OpenSubKey(parent.GetValue("ExtendedSubCommandsKey") + @"\shell")!;
-                Assert.Equal(actions.Split(','), verbs.GetSubKeyNames().Order());
-                foreach (string action in verbs.GetSubKeyNames())
+                var ordered = verbs.GetSubKeyNames().Order().ToArray();
+                Assert.Equal(groups.Split(',', '|'), ordered.Select(k => k[3..]));
+                var separators = groups.Split('|').SkipLast(1).Select(g => g.Split(',')[^1]).ToHashSet();
+                foreach (string key in ordered)
                 {
-                    using var command = verbs.OpenSubKey(action + @"\command")!;
+                    string action = key[3..];
+                    using var verb = verbs.OpenSubKey(key)!;
+                    Assert.Equal(separators.Contains(action) ? 0x40 : 0, (int)verb.GetValue("CommandFlags", 0)!);
+                    using var command = verb.OpenSubKey("command")!;
                     var expanded = ((string)command.GetValue("")!).Replace("%1", root).Replace("%V", root);
                     string[] argv = SplitCommand(expanded);
                     Assert.Equal(executable, argv[0]);
@@ -205,6 +229,15 @@ public sealed class WaveOneIntegrationTests : IDisposable
                     Assert.Equal(root, Assert.Single(ExplorerActivation.Parse(argv[1..])!.Paths));
                 }
             }
+            ExplorerMenuRegistration.Install(classes, executable, ExplorerMenuItems.Search | ExplorerMenuItems.Unlock);
+            using (var file = classes.OpenSubKey(@"FileKite.Menu.File\shell")!)
+                Assert.Equal(["00-unlock"], file.GetSubKeyNames());
+            using (var directory = classes.OpenSubKey(@"FileKite.Menu.Directory\shell\00-search")!)
+                Assert.Equal(0x40, directory.GetValue("CommandFlags"));
+            ExplorerMenuRegistration.Install(classes, executable, ExplorerMenuItems.Unlock);
+            Assert.Null(classes.OpenSubKey(@"Drive\shell\FileKite"));
+            ExplorerMenuRegistration.Install(classes, executable, ExplorerMenuItems.None);
+            Assert.Equal(["*"], classes.GetSubKeyNames());
             ExplorerMenuRegistration.Remove(classes); ExplorerMenuRegistration.Remove(classes);
             Assert.Equal(["*"], classes.GetSubKeyNames());
             using var shell = classes.OpenSubKey(@"*\shell")!;

@@ -11,6 +11,8 @@ namespace FileAssistant.App.Features.CreateOrRename;
 
 internal static class NamingCreationMenu
 {
+    private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
+
     public static T? TargetAt<T>(object? source) where T : class
     {
         for (var node = source as DependencyObject; node is not null; node = VisualTreeHelper.GetParent(node))
@@ -34,33 +36,33 @@ internal static class NamingCreationMenu
         var folder = row?.IsDirectory == true ? row.Draft : emptyParent ?? vm.CurrentCreationDirectory;
         if (row is not null)
         {
-            menu.Items.Add(Item(row.IsDirectory ? "打开文件夹" : "打开文件", () => vm.OpenCreationItem(row), row.IsExisting || row.IsDirectory));
-            if (row.IsExisting) menu.Items.Add(Item("打开所在文件夹", () => vm.OpenCreationItem(row, true)));
-            menu.Items.Add(Item("复制完整路径", () => vm.CopyCreationText(row), row.Path.Length > 0));
-            menu.Items.Add(Item("复制名称", () => vm.CopyCreationText(row, true)));
+            menu.Items.Add(Item(row.IsDirectory ? T("打开文件夹", "Open folder") : T("打开文件", "Open file"), () => vm.OpenCreationItem(row), row.IsExisting || row.IsDirectory));
+            if (row.IsExisting) menu.Items.Add(Item(T("打开所在文件夹", "Open containing folder"), () => vm.OpenCreationItem(row, true)));
+            menu.Items.Add(Item(T("复制完整路径", "Copy full path"), () => vm.CopyCreationText(row), row.Path.Length > 0));
+            menu.Items.Add(Item(T("复制名称", "Copy name"), () => vm.CopyCreationText(row, true)));
             if (row.IsExisting)
             {
-                var use = new MenuFlyoutSubItem { Text = "用于功能", Style = (Style)Application.Current.Resources["ActionDropDownSubItemStyle"] };
-                use.Items.Add(Item("加入暂存区…", async () => await ImportAsync(surface, row, false)));
-                use.Items.Add(Item("批量改名…", async () => await ImportAsync(surface, row, true)));
-                use.Items.Add(Item("复制与整理…", () => vm.TransferCreationItem(row, false)));
-                use.Items.Add(Item("格式转换…", () => vm.TransferCreationItem(row, true)));
+                var use = new MenuFlyoutSubItem { Text = T("用于功能", "Send to"), Style = (Style)Application.Current.Resources["ActionDropDownSubItemStyle"] };
+                use.Items.Add(Item(T("加入暂存区…", "Add to Staging…"), async () => await ImportAsync(surface, row, false)));
+                use.Items.Add(Item(T("批量改名…", "Batch rename…"), async () => await ImportAsync(surface, row, true)));
+                use.Items.Add(Item(T("复制与整理…", "Copy & organize…"), () => vm.TransferCreationItem(row, false)));
+                use.Items.Add(Item(T("格式转换…", "Convert…"), () => vm.TransferCreationItem(row, true)));
                 menu.Items.Add(use);
             }
             if (row.Draft is { IsExisting: false, IsDestination: false } draft)
             {
                 menu.Items.Add(new MenuFlyoutSeparator());
-                if (!draft.IsMissing) menu.Items.Add(Item("重命名…", async () => await RenameAsync(surface, draft)));
-                menu.Items.Add(Item("从待创建清单移除", () => vm.RemoveCreationDraft(draft)));
+                if (!draft.IsMissing) menu.Items.Add(Item(T("重命名…", "Rename…"), async () => await RenameAsync(surface, draft)));
+                menu.Items.Add(Item(T("从待创建清单移除", "Remove from creation list"), () => vm.RemoveCreationDraft(draft)));
             }
             menu.Items.Add(new MenuFlyoutSeparator());
         }
         if (row is null || row.IsDirectory)
         {
-            menu.Items.Add(Item(row is null || folder?.IsDestination == true ? "新建文件夹…" : "新建子文件夹…", () => vm.PrepareCreationAt(folder, false), folder is { IsMissing: false }));
-            menu.Items.Add(Item("新建文件…", () => vm.PrepareCreationAt(folder, true), folder is { IsMissing: false }));
+            menu.Items.Add(Item(row is null || folder?.IsDestination == true ? T("新建文件夹…", "New folder…") : T("新建子文件夹…", "New subfolder…"), () => vm.PrepareCreationAt(folder, false), folder is { IsMissing: false }));
+            menu.Items.Add(Item(T("新建文件…", "New file…"), () => vm.PrepareCreationAt(folder, true), folder is { IsMissing: false }));
         }
-        menu.Items.Add(Item("刷新", async () => await vm.ReloadCreationContentsCommand.ExecuteAsync(null)));
+        menu.Items.Add(Item(T("刷新", "Refresh"), async () => await vm.ReloadCreationContentsCommand.ExecuteAsync(null)));
         if (e.TryGetPosition(surface, out var position)) menu.ShowAt(surface, new FlyoutShowOptions { Position = position });
         else menu.ShowAt(surface);
         e.Handled = true;
@@ -73,14 +75,14 @@ internal static class NamingCreationMenu
             var report = await FileCollectionDialogs.ImportAsync(target, FileCollectionBundle.FromFiles([new SearchFile(row.Path, row.IsDirectory, null, null)]), owner);
             if (report is not null) { if (rename) App.Naming.ModeValue = 0; App.Naming.Feedback = report.Summary; }
         }
-        catch (Exception error) { App.Naming.Feedback = "无法加入目标列表：" + error.Message; }
+        catch (Exception error) { App.Naming.Feedback = T("无法加入目标列表：", "Unable to add to target list: ") + error.Message; }
     }
     private static async Task RenameAsync(FrameworkElement owner, DirectoryDraft node)
     {
-        var name = new TextBox { Text = node.Name, Header = "新名称", MinWidth = 260 };
+        var name = new TextBox { Text = node.Name, Header = T("新名称", "New name"), MinWidth = 260 };
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var content = new StackPanel { Spacing = 10 }; content.Children.Add(name); content.Children.Add(error);
-        var dialog = FileCollectionDialogs.Dialog(owner, "重命名待创建项", content, "保存");
+        var dialog = FileCollectionDialogs.Dialog(owner, T("重命名待创建项", "Rename draft item"), content, T("保存", "Save"));
         dialog.PrimaryButtonClick += (_, args) =>
         {
             try { App.Naming.RenameCreationDraft(node, name.Text); }

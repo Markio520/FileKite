@@ -2,49 +2,62 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
+using FileAssistant.Core.Settings;
+using static FileAssistant.Core.Settings.ExplorerMenuItems;
 
 namespace FileAssistant.Infrastructure.Windows;
 
 public static class ExplorerMenuRegistration
 {
     private const string State = "FileKite.Menu.Installation";
-    private static readonly (string Class, string Kind, string[] Actions)[] Targets =
+    private static readonly (string Class, string Kind, ExplorerMenuItems Actions)[] Targets =
     [
-        ("*", "File", ["stage", "rename", "convert"]),
-        ("Directory", "Directory", ["stage", "rename", "analyze"]),
-        (@"Directory\Background", "Background", ["stage", "analyze"]),
-        ("Drive", "Drive", ["analyze"])
+        ("*", "File", Stage | Rename | ExplorerMenuItems.Convert | Organize | Unlock),
+        ("Directory", "Directory", Stage | Search | Rename | Organize | Analyze | ExplorerMenuItems.Duplicates | Unlock),
+        (@"Directory\Background", "Background", Stage | Search | Create | Analyze | ExplorerMenuItems.Duplicates),
+        ("Drive", "Drive", Search | Analyze | ExplorerMenuItems.Duplicates)
     ];
 
-    public static void Apply(bool enabled, string executable, string? isolatedProfile)
+    public static void Apply(bool enabled, string executable, string? isolatedProfile, ExplorerMenuItems selected = All)
     {
         string key = isolatedProfile is null ? @"Software\Classes" : IsolatedKey(isolatedProfile);
-        if (enabled)
+        if (enabled && (selected & All) != None)
         {
             using var classes = Registry.CurrentUser.CreateSubKey(key);
-            Install(classes, executable);
+            Install(classes, executable, selected);
         }
         else
         {
+            bool empty = false;
             using (var classes = Registry.CurrentUser.OpenSubKey(key, writable: true))
-                if (classes is not null) Remove(classes);
-            if (isolatedProfile is not null) Registry.CurrentUser.DeleteSubKey(key, throwOnMissingSubKey: false);
+            {
+                if (classes is not null)
+                {
+                    Remove(classes);
+                    empty = classes.SubKeyCount == 0 && classes.ValueCount == 0;
+                }
+            }
+            if (isolatedProfile is not null && empty) Registry.CurrentUser.DeleteSubKey(key, throwOnMissingSubKey: false);
         }
         if (isolatedProfile is null) SHChangeNotify(0x08000000, 0, 0, 0);
     }
 
     public static string IsolatedKey(string profile) => @"Software\FileKite.MenuProbe." +
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(profile).ToUpperInvariant())))[..20];
+        System.Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(profile).ToUpperInvariant())))[..20];
 
-    public static void Install(RegistryKey classes, string executable)
+    public static void Install(RegistryKey classes, string executable, ExplorerMenuItems selected = All)
     {
         if (!Path.IsPathFullyQualified(executable) || executable.Contains('"')) throw new ArgumentException("应用路径无效。");
+        Remove(classes); // Also migrate the old unnumbered verb keys and drop unchecked commands.
+        if ((selected & All) == None) return;
         using var state = classes.CreateSubKey(State);
         var created = new HashSet<string>((string[]?)state.GetValue("Parents") ?? [], StringComparer.OrdinalIgnoreCase);
         try
         {
             foreach (var (target, kind, actions) in Targets)
             {
+                var visible = ExplorerMenuCatalog.Commands.Where(c => (selected & actions & c.Item) != 0).ToArray();
+                if (visible.Length == 0) continue;
                 string parent = "";
                 foreach (string part in (target + @"\shell").Split('\\'))
                 {
@@ -56,10 +69,14 @@ public static class ExplorerMenuRegistration
                     using var added = classes.CreateSubKey(parent);
                 }
                 string verbs = "FileKite.Menu." + kind;
-                foreach (var action in actions)
+                for (int i = 0; i < visible.Length; i++)
                 {
-                    using var verb = classes.CreateSubKey(verbs + @"\shell\" + action);
-                    verb.SetValue("MUIVerb", action switch { "stage" => "加入暂存区", "rename" => "批量改名", "convert" => "格式转换", _ => "分析此文件夹空间" });
+                    var entry = visible[i];
+                    string action = entry.Item.ToString().ToLowerInvariant();
+                    using var verb = classes.CreateSubKey(verbs + @"\shell\" + $"{i:D2}-{action}");
+                    verb.SetValue("MUIVerb", entry.Label);
+                    if (i + 1 < visible.Length && entry.Group != visible[i + 1].Group)
+                        verb.SetValue("CommandFlags", 0x40, RegistryValueKind.DWord); // ECF_SEPARATORAFTER on a subverb
                     verb.SetValue("MultiSelectModel", "Document");
                     using var command = verb.CreateSubKey("command");
                     // A quoted drive root ends in a backslash. Append a directory component before quoting it.

@@ -104,36 +104,36 @@ public sealed partial class FileInputView
         MenuFlyoutSubItem Submenu(string text) => new() { Text = text, Style = (Style)Application.Current.Resources["ActionDropDownSubItemStyle"] };
         if (!ViewModel.HasSelection)
         {
-            menu.Items.Add(Item("新建文件夹…", NewFolder_Click));
-            menu.Items.Add(Item("添加文件…", PickFiles_Click));
-            menu.Items.Add(Item("添加文件夹…", PickFolder_Click));
+            menu.Items.Add(Item(WorkspaceLocalization.Translate("新建文件夹…"), NewFolder_Click));
+            menu.Items.Add(Item(WorkspaceLocalization.Translate("添加文件…"), PickFiles_Click));
+            menu.Items.Add(Item(WorkspaceLocalization.Translate("添加文件夹…"), PickFolder_Click));
             return;
         }
         if (ViewModel.CanRenameFolder)
         {
-            menu.Items.Add(Item("打开文件夹", (_, _) => ViewModel.EnterFolder(ViewModel.SelectedFolderIds.Single())));
-            menu.Items.Add(Item("重命名…", RenameFolder_Click));
+            menu.Items.Add(Item(WorkspaceLocalization.Translate("打开文件夹"), (_, _) => ViewModel.EnterFolder(ViewModel.SelectedFolderIds.Single())));
+            menu.Items.Add(Item(WorkspaceLocalization.Translate("重命名…"), RenameFolder_Click));
         }
         if (!ViewModel.HasSamples)
         {
-            menu.Items.Add(Item("移动到…", MoveFolder_Click));
-            menu.Items.Add(Item("添加到其他文件夹…", AlsoAdd_Click));
-            var send = Submenu("用于功能");
-            if (!ViewModel.IsStaging) send.Items.Add(Item("加入暂存区…", AddToStaging_Click));
-            if (ViewModel.Purpose != WorkspaceInputPurpose.Copy) send.Items.Add(Item("复制与整理…", SendSelected_Click));
-            if (ViewModel.Purpose != WorkspaceInputPurpose.Conversion) send.Items.Add(Item("格式转换…", ConvertSelected_Click));
-            if (ViewModel.Purpose != WorkspaceInputPurpose.Rename) send.Items.Add(Item("批量改名…", RenameSelected_Click));
-            var cleanup = Item("加入清理清单", (_, _) => App.Cleanup.AddPaths(ViewModel.ExportSelection().Files.Select(file => file.FullPath), navigate: true));
+            menu.Items.Add(Item(WorkspaceLocalization.Translate("移动到…"), MoveFolder_Click));
+            menu.Items.Add(Item(WorkspaceLocalization.Translate("添加到其他文件夹…"), AlsoAdd_Click));
+            var send = Submenu(WorkspaceLocalization.Translate("用于功能"));
+            if (!ViewModel.IsStaging) send.Items.Add(Item(WorkspaceLocalization.Translate("加入暂存区…"), AddToStaging_Click));
+            if (ViewModel.Purpose != WorkspaceInputPurpose.Copy) send.Items.Add(Item(WorkspaceLocalization.Translate("复制与整理…"), SendSelected_Click));
+            if (ViewModel.Purpose != WorkspaceInputPurpose.Conversion) send.Items.Add(Item(WorkspaceLocalization.Translate("格式转换…"), ConvertSelected_Click));
+            if (ViewModel.Purpose != WorkspaceInputPurpose.Rename) send.Items.Add(Item(WorkspaceLocalization.Translate("批量改名…"), RenameSelected_Click));
+            var cleanup = Item(WorkspaceLocalization.Translate("加入清理清单"), (_, _) => App.Cleanup.AddPaths(ViewModel.ExportSelection().Files.Select(file => file.FullPath), navigate: true));
             cleanup.IsEnabled = !App.Cleanup.IsBusy && ViewModel.CanExportSelection;
             send.Items.Add(cleanup);
             menu.Items.Add(send);
-            var more = Submenu("更多");
-            if (ViewModel.CanRenameFolder) more.Items.Add(Item("解散文件夹，内容移到上一级…", DissolveFolder_Click));
-            more.Items.Add(Item("重新检查文件状态", RefreshReferences_Click));
+            var more = Submenu(WorkspaceLocalization.Translate("更多"));
+            if (ViewModel.CanRenameFolder) more.Items.Add(Item(WorkspaceLocalization.Translate("解散文件夹，内容移到上一级…"), DissolveFolder_Click));
+            more.Items.Add(Item(WorkspaceLocalization.Translate("重新检查文件状态"), RefreshReferences_Click));
             menu.Items.Add(more);
         }
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Item("从列表移除", Remove_Click));
+        menu.Items.Add(Item(WorkspaceLocalization.Translate("从列表移除"), Remove_Click));
     }
     private void Files_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
     {

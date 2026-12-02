@@ -87,10 +87,10 @@ public sealed partial class FileThumbnail : UserControl
             StopShimmer();
             ThumbnailImage.Source = bitmap;
             FallbackIcon.Visibility = Visibility.Collapsed;
-            WorkspaceMotion.AnimateFadeIn(ThumbnailImage, 220);
+            WorkspaceMotion.PlayFadeScaleSettle(ThumbnailImage, 180);
         }
         catch (OperationCanceledException) { }
-        catch (Exception) { }
+        catch (Exception error) { App.LogWarning("FileThumbnail.Load", error); }
         finally
         {
             if (ReferenceEquals(loading, request))

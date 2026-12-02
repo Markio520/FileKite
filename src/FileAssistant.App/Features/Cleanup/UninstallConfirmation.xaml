@@ -4,99 +4,202 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:FileAssistant.App.Features.Cleanup">
     <UserControl.Resources>
-        <DataTemplate x:Key="DialogResidueTemplate" x:DataType="local:ResidueRow">
-            <StackPanel Spacing="2" Padding="2,4">
-                <TextBlock Text="{x:Bind Path}" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceTextBrush}" />
-                <TextBlock Text="{x:Bind Detail}" Style="{StaticResource WorkspaceCaptionStyle}" FontSize="11.5" TextWrapping="Wrap" />
-            </StackPanel>
-        </DataTemplate>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="UninstallCanvasBrush" Color="#FCFAF6" />
+                    <SolidColorBrush x:Key="UninstallFooterBrush" Color="#F3F0EA" />
+                    <SolidColorBrush x:Key="UninstallCardBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="UninstallCardBorderBrush" Color="#E4E2DA" />
+                    <SolidColorBrush x:Key="UninstallDividerBrush" Color="#ECEAE4" />
+                    <SolidColorBrush x:Key="UninstallRowHoverBrush" Color="#F7F5F0" />
+                    <SolidColorBrush x:Key="UninstallTextBrush" Color="#1E1F1B" />
+                    <SolidColorBrush x:Key="UninstallSecondaryBrush" Color="#5E6158" />
+                    <SolidColorBrush x:Key="UninstallMutedBrush" Color="#8F9288" />
+                    <SolidColorBrush x:Key="UninstallDangerBrush" Color="#C63B32" />
+                    <SolidColorBrush x:Key="UninstallDangerSoftBrush" Color="#1AC63B32" />
+                    <SolidColorBrush x:Key="UninstallDangerBorderBrush" Color="#38C63B32" />
+                    <SolidColorBrush x:Key="UninstallStrongBgBrush" Color="#1A287046" />
+                    <SolidColorBrush x:Key="UninstallStrongFgBrush" Color="#24663F" />
+                    <SolidColorBrush x:Key="UninstallSoftTagBgBrush" Color="#EFEEE8" />
+                    <SolidColorBrush x:Key="UninstallSoftTagFgBrush" Color="#6B6E64" />
+                    <SolidColorBrush x:Key="UninstallSegBgBrush" Color="#E9E6DE" />
+                    <SolidColorBrush x:Key="UninstallSegActiveBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="UninstallSecBtnBgBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="UninstallSecBtnBorderBrush" Color="#DCDAD2" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="UninstallCanvasBrush" Color="#1D2027" />
+                    <SolidColorBrush x:Key="UninstallFooterBrush" Color="#16181E" />
+                    <SolidColorBrush x:Key="UninstallCardBrush" Color="#232730" />
+                    <SolidColorBrush x:Key="UninstallCardBorderBrush" Color="#323744" />
+                    <SolidColorBrush x:Key="UninstallDividerBrush" Color="#2A2E37" />
+                    <SolidColorBrush x:Key="UninstallRowHoverBrush" Color="#292E39" />
+                    <SolidColorBrush x:Key="UninstallTextBrush" Color="#F0F1F5" />
+                    <SolidColorBrush x:Key="UninstallSecondaryBrush" Color="#A6A9B2" />
+                    <SolidColorBrush x:Key="UninstallMutedBrush" Color="#747884" />
+                    <SolidColorBrush x:Key="UninstallDangerBrush" Color="#D14C44" />
+                    <SolidColorBrush x:Key="UninstallDangerSoftBrush" Color="#29D14C44" />
+                    <SolidColorBrush x:Key="UninstallDangerBorderBrush" Color="#4DD14C44" />
+                    <SolidColorBrush x:Key="UninstallStrongBgBrush" Color="#2464C49B" />
+                    <SolidColorBrush x:Key="UninstallStrongFgBrush" Color="#7FD4AE" />
+                    <SolidColorBrush x:Key="UninstallSoftTagBgBrush" Color="#2D323E" />
+                    <SolidColorBrush x:Key="UninstallSoftTagFgBrush" Color="#9AA0AD" />
+                    <SolidColorBrush x:Key="UninstallSegBgBrush" Color="#14171D" />
+                    <SolidColorBrush x:Key="UninstallSegActiveBrush" Color="#2C313D" />
+                    <SolidColorBrush x:Key="UninstallSecBtnBgBrush" Color="#272B34" />
+                    <SolidColorBrush x:Key="UninstallSecBtnBorderBrush" Color="#393F4C" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <Style x:Key="ResidueItemStyle" TargetType="ListViewItem">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="MinHeight" Value="52" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                <Setter Property="Background" Value="Transparent" />
+            </Style>
+
+            <DataTemplate x:Key="DialogResidueTemplate" x:DataType="local:DialogResidueRow">
+                <Border BorderBrush="{ThemeResource UninstallDividerBrush}" BorderThickness="0,0,0,1" Padding="4,9,12,9" ToolTipService.ToolTip="{x:Bind FullPath}">
+                    <Grid RowSpacing="3">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{x:Bind Headline}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{ThemeResource UninstallTextBrush}" />
+                            <Border Grid.Column="1" Padding="6,1" CornerRadius="5" VerticalAlignment="Center" Visibility="{x:Bind StrongVisibility}" Background="{ThemeResource UninstallStrongBgBrush}">
+                                <TextBlock Text="{x:Bind ConfidenceLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource UninstallStrongFgBrush}" />
+                            </Border>
+                            <Border Grid.Column="1" Padding="6,1" CornerRadius="5" VerticalAlignment="Center" Visibility="{x:Bind NormalVisibility}" Background="{ThemeResource UninstallSoftTagBgBrush}">
+                                <TextBlock Text="{x:Bind ConfidenceLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource UninstallSoftTagFgBrush}" />
+                            </Border>
+                        </Grid>
+                        <TextBlock Grid.Row="1" Text="{x:Bind CompactPath}" FontSize="11" FontFamily="Consolas" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource UninstallMutedBrush}" />
+                    </Grid>
+                </Border>
+            </DataTemplate>
+        </ResourceDictionary>
     </UserControl.Resources>
-    <Grid x:Name="Layout" Width="480" Background="{ThemeResource WorkspaceDialogBrush}" CornerRadius="12">
+
+    <Grid x:Name="Layout" Width="520" Background="{ThemeResource UninstallCanvasBrush}" CornerRadius="14">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Padding="22,20,22,18" Spacing="14">
-                <Grid ColumnSpacing="12">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="44" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <Grid Width="44" Height="44" VerticalAlignment="Top">
-                        <Border Background="{ThemeResource SystemFillColorCriticalBrush}" Opacity="0.12" CornerRadius="22" />
-                        <FontIcon Glyph="&#xE783;" FontSize="21" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
-                    </Grid>
+                <!-- 1. Header -->
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="38" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="38" Height="38" VerticalAlignment="Top" Margin="0,2,0,0" CornerRadius="10"
+                            Background="{ThemeResource UninstallDangerSoftBrush}" BorderBrush="{ThemeResource UninstallDangerBorderBrush}" BorderThickness="1">
+                        <FontIcon Glyph="&#xE74D;" FontSize="17" Foreground="{ThemeResource UninstallDangerBrush}" />
+                    </Border>
                     <StackPanel Grid.Column="1" Spacing="4">
-                        <TextBlock x:Name="Heading" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceTextBrush}" AutomationProperties.HeadingLevel="Level1" />
-                        <TextBlock x:Name="Explanation" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                        <TextBlock x:Name="Heading" FontSize="16.5" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource UninstallTextBrush}" AutomationProperties.HeadingLevel="Level1" />
+                        <TextBlock x:Name="Explanation" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource UninstallSecondaryBrush}" />
                     </StackPanel>
                 </Grid>
 
-                <Border Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}"
-                        BorderThickness="1" CornerRadius="9" Padding="12">
-                    <Grid ColumnSpacing="12" RowSpacing="5">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <TextBlock Text="软件名称" Style="{StaticResource WorkspaceCaptionStyle}" />
-                        <TextBlock x:Name="SoftwareName" Grid.Column="1" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceTextBrush}" />
-                        <TextBlock Grid.Row="1" Text="发布者" Style="{StaticResource WorkspaceCaptionStyle}" />
-                        <TextBlock x:Name="Publisher" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceTextBrush}" />
-                        <TextBlock Grid.Row="2" Text="卸载方式" Style="{StaticResource WorkspaceCaptionStyle}" />
-                        <TextBlock x:Name="MethodAndSize" Grid.Row="2" Grid.Column="1" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceTextBrush}" />
-                        <TextBlock x:Name="InstallPathLabel" Grid.Row="3" Text="安装目录" Style="{StaticResource WorkspaceCaptionStyle}" Visibility="Collapsed" />
-                        <TextBlock x:Name="InstallPathValue" Grid.Row="3" Grid.Column="1" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource WorkspaceTextBrush}" Visibility="Collapsed" />
-                        <TextBlock x:Name="RegistrationLabel" Grid.Row="4" Text="卸载登记" Style="{StaticResource WorkspaceCaptionStyle}" Visibility="Collapsed" />
-                        <TextBlock x:Name="RegistrationValue" Grid.Row="4" Grid.Column="1" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="12" Foreground="{ThemeResource WorkspaceSecondaryBrush}" Visibility="Collapsed" />
-                    </Grid>
+                <!-- 2. Core Target Disclosure Card -->
+                <Border x:Name="TargetCard" CornerRadius="10" Background="{ThemeResource UninstallCardBrush}" BorderBrush="{ThemeResource UninstallCardBorderBrush}" BorderThickness="1">
+                    <StackPanel>
+                        <Button x:Name="DetailsToggle" Click="DetailsToggle_Click" Background="Transparent" BorderThickness="0" Padding="12,10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="9">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="24" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Width="24" Height="24" CornerRadius="6" Background="{ThemeResource UninstallSoftTagBgBrush}" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8B7;" FontSize="12" Foreground="{ThemeResource UninstallSecondaryBrush}" />
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TargetSummaryTitle" Text="主体安装目录与卸载登记" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource UninstallTextBrush}" />
+                                    <TextBlock x:Name="TargetSummarySub" FontSize="11" FontFamily="Consolas" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource UninstallMutedBrush}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DetailsToggleLabel" Text="展开详情" FontSize="11.5" Foreground="{ThemeResource UninstallMutedBrush}" />
+                                    <FontIcon x:Name="DetailsChevron" Glyph="&#xE70D;" FontSize="10" Foreground="{ThemeResource UninstallMutedBrush}" />
+                                </StackPanel>
+                            </Grid>
+                        </Button>
+                        <Border x:Name="DetailsBody" Visibility="Collapsed" Background="{ThemeResource UninstallFooterBrush}" BorderBrush="{ThemeResource UninstallDividerBrush}" BorderThickness="0,1,0,0" Padding="12,10,12,11">
+                            <TextBlock x:Name="TargetDetails" FontSize="11" FontFamily="Consolas" TextWrapping="Wrap" IsTextSelectionEnabled="True" LineHeight="17" Foreground="{ThemeResource UninstallSecondaryBrush}" />
+                        </Border>
+                    </StackPanel>
                 </Border>
 
-                <Grid x:Name="DirectMethodRow" Visibility="Collapsed" ColumnSpacing="12">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <TextBlock Text="文件处理方式" Style="{StaticResource WorkspaceCaptionStyle}" VerticalAlignment="Center" />
-                    <ComboBox x:Name="DirectMethodBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DirectMethodBox_SelectionChanged" AutomationProperties.Name="文件处理方式">
-                        <ComboBoxItem Content="移入回收站（可恢复）" />
-                        <ComboBoxItem Content="永久删除（不可恢复）" />
-                    </ComboBox>
-                </Grid>
-
+                <!-- 3. Residual Items Unified White Card -->
                 <StackPanel x:Name="DirectResiduesSection" Visibility="Collapsed" Spacing="6">
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <TextBlock x:Name="DirectResiduesHeader" Text="可选关联残留" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceTextBrush}" VerticalAlignment="Center" />
-                        <TextBlock Text="默认不勾选，按需选择" Style="{StaticResource WorkspaceCaptionStyle}" FontSize="11.5" VerticalAlignment="Center" />
+                    <Grid Padding="2,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="随卸载清理的关联项" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource UninstallSecondaryBrush}" />
+                        <Border Grid.Column="1" Margin="6,0,0,0" Padding="7,1" CornerRadius="9" Background="{ThemeResource UninstallSoftTagBgBrush}" VerticalAlignment="Center">
+                            <TextBlock x:Name="ResidueCountPill" FontSize="10.5" Foreground="{ThemeResource UninstallMutedBrush}" />
+                        </Border>
+                        <Button Grid.Column="3" x:Name="ToggleAllResidues" Content="取消全选" Click="ToggleAllResidues_Click" Background="Transparent" BorderThickness="0" Padding="6,2" MinHeight="22" FontSize="11.5" Foreground="{ThemeResource UninstallMutedBrush}" />
                     </Grid>
-                    <Border Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="4">
-                        <ListView x:Name="DirectResiduesList" MaxHeight="168" SelectionMode="Multiple"
+                    <Border CornerRadius="10" Background="{ThemeResource UninstallCardBrush}" BorderBrush="{ThemeResource UninstallCardBorderBrush}" BorderThickness="1">
+                        <ListView x:Name="DirectResiduesList" MaxHeight="208" SelectionMode="Multiple"
+                                  SelectionChanged="DirectResiduesList_SelectionChanged"
+                                  ItemContainerStyle="{StaticResource ResidueItemStyle}"
                                   ItemTemplate="{StaticResource DialogResidueTemplate}"
-                                  AutomationProperties.Name="可选关联残留" />
+                                  AutomationProperties.Name="随卸载清理的项目" />
                     </Border>
                 </StackPanel>
-
-                <ScrollViewer x:Name="DirectTargets" Visibility="Collapsed" MaxHeight="156" VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="卸载目标">
-                    <TextBlock x:Name="DirectPaths" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource WorkspaceTextBrush}" />
-                </ScrollViewer>
             </StackPanel>
         </ScrollViewer>
-        <Border x:Name="UninstallFooter" Grid.Row="1" Background="Transparent" BorderBrush="{ThemeResource WorkspaceBorderBrush}"
-                BorderThickness="0,1,0,0" Padding="22,12">
-            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                <Button x:Name="CancelUninstall" Content="取消" MinWidth="72" Style="{StaticResource WorkspaceToolbarButtonStyle}" />
-                <Button x:Name="ConfirmUninstall" Style="{StaticResource WorkspacePrimaryActionStyle}">
-                    <Button.Resources>
-                        <SolidColorBrush x:Key="AccentButtonBackground" Color="#C9372C" />
-                        <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#B63026" />
-                        <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#A92A21" />
-                        <SolidColorBrush x:Key="AccentButtonForeground" Color="White" />
-                        <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="White" />
-                        <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="White" />
-                    </Button.Resources>
-                </Button>
-            </StackPanel>
+
+        <!-- 4. Footer: Segmented Delete Mode + Action Buttons -->
+        <Border x:Name="UninstallFooter" Grid.Row="1" Background="{ThemeResource UninstallFooterBrush}" BorderBrush="{ThemeResource UninstallDividerBrush}" BorderThickness="0,1,0,0" Padding="18,12">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Compact Segmented Delete Method Switch -->
+                <Border x:Name="DirectMethodSegment" Visibility="Collapsed" CornerRadius="8" Padding="3" Background="{ThemeResource UninstallSegBgBrush}" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button x:Name="RecycleModeBtn" Content="移入回收站" Click="RecycleModeBtn_Click" BorderThickness="0" CornerRadius="6" Padding="10,4" MinHeight="26" FontSize="11.5" />
+                        <Button x:Name="PermanentModeBtn" Content="永久删除" Click="PermanentModeBtn_Click" BorderThickness="0" CornerRadius="6" Padding="10,4" MinHeight="26" FontSize="11.5" />
+                    </StackPanel>
+                </Border>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button x:Name="CancelUninstall" Content="取消" MinWidth="72" Height="32" CornerRadius="7" FontSize="12.5"
+                            Background="{ThemeResource UninstallSecBtnBgBrush}" BorderBrush="{ThemeResource UninstallSecBtnBorderBrush}" BorderThickness="1"
+                            Foreground="{ThemeResource UninstallTextBrush}" />
+                    <Button x:Name="ConfirmUninstall" MinWidth="96" Height="32" CornerRadius="7" FontSize="12.5" FontWeight="SemiBold" Style="{StaticResource WorkspacePrimaryActionStyle}">
+                        <Button.Resources>
+                            <SolidColorBrush x:Key="AccentButtonBackground" Color="#C63B32" />
+                            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#B33229" />
+                            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#A32B23" />
+                            <SolidColorBrush x:Key="AccentButtonForeground" Color="White" />
+                            <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="White" />
+                            <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="White" />
+                        </Button.Resources>
+                    </Button>
+                </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </UserControl>

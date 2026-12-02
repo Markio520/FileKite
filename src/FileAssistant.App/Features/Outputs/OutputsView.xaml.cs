@@ -50,5 +50,6 @@ public sealed partial class OutputsView : UserControl
     private void ConvertAll_Click(object sender, RoutedEventArgs e) { if (ViewModel.VisibleOutputFiles.Count > 0) FilesForConversionRequested?.Invoke(this, new(ViewModel.VisibleOutputFiles)); }
     private void CopyAll_Click(object sender, RoutedEventArgs e) { if (ViewModel.VisibleOutputFiles.Count > 0) FilesForCopyRequested?.Invoke(this, new(ViewModel.VisibleOutputFiles)); }
     private void RenameAll_Click(object sender, RoutedEventArgs e) { if (ViewModel.VisibleOutputFiles.Count > 0) FilesForNamingRequested?.Invoke(this, new(ViewModel.VisibleOutputFiles)); }
+    private void CopyPath_Click(object sender, RoutedEventArgs e) => WorkspaceMotion.FlashCopied(sender as Button);
     private void ClearSelection_Click(object sender, RoutedEventArgs e) => Files.SelectedItems.Clear();
 }

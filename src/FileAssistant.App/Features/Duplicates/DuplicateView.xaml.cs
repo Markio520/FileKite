@@ -47,6 +47,8 @@ public sealed partial class DuplicateView : UserControl
     private bool active, recycling;
     private int navigation;
 
+    private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
+
     public DuplicateView()
     {
         InitializeComponent();
@@ -54,22 +56,9 @@ public sealed partial class DuplicateView : UserControl
         filterTimer.Interval = TimeSpan.FromMilliseconds(120);
         filterTimer.IsRepeating = false;
         filterTimer.Tick += (_, _) => { if (active && operation is null && HasResults) ApplyFiltersAndShowPage(0); };
-        Mode.ItemsSource = new[] { new SelectionOption(0, "精确重复文件") };
-        KeepRule.ItemsSource = new[]
-        {
-            new SelectionOption(0, "智能保留原件"),
-            new SelectionOption(1, "最新修改"),
-            new SelectionOption(2, "最早创建"),
-            new SelectionOption(3, "最短路径"),
-            new SelectionOption(4, "目录优先")
-        };
-        SortMenu.ItemsSource = new[]
-        {
-            new SelectionOption(0, "可释放空间 ↓"),
-            new SelectionOption(1, "副本数量 ↓"),
-            new SelectionOption(2, "单份大小 ↓"),
-            new SelectionOption(3, "文件名称 A-Z")
-        };
+        ApplyLanguage();
+        Loaded += (_, _) => { App.Preferences.Changed += OnLanguageChanged; ApplyLanguage(); };
+        Unloaded += (_, _) => App.Preferences.Changed -= OnLanguageChanged;
 
         Similarity.ValueChanged += (_, _) =>
         {
@@ -88,6 +77,53 @@ public sealed partial class DuplicateView : UserControl
             RebuildLeftScopeNav();
             UpdateScopeDisplays();
         };
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(ApplyLanguage);
+
+    private void ApplyLanguage()
+    {
+        var savedKeep = KeepRule.SelectedValue;
+        var savedSort = SortMenu.SelectedValue;
+        Mode.ItemsSource = new[] { new SelectionOption(0, T("精确重复文件", "Exact duplicates")) };
+        KeepRule.ItemsSource = new[]
+        {
+            new SelectionOption(0, T("智能保留原件", "Smart keep original")),
+            new SelectionOption(1, T("最新修改", "Newest modified")),
+            new SelectionOption(2, T("最早创建", "Oldest created")),
+            new SelectionOption(3, T("最短路径", "Shortest path")),
+            new SelectionOption(4, T("目录优先", "Priority folder"))
+        };
+        SortMenu.ItemsSource = new[]
+        {
+            new SelectionOption(0, T("可释放空间 ↓", "Reclaimable ↓")),
+            new SelectionOption(1, T("副本数量 ↓", "Copies ↓")),
+            new SelectionOption(2, T("单份大小 ↓", "File size ↓")),
+            new SelectionOption(3, T("文件名称 A-Z", "Name A–Z"))
+        };
+        KeepRule.SelectedValue = savedKeep >= 0 ? savedKeep : 0;
+        SortMenu.SelectedValue = savedSort >= 0 ? savedSort : 0;
+        SearchFilterBox.PlaceholderText = T("输入目录路径，或扫描后筛选文件名...", "Enter a folder path, or filter results after scan...");
+        ChangeScopeButton.Content = T("更改范围", "Change scope");
+        LeftPaneTitle.Text = HasResults ? T("分类与位置", "Categories & folders") : T("扫描范围", "Scan scope");
+        RightPaneTitle.Text = HasResults ? T("副本对比与清理", "Compare & clean") : T("查重规则", "Scan rules");
+        UpdateColumnHeaders();
+        RebuildLeftScopeNav();
+        if (HasResults)
+        {
+            RebuildLeftFilterNav();
+            UpdateResultSummary();
+            UpdateHero();
+        }
+        else if (operation is null)
+        {
+            UpdateScopeDisplays();
+            EmptyTitle.Text = T("拖入文件夹或磁盘，开始文件查重", "Drop folders or drives to find duplicates");
+            EmptySubtitle.Text = T("复用本机共享索引，纯本地校验文件内容与相似图片，不上传也不改动原件", "Uses the local shared index to verify file contents offline without modifying originals.");
+            EmptyScanButton.Content = T("开始查重", "Start scan");
+            StatusText.Text = T("仅移入回收站 · 可保留原件或回收整组", "Recycle Bin only · Keep originals or clean whole groups");
+        }
+        UpdateFooterSummary();
     }
 
     private bool HasResults => review.Length > 0 && ReceiptStage.Visibility != Visibility.Visible;
@@ -133,6 +169,20 @@ public sealed partial class DuplicateView : UserControl
             RebuildLeftScopeNav();
             if (HasResults) ShowPage(groupPage);
         }
+    }
+
+    internal bool HasAnalysisResults => groups.Count > 0 || review.Length > 0 || operation is not null;
+
+    internal async Task<bool> ReleaseAnalysisAsync()
+    {
+        if (recycling) return false;
+        bool hadData = groups.Count > 0 || review.Length > 0 || operation is not null || thumbnails.Count > 0;
+        ++navigation;
+        operation?.Cancel();
+        await running;
+        ResetToEmpty(preserveScope: true);
+        scanner.TrimDriveCache();
+        return hadData;
     }
 
     internal async Task StopAsync()
@@ -211,7 +261,7 @@ public sealed partial class DuplicateView : UserControl
         }
         if (scope is not null && (!Path.IsPathFullyQualified(scope) || !Directory.Exists(scope)))
         {
-            StatusText.Text = "请先在左侧选择磁盘/目录，或拖入文件夹后再开始查重。";
+            StatusText.Text = T("请先在左侧选择磁盘/目录，或拖入文件夹后再开始查重。", "Select a drive/folder on the left or drop a folder to start scanning.");
             return;
         }
         ResetToEmpty(preserveScope: true);
@@ -219,8 +269,8 @@ public sealed partial class DuplicateView : UserControl
         int threshold = (int)Similarity.Value;
         running = RunAsync(async token =>
         {
-            StatusText.Text = "正在从共享索引筛选候选文件…";
-            EmptyTitle.Text = "正在筛选候选文件…";
+            StatusText.Text = T("正在从共享索引筛选候选文件…", "Finding duplicate candidates from the local index…");
+            EmptyTitle.Text = T("正在筛选候选文件…", "Finding candidates…");
             Progress.IsIndeterminate = true;
             var (protection, skipScope) = await Task.Run(() =>
             {
@@ -229,8 +279,8 @@ public sealed partial class DuplicateView : UserControl
             }, token);
             if (skipScope)
             {
-                EmptyTitle.Text = "已跳过受保护位置";
-                StatusText.Text = "此位置由 Windows 或软件管理，已跳过。";
+                EmptyTitle.Text = T("已跳过受保护位置", "Protected location skipped");
+                StatusText.Text = T("此位置由 Windows 或软件管理，已跳过。", "This location is managed by Windows or an installed app and was skipped.");
                 return;
             }
             bool includeSmall = IncludeSmall.IsChecked == true || referenceFile != null;
@@ -242,9 +292,11 @@ public sealed partial class DuplicateView : UserControl
                 Progress.IsIndeterminate = false;
                 Progress.Maximum = Math.Max(1, p.Total);
                 Progress.Value = p.Done;
-                EmptyTitle.Text = p.Stage == "SHA-256" ? "正在校验文件内容…" : p.Stage;
+                EmptyTitle.Text = p.Stage == "SHA-256" ? T("正在校验文件内容…", "Verifying file contents…") : p.Stage;
                 StatusText.Text = p.GroupBytes > 0
-                    ? $"SHA-256 · 本组 {FileDisplay.Size(p.GroupBytesRead)} / {FileDisplay.Size(p.GroupBytes)} · 已处理 {p.Done:N0} / {p.Total:N0} 项"
+                    ? T(
+                        $"SHA-256 · 本组 {FileDisplay.Size(p.GroupBytesRead)} / {FileDisplay.Size(p.GroupBytes)} · 已处理 {p.Done:N0} / {p.Total:N0} 项",
+                        $"SHA-256 · Group {FileDisplay.Size(p.GroupBytesRead)} / {FileDisplay.Size(p.GroupBytes)} · {p.Done:N0} / {p.Total:N0}")
                     : $"{p.Stage}  {p.Done:N0} / {p.Total:N0}";
             });
             var rule = (OriginalRule)KeepRule.SelectedValue;
@@ -265,12 +317,12 @@ public sealed partial class DuplicateView : UserControl
             selectedLocationRoot = null;
             queryText = "";
             SearchFilterBox.Text = "";
-            SearchFilterBox.PlaceholderText = "筛选重复文件名或路径...";
+            SearchFilterBox.PlaceholderText = T("筛选重复文件名或路径...", "Filter duplicate file names or paths...");
             ShowResultsStage();
             if (report.Skipped > 0)
                 StatusText.Text = mode == DuplicateMode.SimilarImages
-                    ? $"已跳过 {report.Skipped:N0} 张无法读取、格式不支持或已变化的图片。"
-                    : $"有 {report.Skipped:N0} 项无法访问或已变化，已安全跳过。";
+                    ? T($"已跳过 {report.Skipped:N0} 张无法读取、格式不支持或已变化的图片。", $"Skipped {report.Skipped:N0} unreadable, unsupported, or changed images.")
+                    : T($"有 {report.Skipped:N0} 项无法访问或已变化，已安全跳过。", $"Safely skipped {report.Skipped:N0} inaccessible or changed items.");
         });
     }
 
@@ -282,13 +334,13 @@ public sealed partial class DuplicateView : UserControl
         try { await run(source.Token); }
         catch (OperationCanceledException) when (source.IsCancellationRequested)
         {
-            StatusText.Text = "已取消扫描";
-            if (EmptyStage.Visibility == Visibility.Visible) EmptyTitle.Text = "扫描已取消，可重新开始";
+            StatusText.Text = T("已取消扫描", "Scan cancelled");
+            if (EmptyStage.Visibility == Visibility.Visible) EmptyTitle.Text = T("扫描已取消，可重新开始", "Scan cancelled — ready to retry");
         }
         catch (Exception error)
         {
             StatusText.Text = error.Message;
-            if (EmptyStage.Visibility == Visibility.Visible) EmptyTitle.Text = "操作未完成";
+            if (EmptyStage.Visibility == Visibility.Visible) EmptyTitle.Text = T("操作未完成", "Operation incomplete");
             App.ReportFailure(error);
         }
         finally
@@ -300,9 +352,25 @@ public sealed partial class DuplicateView : UserControl
         }
     }
 
+    private bool dupHashRunning;
     private void SetBusyChrome(bool busy)
     {
         Progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        EmptyIdleIcon.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        DupHashScanner.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (dupHashRunning != busy)
+        {
+            dupHashRunning = busy;
+            if (busy)
+            {
+                WorkspaceMotion.PlayFadeScaleSettle(DupHashScanner, 200);
+                WorkspaceMotion.PlayStageEntrance(Progress, 1);
+            }
+            if (Resources["DupHashScanStoryboard"] is Microsoft.UI.Xaml.Media.Animation.Storyboard board)
+            {
+                if (busy && Controls.WorkspaceMotion.Enabled) board.Begin(); else board.Stop();
+            }
+        }
         Mode.IsEnabled = !busy && referenceFile is null;
         Similarity.IsEnabled = !busy;
         BrowseButton.IsEnabled = !busy;
@@ -313,7 +381,7 @@ public sealed partial class DuplicateView : UserControl
         ResultList.IsEnabled = GalleryStage.IsEnabled = !busy;
         if (busy)
         {
-            PrimaryActionButton.Content = "取消";
+            PrimaryActionButton.Content = T("取消", "Cancel");
             PrimaryActionButton.IsEnabled = true;
         }
         else
@@ -347,18 +415,18 @@ public sealed partial class DuplicateView : UserControl
         GroupPager.Visibility = Visibility.Collapsed;
         ChangeScopeButton.Visibility = Visibility.Collapsed;
 
-        LeftPaneTitle.Text = "扫描范围";
+        LeftPaneTitle.Text = T("扫描范围", "Scan scope");
         LeftScopePanel.Visibility = Visibility.Visible;
         LeftFilterPanel.Visibility = Visibility.Collapsed;
 
-        RightPaneTitle.Text = "查重规则";
+        RightPaneTitle.Text = T("查重规则", "Scan rules");
         ScopeInfoCard.Visibility = Visibility.Visible;
         InspectorPanel.Visibility = Visibility.Collapsed;
 
-        SearchFilterBox.PlaceholderText = "输入目录路径（如 D:\\项目），或左侧快捷选择...";
+        SearchFilterBox.PlaceholderText = T("输入目录路径（如 D:\\项目），或左侧快捷选择...", "Enter a folder path (e.g. D:\\Projects) or pick on the left...");
         if (SearchFilterBox.Text != scopePath) SearchFilterBox.Text = scopePath;
-        EmptyTitle.Text = "拖入文件夹或磁盘，开始文件查重";
-        StatusText.Text = "仅移入回收站 · 可保留原件或回收整组";
+        EmptyTitle.Text = T("拖入文件夹或磁盘，开始文件查重", "Drop folders or drives to find duplicates");
+        StatusText.Text = T("仅移入回收站 · 可保留原件或回收整组", "Recycle Bin only · Keep originals or clean whole groups");
         UpdateScopeDisplays();
         UpdateFooterSummary();
     }
@@ -367,7 +435,7 @@ public sealed partial class DuplicateView : UserControl
     {
         if (operation is not null || !FileInputSources.CanRead(e.DataView)) return;
         e.AcceptedOperation = DataPackageOperation.Copy;
-        e.DragUIOverride.Caption = "设为查重范围";
+        e.DragUIOverride.Caption = T("设为查重范围", "Set as scan scope");
         e.DragUIOverride.IsCaptionVisible = true;
         e.Handled = true;
     }
@@ -481,9 +549,21 @@ public sealed partial class DuplicateView : UserControl
     private void ToggleCompare()
     {
         if (selectedGroup is null) return;
-        Expanded.Visibility = Expanded.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-        RenderPair();
-        (Expanded.Visibility == Visibility.Visible ? CloseExpanded : PrimaryActionButton).Focus(FocusState.Programmatic);
+        bool opening = Expanded.Visibility != Visibility.Visible;
+        Expanded.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+        if (opening)
+        {
+            WorkspaceMotion.PlayFadeScaleSettle(Expanded, 190);
+            RenderPair();
+        }
+        else
+        {
+            pairLifetime?.Cancel();
+            LargePair.Children.Clear();
+            LargePair.RowDefinitions.Clear();
+            LargePair.ColumnDefinitions.Clear();
+        }
+        (opening ? CloseExpanded : PrimaryActionButton).Focus(FocusState.Programmatic);
     }
 
     private void PageKey(object sender, KeyRoutedEventArgs e)
@@ -516,47 +596,176 @@ public sealed partial class DuplicateView : UserControl
     {
         pairLifetime?.Cancel();
         LargePair.Children.Clear();
+        LargePair.RowDefinitions.Clear();
+        LargePair.ColumnDefinitions.Clear();
         if (!active || selectedGroup is null || Expanded.Visibility != Visibility.Visible) return;
-        var original = selectedGroup.Review.Original;
-        var other = CopiesList.SelectedItems.OfType<DuplicateCopyRow>().FirstOrDefault(row => row.File != original)?.File
-            ?? selectedGroup.Group.Files.FirstOrDefault(f => !ReferenceEquals(f, original)) ?? original;
+
+        var group = selectedGroup;
+        var copies = selectedCopies.Length > 0 ? selectedCopies : group.CreateCopies();
+        // Order keeper first so the reference original is always top-left.
+        var ordered = copies.OrderByDescending(c => c.IsKeeper).ToArray();
+        int count = ordered.Length;
+        if (count == 0) return;
+
+        ExpandedTitle.Text = T(
+            $"全屏对比 · {group.Name}（共 {count:N0} 份）",
+            $"Compare all · {group.Name} ({count:N0} copies)");
+        ExpandedSubtitle.Text = T(
+            $"单份 {group.SingleSizeText} · 可释放 {group.ReclaimText} · 点击任意卡片徽章可切换保留原件",
+            $"{group.SingleSizeText} each · Reclaim {group.ReclaimText} · Click any card badge to switch original");
+        ExpandedCleanBtn.Content = group.Review.KeepsOriginal
+            ? T("清理本组副本…", "Clean group copies…")
+            : T("回收整组…", "Recycle group…");
+
+        int columns = count switch
+        {
+            <= 2 => Math.Max(1, count),
+            <= 4 => 2,
+            <= 6 => ActualWidth >= 920 ? 3 : 2,
+            _ => ActualWidth >= 1240 ? 4 : ActualWidth >= 860 ? 3 : 2
+        };
+        int rows = (count + columns - 1) / columns;
+        for (int c = 0; c < columns; c++)
+            LargePair.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int r = 0; r < rows; r++)
+            LargePair.RowDefinitions.Add(new RowDefinition { Height = count <= 2 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+
+        double frameHeight = count <= 2
+            ? Math.Max(200, ActualHeight - 250)
+            : count <= 4 ? 228 : 184;
+        int decodeEdge = count <= 2 ? 820 : 440;
+
         using var source = CancellationTokenSource.CreateLinkedTokenSource(visuals.Token);
         pairLifetime = source;
+        using var decodeGate = new SemaphoreSlim(3, 3);
         try
         {
-            var a = BuildCompareCardAsync(LargePair, original, "★ 保留原件", 0, source.Token);
-            var b = BuildCompareCardAsync(LargePair, other, "将移入回收站", 1, source.Token);
-            await Task.WhenAll(a, b);
+            var tasks = new List<Task>(count);
+            for (int i = 0; i < count; i++)
+            {
+                int row = i / columns;
+                int col = i % columns;
+                tasks.Add(BuildCompareCardAsync(LargePair, ordered[i], i + 1, row, col, frameHeight, decodeEdge, decodeGate, source.Token));
+            }
+            await Task.WhenAll(tasks);
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested) { }
         finally { if (pairLifetime == source) pairLifetime = null; }
     }
 
-    private async Task BuildCompareCardAsync(Grid into, DuplicateFile file, string label, int column, CancellationToken token)
+    private async Task BuildCompareCardAsync(
+        Grid into,
+        DuplicateCopyRow copyRow,
+        int index,
+        int row,
+        int column,
+        double frameHeight,
+        int decodeEdge,
+        SemaphoreSlim decodeGate,
+        CancellationToken token)
     {
+        var file = copyRow.File;
         Brush Brush(string name) => WorkspaceMaterials.ThemeBrush(ActualTheme, name);
         TextBlock MakeText(string value, bool muted = false) => new()
         {
             Text = value,
-            FontSize = muted ? 11.5 : 13,
+            FontSize = muted ? 11.5 : 12.5,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = Brush(muted ? "WorkspaceSecondaryBrush" : "WorkspaceTextBrush")
         };
 
-        var panel = new StackPanel { Spacing = 6 };
-        Grid.SetColumn(panel, column);
-        into.Children.Add(panel);
-        panel.Children.Add(MakeText(label));
+        var card = new Border
+        {
+            Padding = new Thickness(12),
+            CornerRadius = new CornerRadius(10),
+            Background = Brush("WorkspaceCardBrush"),
+            BorderBrush = Brush(copyRow.IsKeeper ? "WorkspaceSuccessBrush" : "WorkspaceBorderBrush"),
+            BorderThickness = new Thickness(copyRow.IsKeeper ? 1.5 : 1)
+        };
+        Grid.SetRow(card, row);
+        Grid.SetColumn(card, column);
 
-        var image = new Image { Stretch = Stretch.Uniform, Margin = new Thickness(6) };
+        var panel = new StackPanel { Spacing = 7 };
+        card.Child = panel;
+        into.Children.Add(card);
+
+        // Card header: interactive keeper toggle badge + quick reveal & copy path
+        var header = new Grid { ColumnSpacing = 6 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var badgeBtn = new Button
+        {
+            Content = copyRow.IsKeeper ? T("★ 保留原件", "★ Original") : T($"副本 #{index}", $"Copy #{index}"),
+            Background = Brush(copyRow.IsKeeper ? "OpSuccessSoftBrush" : "WorkspaceSubtleBrush"),
+            Foreground = Brush(copyRow.IsKeeper ? "WorkspaceSuccessBrush" : "WorkspaceSecondaryBrush"),
+            Padding = new Thickness(8, 2, 8, 2),
+            CornerRadius = new CornerRadius(10),
+            MinHeight = 22,
+            MinWidth = 0,
+            FontSize = 11.5,
+            FontWeight = copyRow.IsKeeper ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            BorderThickness = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Style = (Style)Application.Current.Resources["WorkspaceToolbarButtonStyle"]
+        };
+        ToolTipService.SetToolTip(badgeBtn, copyRow.IsKeeper ? T("点击取消保留原件", "Click to unmark original") : T("点击设为保留原件", "Click to mark as original"));
+        badgeBtn.Click += (_, _) => ChooseKeeper(copyRow);
+        header.Children.Add(badgeBtn);
+
+        var revealBtn = new Button
+        {
+            Content = new FontIcon { Glyph = "\uED25", FontSize = 12 },
+            Padding = new Thickness(6, 3, 6, 3),
+            MinHeight = 24,
+            MinWidth = 26,
+            Style = (Style)Application.Current.Resources["WorkspaceToolbarButtonStyle"]
+        };
+        ToolTipService.SetToolTip(revealBtn, T("打开所在位置", "Open containing folder"));
+        revealBtn.Click += (_, _) =>
+        {
+            try
+            {
+                new Infrastructure.Windows.WindowsFileInteraction().Reveal(
+                    new Core.Features.Search.SearchFile(file.Path, false, file.Size, DateTimeOffset.FromFileTime(file.Stamp.Modified)));
+            }
+            catch (Exception error) { StatusText.Text = error.Message; }
+        };
+        Grid.SetColumn(revealBtn, 1);
+        header.Children.Add(revealBtn);
+
+        var copyBtn = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE8C8", FontSize = 12 },
+            Padding = new Thickness(6, 3, 6, 3),
+            MinHeight = 24,
+            MinWidth = 26,
+            Style = (Style)Application.Current.Resources["WorkspaceToolbarButtonStyle"]
+        };
+        ToolTipService.SetToolTip(copyBtn, T("复制完整路径", "Copy full path"));
+        copyBtn.Click += (_, _) =>
+        {
+            try
+            {
+                new Infrastructure.Windows.WindowsFileInteraction().CopyText(file.Path);
+                WorkspaceMotion.FlashCopied(copyBtn);
+            }
+            catch (Exception error) { StatusText.Text = error.Message; }
+        };
+        Grid.SetColumn(copyBtn, 2);
+        header.Children.Add(copyBtn);
+        panel.Children.Add(header);
+
+        var image = new Image { Stretch = Stretch.Uniform, Margin = new Thickness(4) };
         var frame = new Border
         {
-            Height = Math.Max(140, ActualHeight - 210),
-            Background = Brush("WorkspaceCardBrush"),
+            Height = frameHeight,
+            Background = Brush("WorkspaceSubtleBrush"),
             BorderBrush = Brush("WorkspaceBorderBrush"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Child = new FontIcon { Glyph = "\uE8A5", FontSize = 44, Foreground = Brush("WorkspaceSecondaryBrush") }
+            CornerRadius = new CornerRadius(7),
+            Child = new FontIcon { Glyph = "\uE8A5", FontSize = 36, Foreground = Brush("WorkspaceSecondaryBrush") }
         };
         panel.Children.Add(frame);
 
@@ -573,7 +782,13 @@ public sealed partial class DuplicateView : UserControl
         ToolTipService.SetToolTip(dir, file.Path);
         panel.Children.Add(dir);
 
-        var art = await DuplicateArtwork.LoadAsync(file.Path, 820, true, token, imageFallback: true);
+        await decodeGate.WaitAsync(token);
+        DuplicateArtwork art;
+        try
+        {
+            art = await DuplicateArtwork.LoadAsync(file.Path, decodeEdge, true, token, imageFallback: true);
+        }
+        finally { decodeGate.Release(); }
         token.ThrowIfCancellationRequested();
         if (art.ContentImage && art.Bitmap is not null)
         {
@@ -586,7 +801,7 @@ public sealed partial class DuplicateView : UserControl
         {
             var excerpt = MakeText(art.Text);
             excerpt.TextWrapping = TextWrapping.Wrap;
-            excerpt.MaxLines = 12;
+            excerpt.MaxLines = 8;
             panel.Children.Add(excerpt);
         }
     }

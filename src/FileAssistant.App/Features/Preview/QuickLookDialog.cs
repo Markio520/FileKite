@@ -66,8 +66,8 @@ internal static class QuickLookDialog
             player = null;
             mediaSource = null;
             activeMediaElement = null;
-            try { p?.Pause(); } catch { }
-            try { el?.SetMediaPlayer(null); } catch { }
+            try { p?.Pause(); } catch (Exception error) { App.LogWarning("QuickLook.MediaPause", error); }
+            try { el?.SetMediaPlayer(null); } catch (Exception error) { App.LogWarning("QuickLook.MediaDetach", error); }
             if (mediaHost is not null)
             {
                 mediaHost.Child = null;
@@ -75,9 +75,9 @@ internal static class QuickLookDialog
             }
             if (p is not null)
             {
-                try { p.Source = null; p.Dispose(); } catch { }
+                try { p.Source = null; p.Dispose(); } catch (Exception error) { App.LogWarning("QuickLook.MediaDispose", error); }
             }
-            try { src?.Dispose(); } catch { }
+            try { src?.Dispose(); } catch (Exception error) { App.LogWarning("QuickLook.MediaSourceDispose", error); }
         }
 
         try

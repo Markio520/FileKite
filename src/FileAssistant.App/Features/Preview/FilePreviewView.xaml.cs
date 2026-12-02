@@ -34,7 +34,20 @@ public sealed partial class FilePreviewView : UserControl
     {
         InitializeComponent();
         Loaded += (_, _) => Refresh();
-        Unloaded += (_, _) => { loading?.Cancel(); PreviewImage.Source = null; };
+        Unloaded += (_, _) => { SetSkeleton(false); loading?.Cancel(); PreviewImage.Source = null; };
+    }
+
+    private bool skeletonRunning;
+    private void SetSkeleton(bool active)
+    {
+        if (PreviewSkeleton is null) return;
+        PreviewSkeleton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        if (skeletonRunning == active) return;
+        skeletonRunning = active;
+        if (Resources["PreviewShimmerStoryboard"] is Microsoft.UI.Xaml.Media.Animation.Storyboard board)
+        {
+            if (active && Controls.WorkspaceMotion.Enabled) board.Begin(); else board.Stop();
+        }
     }
 
     private async void Refresh()
@@ -45,10 +58,11 @@ public sealed partial class FilePreviewView : UserControl
         PreviewImage.Source = null; TextPreview.Text = string.Empty;
         TextViewport.Visibility = StatusPanel.Visibility = Visibility.Collapsed;
         FallbackIcon.Visibility = Visibility.Visible;
-        if (File is null) { PreviewLoading.IsActive = false; PreviewLoading.Visibility = Visibility.Collapsed; return; }
+        if (File is null) { SetSkeleton(false); return; }
         using var cancellation = new CancellationTokenSource();
         loading = cancellation;
-        PreviewLoading.IsActive = true; PreviewLoading.Visibility = Visibility.Visible;
+        FallbackIcon.Visibility = Visibility.Collapsed;
+        SetSkeleton(true);
         try
         {
             var result = await App.FileProcessing.PreviewAsync(File.FullPath, 700, cancellation.Token);
@@ -60,21 +74,31 @@ public sealed partial class FilePreviewView : UserControl
                 var bitmap = new BitmapImage();
                 await bitmap.SetSourceAsync(stream);
                 cancellation.Token.ThrowIfCancellationRequested();
+                SetSkeleton(false);
                 PreviewImage.Source = bitmap; FallbackIcon.Visibility = Visibility.Collapsed;
+                Controls.WorkspaceMotion.PlayFadeScaleSettle(PreviewImage, 180);
             }
             else if (result.Kind == PreviewKind.Text)
-            { TextPreview.Text = result.Text; TextViewport.Visibility = Visibility.Visible; FallbackIcon.Visibility = Visibility.Collapsed; }
+            {
+                SetSkeleton(false);
+                TextPreview.Text = result.Text; TextViewport.Visibility = Visibility.Visible; FallbackIcon.Visibility = Visibility.Collapsed;
+                Controls.WorkspaceMotion.PlayFadeScaleSettle(TextViewport, 180);
+            }
+            else
+            {
+                FallbackIcon.Visibility = Visibility.Visible;
+            }
             if (!string.IsNullOrEmpty(result.Message)) ShowStatus(result.Message);
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is FileProcessingException or IOException)
-        { if (!cancellation.IsCancellationRequested) ShowStatus(error.Message); }
+        { if (!cancellation.IsCancellationRequested) { FallbackIcon.Visibility = Visibility.Visible; ShowStatus(error.Message); } }
         catch (Exception)
-        { if (!cancellation.IsCancellationRequested) ShowStatus("暂时无法显示此预览，可打开原文件查看。"); }
+        { if (!cancellation.IsCancellationRequested) { FallbackIcon.Visibility = Visibility.Visible; ShowStatus("暂时无法显示此预览，可打开原文件查看。"); } }
         finally
         {
             if (ReferenceEquals(loading, cancellation))
-            { loading = null; PreviewLoading.IsActive = false; PreviewLoading.Visibility = Visibility.Collapsed; }
+            { loading = null; SetSkeleton(false); }
         }
     }
     private void ShowStatus(string message) { StatusText.Text = message; StatusPanel.Visibility = Visibility.Visible; }

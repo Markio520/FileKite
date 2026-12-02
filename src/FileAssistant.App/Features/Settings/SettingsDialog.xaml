@@ -12,6 +12,16 @@
                 <StaticResource x:Key="ExpanderHeaderBackground" ResourceKey="WorkspaceCardBrush" />
                 <StaticResource x:Key="ExpanderHeaderBackgroundPointerOver" ResourceKey="WorkspaceSubtleBrush" />
                 <StaticResource x:Key="ExpanderHeaderBorderBrush" ResourceKey="WorkspaceBorderBrush" />
+                <StaticResource x:Key="ExpanderContentBackground" ResourceKey="WorkspaceCardBrush" />
+                <StaticResource x:Key="ExpanderContentBorderBrush" ResourceKey="WorkspaceBorderBrush" />
+                <SolidColorBrush x:Key="ExplorerChipBg" Color="#F4F4EF" />
+                <SolidColorBrush x:Key="ExplorerChipBgHover" Color="#ECECE5" />
+                <SolidColorBrush x:Key="ExplorerChipBgChecked" Color="#14292E25" />
+                <SolidColorBrush x:Key="ExplorerChipBgCheckedHover" Color="#20292E25" />
+                <SolidColorBrush x:Key="ExplorerChipBorder" Color="#E3E3DA" />
+                <SolidColorBrush x:Key="ExplorerChipBorderChecked" Color="#42292E25" />
+                <SolidColorBrush x:Key="SaveBadgeBg" Color="#18287046" />
+                <SolidColorBrush x:Key="SaveBadgeBorder" Color="#33287046" />
                 <SolidColorBrush x:Key="ExpanderChevronBackground" Color="Transparent" />
                 <SolidColorBrush x:Key="ExpanderChevronBackgroundPointerOver" Color="Transparent" />
                 <SolidColorBrush x:Key="ExpanderChevronBackgroundPressed" Color="Transparent" />
@@ -26,6 +36,16 @@
                 <StaticResource x:Key="ExpanderHeaderBackground" ResourceKey="WorkspaceCardBrush" />
                 <StaticResource x:Key="ExpanderHeaderBackgroundPointerOver" ResourceKey="WorkspaceSubtleBrush" />
                 <StaticResource x:Key="ExpanderHeaderBorderBrush" ResourceKey="WorkspaceBorderBrush" />
+                <StaticResource x:Key="ExpanderContentBackground" ResourceKey="WorkspaceCardBrush" />
+                <StaticResource x:Key="ExpanderContentBorderBrush" ResourceKey="WorkspaceBorderBrush" />
+                <SolidColorBrush x:Key="ExplorerChipBg" Color="#191C22" />
+                <SolidColorBrush x:Key="ExplorerChipBgHover" Color="#232730" />
+                <SolidColorBrush x:Key="ExplorerChipBgChecked" Color="#26C24B44" />
+                <SolidColorBrush x:Key="ExplorerChipBgCheckedHover" Color="#36C24B44" />
+                <SolidColorBrush x:Key="ExplorerChipBorder" Color="#2C303A" />
+                <SolidColorBrush x:Key="ExplorerChipBorderChecked" Color="#6EC24B44" />
+                <SolidColorBrush x:Key="SaveBadgeBg" Color="#228CE0AE" />
+                <SolidColorBrush x:Key="SaveBadgeBorder" Color="#448CE0AE" />
                 <SolidColorBrush x:Key="ExpanderChevronBackground" Color="Transparent" />
                 <SolidColorBrush x:Key="ExpanderChevronBackgroundPointerOver" Color="Transparent" />
                 <SolidColorBrush x:Key="ExpanderChevronBackgroundPressed" Color="Transparent" />
@@ -117,6 +137,110 @@
         </Style>
         <Style x:Key="SettingDangerButton" TargetType="Button" BasedOn="{StaticResource SettingButton}">
             <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+        </Style>
+        <Style x:Key="SettingTextLinkButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="22" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Foreground" Value="{ThemeResource WorkspaceSecondaryBrush}" />
+        </Style>
+        <Style x:Key="ExplorerCommandChipStyle" TargetType="CheckBox">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="UseLayoutRounding" Value="True" />
+            <Setter Property="Foreground" Value="{ThemeResource WorkspaceSecondaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="PillRoot" CornerRadius="8" Padding="{TemplateBinding Padding}" BorderThickness="1"
+                                UseLayoutRounding="True"
+                                Background="{ThemeResource ExplorerChipBg}" BorderBrush="{ThemeResource ExplorerChipBorder}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CombinedStates">
+                                    <VisualState x:Name="UncheckedNormal" />
+                                    <VisualState x:Name="UncheckedPointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="PillRoot.Background" Value="{ThemeResource ExplorerChipBgHover}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="UncheckedPressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="PillRoot.Background" Value="{ThemeResource ExplorerChipBgHover}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="UncheckedDisabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="PillRoot.Opacity" Value="0.48" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedNormal">
+                                        <VisualState.Setters>
+                                            <Setter Target="PillRoot.Background" Value="{ThemeResource ExplorerChipBgChecked}" />
+                                            <Setter Target="PillRoot.BorderBrush" Value="{ThemeResource ExplorerChipBorderChecked}" />
+                                            <Setter Target="ContentHost.Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
+                                            <Setter Target="CheckCircle.Background" Value="{ThemeResource WorkspaceAccentBrush}" />
+                                            <Setter Target="CheckCircle.BorderBrush" Value="{ThemeResource WorkspaceAccentBrush}" />
+                                            <Setter Target="CheckGlyph.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="PillRoot.Background" Value="{ThemeResource ExplorerChipBgCheckedHover}" />
+                                            <Setter Target="PillRoot.BorderBrush" Value="{ThemeResource ExplorerChipBorderChecked}" />
+                                            <Setter Target="ContentHost.Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
+                                            <Setter Target="CheckCircle.Background" Value="{ThemeResource WorkspaceAccentBrush}" />
+                                            <Setter Target="CheckCircle.BorderBrush" Value="{ThemeResource WorkspaceAccentBrush}" />
+                                            <Setter Target="CheckGlyph.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="PillRoot.Background" Value="{ThemeResource ExplorerChipBgCheckedHover}" />
+                                            <Setter Target="PillRoot.BorderBrush" Value="{ThemeResource ExplorerChipBorderChecked}" />
+                                            <Setter Target="ContentHost.Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
+                                            <Setter Target="CheckCircle.Background" Value="{ThemeResource WorkspaceAccentBrush}" />
+                                            <Setter Target="CheckCircle.BorderBrush" Value="{ThemeResource WorkspaceAccentBrush}" />
+                                            <Setter Target="CheckGlyph.Opacity" Value="1" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedDisabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="PillRoot.Background" Value="{ThemeResource ExplorerChipBgChecked}" />
+                                            <Setter Target="PillRoot.BorderBrush" Value="{ThemeResource ExplorerChipBorder}" />
+                                            <Setter Target="CheckCircle.Background" Value="{ThemeResource WorkspaceAccentBrush}" />
+                                            <Setter Target="CheckCircle.BorderBrush" Value="{ThemeResource WorkspaceAccentBrush}" />
+                                            <Setter Target="CheckGlyph.Opacity" Value="1" />
+                                            <Setter Target="PillRoot.Opacity" Value="0.48" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ContentPresenter x:Name="ContentHost" Content="{TemplateBinding Content}" VerticalAlignment="Center" HorizontalAlignment="Stretch" />
+                                <Border x:Name="CheckCircle" Grid.Column="1" Width="16" Height="16" CornerRadius="8" BorderThickness="1.2"
+                                        BorderBrush="{ThemeResource WorkspaceBorderBrush}" Background="Transparent" VerticalAlignment="Center" UseLayoutRounding="True">
+                                    <Path x:Name="CheckGlyph" Width="9" Height="7" Stretch="Uniform" Opacity="0"
+                                          Data="M 1,3.8 L 3.4,6.2 L 8.2,1.2"
+                                          Stroke="{ThemeResource WorkspaceOnAccentBrush}" StrokeThickness="1.6"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="SettingPrimaryButton" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
             <Setter Property="Foreground" Value="{ThemeResource WorkspaceOnAccentBrush}" />
@@ -319,7 +443,7 @@
         </ResourceDictionary>
     </ContentDialog.Resources>
 
-    <Grid x:Name="DialogLayout" Width="920" Height="604" Background="{ThemeResource WorkspaceDialogBrush}" CornerRadius="11" PreviewKeyDown="Dialog_PreviewKeyDown">
+    <Grid x:Name="DialogLayout" Width="920" Height="604" UseLayoutRounding="True" Background="{ThemeResource WorkspaceDialogBrush}" CornerRadius="11" PreviewKeyDown="Dialog_PreviewKeyDown">
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="SidebarColumn" Width="208" />
             <ColumnDefinition Width="*" />
@@ -360,8 +484,20 @@
                     <TextBlock x:Name="PageTitle" FontSize="20" FontWeight="Bold" TextWrapping="Wrap"
                                VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2" />
                     <StackPanel x:Name="HeaderActions" Grid.Column="1" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                        <TextBlock x:Name="SaveBadge" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceSuccessBrush}"
-                                   Visibility="Collapsed" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                        <Border x:Name="SaveBadgeHost" Visibility="Collapsed" CornerRadius="10" Padding="8,3"
+                                Background="{ThemeResource SaveBadgeBg}" BorderBrush="{ThemeResource SaveBadgeBorder}" BorderThickness="1"
+                                VerticalAlignment="Center" UseLayoutRounding="True">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <Path x:Name="SaveBadgeCheck" Width="10" Height="8" Stretch="Uniform"
+                                      Data="M 1,4.2 L 3.8,7.0 L 9.2,1.2"
+                                      Stroke="{ThemeResource WorkspaceSuccessBrush}" StrokeThickness="1.6"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      VerticalAlignment="Center" />
+                                <TextBlock x:Name="SaveBadge" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource WorkspaceSuccessBrush}"
+                                           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                            </StackPanel>
+                        </Border>
                         <Button x:Name="CloseSettings" Click="Close_Click" Width="30" Height="30" MinWidth="0" MinHeight="0"
                                 Style="{StaticResource WorkspaceIconButtonStyle}" AutomationProperties.AutomationId="Settings.Close">
                             <FontIcon Glyph="&#xE711;" FontSize="13" />

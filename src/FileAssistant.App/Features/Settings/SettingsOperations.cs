@@ -26,6 +26,7 @@ internal sealed record UpdateCheckResult(bool UpdateAvailable, string Message, s
 internal static class SettingsOperations
 {
     private const string PublicRepository = "Markio520/FileKite";
+    internal const string OfficialQqGroup = "1135467486";
     internal const string RepositoryUrl = "https://github.com/" + PublicRepository;
     internal const string ReleasesUrl = RepositoryUrl + "/releases";
     internal const string IssuesUrl = RepositoryUrl + "/issues";

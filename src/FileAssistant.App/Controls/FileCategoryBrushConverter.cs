@@ -1,4 +1,5 @@
-﻿using Microsoft.UI.Xaml;
+﻿using FileAssistant.App.Resources;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 
@@ -18,7 +19,10 @@ public sealed class FileCategoryBrushConverter : IValueConverter
             5 => "WorkspaceCategoryArchiveBrush",
             _ => "WorkspaceSecondaryBrush"
         };
-        return Application.Current.Resources[key] as Brush ?? new SolidColorBrush();
+        var theme = App.Window?.Content is FrameworkElement root
+            ? root.ActualTheme
+            : (App.Preferences is { } prefs && WorkspaceMaterials.IsActiveLightTheme(prefs.Current) ? ElementTheme.Light : ElementTheme.Dark);
+        return WorkspaceMaterials.ThemeBrush(theme, key);
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language) => 0;

@@ -1,0 +1,189 @@
+<Window x:Class="FileAssistant.App.Features.Locksmith.LocksmithWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:FileAssistant.App.Features.Locksmith" Title="文件占用解锁 · FileKite">
+    <Grid x:Name="Surface" KeyboardAcceleratorPlacementMode="Hidden">
+        <Grid.Background><SolidColorBrush Color="{ThemeResource AppSurfaceColor}"/></Grid.Background>
+        <Grid.Resources>
+          <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="LockDanger" Color="#B83A33"/><SolidColorBrush x:Key="LockDangerSoft" Color="#1AB83A33"/>
+                    <SolidColorBrush x:Key="LockWarn" Color="#A6651A"/><SolidColorBrush x:Key="LockWarnSoft" Color="#1CA6651A"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="LockDanger" Color="#F28B82"/><SolidColorBrush x:Key="LockDangerSoft" Color="#24F28B82"/>
+                    <SolidColorBrush x:Key="LockWarn" Color="#E8B86D"/><SolidColorBrush x:Key="LockWarnSoft" Color="#24E8B86D"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="LockDanger" Color="{ThemeResource SystemColorWindowTextColor}"/><SolidColorBrush x:Key="LockDangerSoft" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="LockWarn" Color="{ThemeResource SystemColorWindowTextColor}"/><SolidColorBrush x:Key="LockWarnSoft" Color="{ThemeResource SystemColorWindowColor}"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <Style x:Key="SmallButton" TargetType="Button"><Setter Property="FontSize" Value="12"/><Setter Property="Padding" Value="10,4"/><Setter Property="MinHeight" Value="28"/><Setter Property="CornerRadius" Value="6"/></Style>
+            <Style x:Key="Hint" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="{ThemeResource WorkspaceSecondaryBrush}"/></Style>
+            <SolidColorBrush x:Key="LockSurfaceSubtle" Color="{ThemeResource AppSubtleColor}"/>
+            <Storyboard x:Key="ScanPulseStoryboard" RepeatBehavior="Forever">
+                <DoubleAnimation Storyboard.TargetName="PulseRing1Transform" Storyboard.TargetProperty="ScaleX" From="0.82" To="1.38" Duration="0:0:2.0"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                <DoubleAnimation Storyboard.TargetName="PulseRing1Transform" Storyboard.TargetProperty="ScaleY" From="0.82" To="1.38" Duration="0:0:2.0"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                <DoubleAnimation Storyboard.TargetName="PulseRing1" Storyboard.TargetProperty="Opacity" From="0.62" To="0" Duration="0:0:2.0"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                <DoubleAnimation Storyboard.TargetName="PulseRing2Transform" Storyboard.TargetProperty="ScaleX" From="0.82" To="1.38" BeginTime="0:0:0.75" Duration="0:0:2.0"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                <DoubleAnimation Storyboard.TargetName="PulseRing2Transform" Storyboard.TargetProperty="ScaleY" From="0.82" To="1.38" BeginTime="0:0:0.75" Duration="0:0:2.0"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                <DoubleAnimation Storyboard.TargetName="PulseRing2" Storyboard.TargetProperty="Opacity" From="0.62" To="0" BeginTime="0:0:0.75" Duration="0:0:2.0"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+            </Storyboard>
+            <Storyboard x:Key="OrbitSpinStoryboard" RepeatBehavior="Forever">
+                <DoubleAnimation Storyboard.TargetName="OrbitRotation" Storyboard.TargetProperty="Angle" From="0" To="360" Duration="0:0:1.05"/>
+            </Storyboard>
+            <Storyboard x:Key="LensDriftStoryboard" RepeatBehavior="Forever">
+                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LensTransform" Storyboard.TargetProperty="TranslateX">
+                    <EasingDoubleKeyFrame KeyTime="0:0:0" Value="0"/>
+                    <EasingDoubleKeyFrame KeyTime="0:0:0.55" Value="2.2"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                    <EasingDoubleKeyFrame KeyTime="0:0:1.1" Value="0"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                    <EasingDoubleKeyFrame KeyTime="0:0:1.65" Value="-2.2"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                    <EasingDoubleKeyFrame KeyTime="0:0:2.2" Value="0"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                </DoubleAnimationUsingKeyFrames>
+                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LensTransform" Storyboard.TargetProperty="TranslateY">
+                    <EasingDoubleKeyFrame KeyTime="0:0:0" Value="0"/>
+                    <EasingDoubleKeyFrame KeyTime="0:0:0.55" Value="-1.8"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                    <EasingDoubleKeyFrame KeyTime="0:0:1.1" Value="-2.6"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                    <EasingDoubleKeyFrame KeyTime="0:0:1.65" Value="-1.0"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                    <EasingDoubleKeyFrame KeyTime="0:0:2.2" Value="0"><EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut"/></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame>
+                </DoubleAnimationUsingKeyFrames>
+                <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LensTransform" Storyboard.TargetProperty="Rotation">
+                    <EasingDoubleKeyFrame KeyTime="0:0:0" Value="0"/>
+                    <EasingDoubleKeyFrame KeyTime="0:0:0.55" Value="6"/>
+                    <EasingDoubleKeyFrame KeyTime="0:0:1.1" Value="0"/>
+                    <EasingDoubleKeyFrame KeyTime="0:0:1.65" Value="-6"/>
+                    <EasingDoubleKeyFrame KeyTime="0:0:2.2" Value="0"/>
+                </DoubleAnimationUsingKeyFrames>
+            </Storyboard>
+            <Storyboard x:Key="ShackleStoryboard" RepeatBehavior="Forever" AutoReverse="True">
+                <DoubleAnimation Storyboard.TargetName="ShackleTransform" Storyboard.TargetProperty="TranslateY" From="0" To="-2.8" Duration="0:0:0.65"><DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                <DoubleAnimation Storyboard.TargetName="ShackleTransform" Storyboard.TargetProperty="Rotation" From="0" To="-13" Duration="0:0:0.65"><DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+            </Storyboard>
+            <Storyboard x:Key="ClearedPopStoryboard">
+                <DoubleAnimation Storyboard.TargetName="StateBadgeTransform" Storyboard.TargetProperty="ScaleX" From="0.74" To="1" Duration="0:0:0.38"><DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.45"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                <DoubleAnimation Storyboard.TargetName="StateBadgeTransform" Storyboard.TargetProperty="ScaleY" From="0.74" To="1" Duration="0:0:0.38"><DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.45"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                <DoubleAnimation Storyboard.TargetName="ClearedCheckPath" Storyboard.TargetProperty="StrokeDashOffset" From="14" To="0" BeginTime="0:0:0.1" Duration="0:0:0.34" EnableDependentAnimation="True"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+            </Storyboard>
+            <Storyboard x:Key="ShimmerBarStoryboard" RepeatBehavior="Forever">
+                <DoubleAnimation Storyboard.TargetName="ActivityBarTransform" Storyboard.TargetProperty="X" From="-190" To="580" Duration="0:0:1.4"><DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+            </Storyboard>
+            <Storyboard x:Key="DotPulseStoryboard" RepeatBehavior="Forever" AutoReverse="True">
+                <DoubleAnimation Storyboard.TargetName="StatusDot" Storyboard.TargetProperty="Opacity" From="1" To="0.3" Duration="0:0:0.6"/>
+                <DoubleAnimation Storyboard.TargetName="PillDot" Storyboard.TargetProperty="Opacity" From="1" To="0.3" Duration="0:0:0.6"/>
+            </Storyboard>
+          </ResourceDictionary>
+        </Grid.Resources>
+        <Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid x:Name="DragTitle" Background="{StaticResource LockSurfaceSubtle}" Padding="14,0" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><Image x:Name="Brand" Width="18" Height="18"/><TextBlock x:Name="WindowHeading" Text="文件占用解锁" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceTextBrush}"/></StackPanel>
+        </Grid>
+        <Grid Grid.Row="1" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource WorkspaceBorderBrush}">
+            <Grid Padding="16,12" ColumnSpacing="12">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel Spacing="2"><TextBlock x:Name="TargetName" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceTextBrush}" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="TargetPath" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis"/></StackPanel>
+                <Border x:Name="Chip" Grid.Column="1" Padding="10,4" CornerRadius="12" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Border x:Name="StatusDot" Width="6" Height="6" CornerRadius="3" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="Status" FontSize="12" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+            <Grid x:Name="ActivityBarTrack" Height="2.5" VerticalAlignment="Bottom" Visibility="Collapsed" IsHitTestVisible="False" Background="{ThemeResource WorkspaceBorderBrush}">
+                <Grid.Clip><RectangleGeometry Rect="0,0,1200,3"/></Grid.Clip>
+                <Border x:Name="ActivityBarThumb" Width="190" Height="2.5" CornerRadius="1.25" HorizontalAlignment="Left">
+                    <Border.RenderTransform><TranslateTransform x:Name="ActivityBarTransform" X="-190"/></Border.RenderTransform>
+                </Border>
+            </Grid>
+        </Grid>
+        <Grid Grid.Row="2" Margin="16,12">
+            <ScrollViewer x:Name="ProcessScroller" VerticalScrollBarVisibility="Auto" Visibility="Collapsed"><ItemsControl x:Name="ProcessList">
+                <ItemsControl.ItemTemplate><DataTemplate x:DataType="local:LocksmithRow">
+                    <Border Padding="12,9" Margin="0,0,0,8" CornerRadius="9" Background="{StaticResource LockSurfaceSubtle}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+                        <Grid ColumnSpacing="9">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <Border Width="32" Height="32" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource WorkspaceBorderBrush}" Background="{ThemeResource WorkspaceCardBrush}">
+                                <Grid><FontIcon Glyph="&#xECAA;" FontSize="15"/><Image Width="23" Height="23" Loaded="Icon_Loaded" Tag="{x:Bind Item.ExecutablePath}"/></Grid>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <Grid ColumnSpacing="5"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{x:Bind Item.Name}" TextTrimming="CharacterEllipsis" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceTextBrush}"/>
+                                    <Border Grid.Column="1" Background="{ThemeResource WorkspaceFieldBrush}" CornerRadius="4" Padding="5,0"><TextBlock Text="{x:Bind Pid}" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}"/></Border>
+                                    <Border Grid.Column="2" Visibility="{x:Bind ProtectedVisibility}" Background="{ThemeResource LockWarnSoft}" CornerRadius="4" Padding="5,0"><TextBlock Text="系统保护" FontSize="10.5" FontWeight="SemiBold" Foreground="{ThemeResource LockWarn}"/></Border>
+                                </Grid>
+                                <TextBlock Text="{x:Bind PathSummary}" ToolTipService.ToolTip="{x:Bind PathSummary}" TextTrimming="CharacterEllipsis" Style="{StaticResource Hint}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button Content="关闭窗口" IsEnabled="{x:Bind Item.CanClose}" Style="{StaticResource SmallButton}" Tag="{x:Bind Item}" Click="CloseOne_Click"/>
+                                <Button Content="结束" IsEnabled="{x:Bind Item.CanClose}" Foreground="{ThemeResource LockDanger}" Background="{ThemeResource LockDangerSoft}" BorderBrush="{ThemeResource LockDanger}" Style="{StaticResource SmallButton}" Tag="{x:Bind Item}" Click="EndOne_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </DataTemplate></ItemsControl.ItemTemplate>
+            </ItemsControl></ScrollViewer>
+            <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="385" Spacing="8">
+                <Grid Width="84" Height="84" HorizontalAlignment="Center" Margin="0,0,0,2">
+                    <Ellipse x:Name="PulseRing1" Width="66" Height="66" StrokeThickness="1.5" Opacity="0" Visibility="Collapsed">
+                        <Ellipse.RenderTransform><CompositeTransform x:Name="PulseRing1Transform" CenterX="33" CenterY="33"/></Ellipse.RenderTransform>
+                    </Ellipse>
+                    <Ellipse x:Name="PulseRing2" Width="66" Height="66" StrokeThickness="1.5" Opacity="0" Visibility="Collapsed">
+                        <Ellipse.RenderTransform><CompositeTransform x:Name="PulseRing2Transform" CenterX="33" CenterY="33"/></Ellipse.RenderTransform>
+                    </Ellipse>
+                    <Canvas x:Name="OrbitalCanvas" Width="80" Height="80" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                        <Ellipse Canvas.Left="8" Canvas.Top="8" Width="64" Height="64" StrokeThickness="2.5" Stroke="{ThemeResource WorkspaceBorderBrush}"/>
+                        <Canvas Width="80" Height="80">
+                            <Canvas.RenderTransform><RotateTransform x:Name="OrbitRotation" CenterX="40" CenterY="40"/></Canvas.RenderTransform>
+                            <Path x:Name="OrbitArcAmber" Data="M 40,8 A 32,32 0 0 1 70,29" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <Path x:Name="OrbitArcGreen" Data="M 40,72 A 32,32 0 0 1 10,51" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.82" Visibility="Collapsed"/>
+                        </Canvas>
+                    </Canvas>
+                    <Border x:Name="StateBadge" Width="48" Height="48" CornerRadius="16" HorizontalAlignment="Center" VerticalAlignment="Center" BorderThickness="1" RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform><CompositeTransform x:Name="StateBadgeTransform"/></Border.RenderTransform>
+                        <Grid>
+                            <Canvas x:Name="MagnifierVector" Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                                <Canvas.RenderTransform><CompositeTransform x:Name="LensTransform" CenterX="12" CenterY="12"/></Canvas.RenderTransform>
+                                <Ellipse x:Name="LensCircle" Canvas.Left="4" Canvas.Top="4" Width="14" Height="14" StrokeThickness="2"/>
+                                <Path x:Name="LensHandle" Data="M 20,20 L 16.5,16.5" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Canvas>
+                            <Canvas x:Name="UnlockVector" Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                                <Rectangle x:Name="UnlockBody" Canvas.Left="5" Canvas.Top="11" Width="14" Height="10" RadiusX="2.5" RadiusY="2.5" StrokeThickness="2"/>
+                                <Path x:Name="ShacklePath" Data="M 8,11 L 8,7 A 4,4 0 0 1 16,7 L 16,9" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                                    <Path.RenderTransform><CompositeTransform x:Name="ShackleTransform" CenterX="16" CenterY="11"/></Path.RenderTransform>
+                                </Path>
+                                <Ellipse x:Name="UnlockDot" Canvas.Left="11" Canvas.Top="15" Width="2" Height="2"/>
+                            </Canvas>
+                            <Viewbox x:Name="ClearedVector" Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                                <Canvas Width="24" Height="24">
+                                    <Rectangle x:Name="ClearedBody" Canvas.Left="5" Canvas.Top="11" Width="14" Height="10" RadiusX="2.5" RadiusY="2.5" StrokeThickness="2"/>
+                                    <Path x:Name="ClearedShackle" Data="M 8,11 L 8,7 A 4,4 0 0 1 15.6,5.4" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    <Path x:Name="ClearedCheckPath" Data="M 9.3,16 L 11.1,17.8 L 14.8,14.1" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeDashArray="14,14" StrokeDashOffset="0"/>
+                                </Canvas>
+                            </Viewbox>
+                            <FontIcon x:Name="StateIcon" FontSize="22" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                        </Grid>
+                    </Border>
+                </Grid>
+                <TextBlock x:Name="StateTitle" FontWeight="SemiBold" FontSize="14" HorizontalAlignment="Center" Foreground="{ThemeResource WorkspaceTextBrush}"/>
+                <TextBlock x:Name="StateHint" TextAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Hint}"/>
+                <Border x:Name="ActivityPill" HorizontalAlignment="Center" CornerRadius="6" Padding="10,4" Margin="0,2,0,0" Background="{StaticResource LockSurfaceSubtle}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Border x:Name="PillDot" Width="6" Height="6" CornerRadius="3" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="ActivityPillText" FontSize="12" Foreground="{ThemeResource WorkspaceSecondaryBrush}"/>
+                    </StackPanel>
+                </Border>
+                <Button x:Name="ElevateLink" Content="仍提示被占用？以管理员身份重检" Style="{StaticResource SmallButton}" HorizontalAlignment="Center" Visibility="Collapsed" Click="Elevate_Click"/>
+            </StackPanel>
+        </Grid>
+        <TextBlock x:Name="Feedback" Grid.Row="3" Margin="16,0,16,8" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" Visibility="Collapsed" Style="{StaticResource Hint}"/>
+        <Grid Grid.Row="4" Padding="16,10" ColumnSpacing="8" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource WorkspaceBorderBrush}" Background="{StaticResource LockSurfaceSubtle}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="FooterHint" Style="{StaticResource Hint}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <Button x:Name="RefreshButton" Content="重新检测" Style="{StaticResource SmallButton}" Click="Refresh_Click"/>
+                <Button x:Name="RevealButton" Content="打开所在目录" Style="{StaticResource SmallButton}" Click="Reveal_Click" Visibility="Collapsed"/>
+                <Button x:Name="Primary" Style="{StaticResource SmallButton}" Background="{ThemeResource WorkspaceAccentBrush}" BorderBrush="{ThemeResource WorkspaceAccentBrush}"
+                        Foreground="{ThemeResource WorkspaceOnAccentBrush}" FontWeight="SemiBold" FontSize="12.5" Padding="12,4" Click="Primary_Click"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

@@ -34,6 +34,7 @@ public sealed partial class SearchView : UserControl
             ViewModel.PropertyChanged += SearchState_Changed;
             ViewModel.IndexRowsChanging += SaveIndexSelection;
             ViewModel.IndexRowsChanged += RestoreIndexSelection;
+            WorkspaceLocalization.LanguageChanged += SearchLanguage_Changed;
             UpdateSearchChrome();
             if (active) StartLocationNavigation();
         };
@@ -42,8 +43,20 @@ public sealed partial class SearchView : UserControl
             ViewModel.PropertyChanged -= SearchState_Changed;
             ViewModel.IndexRowsChanging -= SaveIndexSelection;
             ViewModel.IndexRowsChanged -= RestoreIndexSelection;
+            WorkspaceLocalization.LanguageChanged -= SearchLanguage_Changed;
             StopLocationNavigation();
         };
+    }
+
+    private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
+    private void SearchLanguage_Changed(object? sender, EventArgs e)
+    {
+        if (LocationsTree.RootNodes.Count >= 2)
+        {
+            LocationsTree.RootNodes[0].Content = new SearchLocationNode(T("全部索引", "All indexed"), "", "\uE774", Scope: SearchScope.Everything);
+            LocationsTree.RootNodes[1].Content = new SearchLocationNode(T("文件暂存区", "Staging area"), "", "\uE8B7", Scope: SearchScope.Batch);
+        }
+        UpdateSearchChrome();
     }
     public void Activate()
     {
@@ -69,6 +82,12 @@ public sealed partial class SearchView : UserControl
         savedHorizontalOffset = ResultsViewport.HorizontalOffset;
         ViewModel.Deactivate();
         StopLocationNavigation();
+    }
+
+    internal bool ReleaseCachedResults()
+    {
+        savedResults = null;
+        return ViewModel.ReleaseCachedResults();
     }
     public void FocusQuery() => QueryBox.Focus(FocusState.Programmatic);
     private void ToggleDetails_Click(object sender, RoutedEventArgs e) => ViewModel.ShowDetails = !ViewModel.ShowDetails;
@@ -187,7 +206,12 @@ public sealed partial class SearchView : UserControl
     private void CopySelectionToOrganize_Click(object sender, RoutedEventArgs e)
     { if (SelectedSearchFiles() is { Length: > 0 } files) FilesForCopyRequested?.Invoke(this, new(files)); }
     private void CopyPathSelection_Click(object sender, RoutedEventArgs e)
-        => ViewModel.CopySelection(ResultsList.SelectedItems.OfType<SearchResultItem>().ToArray(), false);
+    {
+        var items = ResultsList.SelectedItems.OfType<SearchResultItem>().ToArray();
+        if (items.Length == 0) return;
+        ViewModel.CopySelection(items, false);
+        Controls.WorkspaceMotion.FlashCopied(sender as Button);
+    }
     private void ClearSelection_Click(object sender, RoutedEventArgs e) => ResultsList.SelectedItems.Clear();
     private void OpenSelected_Click(object sender, RoutedEventArgs e) { if (ViewModel.SelectedItem is { } item) ViewModel.OpenFile(item); }
     private void RevealSelected_Click(object sender, RoutedEventArgs e) { if (ViewModel.SelectedItem is { } item) ViewModel.OpenLocation(item); }
@@ -227,19 +251,19 @@ public sealed partial class SearchView : UserControl
             item.Click += (_, _) => action();
             return item;
         }
-        menu.Items.Add(Item(target.File.IsFolder ? "打开文件夹" : "打开文件", "\uE8E5", () => ViewModel.OpenFile(target), selection.Length == 1));
-        menu.Items.Add(Item("打开所在文件夹", "\uED25", () => ViewModel.OpenLocation(target), selection.Length == 1));
-        menu.Items.Add(Item(target.File.IsFolder ? "在此目录查重" : "查找相同副本", "\uE721",
+        menu.Items.Add(Item(target.File.IsFolder ? T("打开文件夹", "Open folder") : T("打开文件", "Open file"), "\uE8E5", () => ViewModel.OpenFile(target), selection.Length == 1));
+        menu.Items.Add(Item(T("打开所在文件夹", "Open containing folder"), "\uED25", () => ViewModel.OpenLocation(target), selection.Length == 1));
+        menu.Items.Add(Item(target.File.IsFolder ? T("在此目录查重", "Find duplicates here") : T("查找相同副本", "Find duplicate copies"), "\uE721",
             () => App.ShowDuplicates(target.File.IsFolder ? target.File.FullPath : null, target.File.IsFolder ? null : target.File.FullPath), selection.Length == 1));
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Item("复制完整路径", "\uE8C8", () => ViewModel.CopySelection(selection, false)));
-        menu.Items.Add(Item("复制文件名", "\uE8A5", () => ViewModel.CopySelection(selection, true)));
+        menu.Items.Add(Item(T("复制完整路径", "Copy full path"), "\uE8C8", () => ViewModel.CopySelection(selection, false)));
+        menu.Items.Add(Item(T("复制文件名", "Copy file name"), "\uE8A5", () => ViewModel.CopySelection(selection, true)));
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Item("加入暂存区", "\uE710", async () => await ViewModel.AddSelectionAsync(selection), ViewModel.CanAdd));
-        menu.Items.Add(Item("用于格式转换", "\uE8AB", () => FilesForConversionRequested?.Invoke(this, new(selection.Select(item => item.File).ToArray()))));
-        menu.Items.Add(Item("用于批量改名", "\uE70F", () => FilesForNamingRequested?.Invoke(this, new(selection.Select(item => item.File).ToArray()))));
-        menu.Items.Add(Item("用于复制与整理", "\uE8C8", () => FilesForCopyRequested?.Invoke(this, new(selection.Select(item => item.File).ToArray()))));
-        menu.Items.Add(Item("加入清理清单", "\uE74D", () => App.Cleanup.AddPaths(selection.Select(item => item.File.FullPath), navigate: true), !App.Cleanup.IsBusy));
+        menu.Items.Add(Item(T("加入暂存区", "Add to Staging"), "\uE710", async () => await ViewModel.AddSelectionAsync(selection), ViewModel.CanAdd));
+        menu.Items.Add(Item(T("用于格式转换", "Send to Convert"), "\uE8AB", () => FilesForConversionRequested?.Invoke(this, new(selection.Select(item => item.File).ToArray()))));
+        menu.Items.Add(Item(T("用于批量改名", "Send to Rename"), "\uE70F", () => FilesForNamingRequested?.Invoke(this, new(selection.Select(item => item.File).ToArray()))));
+        menu.Items.Add(Item(T("用于复制与整理", "Send to Copy & organize"), "\uE8C8", () => FilesForCopyRequested?.Invoke(this, new(selection.Select(item => item.File).ToArray()))));
+        menu.Items.Add(Item(T("加入清理清单", "Add to Cleanup"), "\uE74D", () => App.Cleanup.AddPaths(selection.Select(item => item.File.FullPath), navigate: true), !App.Cleanup.IsBusy));
         if (pointer) menu.ShowAt(ResultsList, new FlyoutShowOptions { Position = position });
         else menu.ShowAt(container ?? (FrameworkElement)ResultsList);
         e.Handled = true;

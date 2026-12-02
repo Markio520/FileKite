@@ -39,6 +39,8 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
     private bool storagePrepared;
     /// <summary>Enable housekeeping for the application's dedicated Indexes directory.</summary>
     public bool MaintainIndexStorage { get; init; }
+    /// <summary>Minimum idle duration since last foreground use before background index storage compaction runs.</summary>
+    public TimeSpan IdleMaintenanceDelay { get; init; } = TimeSpan.FromSeconds(15);
     private readonly Dictionary<TrackedLocation, Task> spaceUpdates = [];
     private bool globalRequested, disposed;
     private SearchProgress? lastProgress;
@@ -142,6 +144,15 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
     }
 
     public void InvalidateFolder() => Interlocked.Exchange(ref refreshFolder, 1);
+
+    public void ReleaseIdleMemory()
+    {
+        try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); } catch { }
+        try { _ = sqlite3_release_memory(int.MaxValue); } catch { }
+    }
+
+    [System.Runtime.InteropServices.DllImport("e_sqlite3", CallingConvention = System.Runtime.InteropServices.CallingConvention.Cdecl)]
+    private static extern int sqlite3_release_memory(int bytes);
     public void InvalidatePaths(IReadOnlyList<string> paths)
     {
         InvalidateFolder();
@@ -509,15 +520,21 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
                     if (Directory.Exists(scope.Root))
                         await UpdateSafeAsync(scope, null, token).ConfigureAwait(false);
 
-                if (MaintainIndexStorage && Environment.TickCount64 - Volatile.Read(ref lastForegroundUse) >= 15000)
+                var idleThresholdMs = (long)Math.Max(0, IdleMaintenanceDelay.TotalMilliseconds);
+                var idleElapsedMs = Environment.TickCount64 - Volatile.Read(ref lastForegroundUse);
+                if (MaintainIndexStorage && idleElapsedMs >= idleThresholdMs)
                 {
                     TrackedLocation[] idle;
                     lock (sync) idle = locations.Values.Where(s => s.IsInitialized && IsSelected(s.Root)).ToArray();
                     foreach (var scope in idle)
                     {
-                        if (Environment.TickCount64 - Volatile.Read(ref lastForegroundUse) < 15000) break;
+                        if (Environment.TickCount64 - Volatile.Read(ref lastForegroundUse) < idleThresholdMs) break;
                         scope.CompactWhenIdle(token);
                     }
+                }
+                if (idleElapsedMs >= 15_000)
+                {
+                    ReleaseIdleMemory();
                 }
             }
         }

@@ -24,7 +24,8 @@ public sealed class DropTargetHighlight
         if (backgroundProperty is null) return;
         target = next;
         previousValue = target.ReadLocalValue(backgroundProperty);
-        target.SetValue(backgroundProperty, Application.Current.Resources["WorkspaceAccentSubtleBrush"]);
+        var theme = next is FrameworkElement fe ? fe.ActualTheme : ElementTheme.Default;
+        target.SetValue(backgroundProperty, Resources.WorkspaceMaterials.ThemeBrush(theme, "WorkspaceAccentSubtleBrush"));
     }
 
     public void Clear()

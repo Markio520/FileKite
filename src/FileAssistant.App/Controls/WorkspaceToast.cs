@@ -145,18 +145,36 @@ public static class WorkspaceToast
         closeBtn.Click += (_, _) => DismissAnimated();
         row.Children.Add(closeBtn);
 
+        var countdownScale = new ScaleTransform { ScaleX = 1, ScaleY = 1 };
+        var countdownBar = new Border
+        {
+            Height = 2.5,
+            Background = new SolidColorBrush(iconColor),
+            Opacity = 0.85,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            RenderTransformOrigin = new Windows.Foundation.Point(0, 0.5),
+            RenderTransform = countdownScale,
+            IsHitTestVisible = false
+        };
+
+        row.Margin = new Thickness(12, 8, 10, 9);
+        var pillBody = new Grid();
+        pillBody.Children.Add(row);
+        pillBody.Children.Add(countdownBar);
+
         var pill = new Border
         {
             RequestedTheme = resolvedTheme,
             Background = Brush("WorkspaceDialogBrush"),
             BorderBrush = Brush("WorkspaceBorderBrush"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(12, 8, 10, 8),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(0),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
             Translation = new Vector3(0, 0, 24),
-            Child = row
+            Child = pillBody
         };
         pill.Shadow = new ThemeShadow();
         AutomationProperties.SetLiveSetting(pill, AutomationLiveSetting.Polite);
@@ -199,15 +217,31 @@ public static class WorkspaceToast
 
         int delay = durationMs > 0
             ? durationMs
-            : (action is not null || severity is InfoBarSeverity.Error or InfoBarSeverity.Warning ? 4600 : 2600);
+            : (action is not null || severity is InfoBarSeverity.Error or InfoBarSeverity.Warning ? 4600 : 2800);
+
+        bool hovered = false;
+        pill.PointerEntered += (_, _) => hovered = true;
+        pill.PointerExited += (_, _) => hovered = false;
 
         var dq = App.DispatcherQueue;
         if (dq is not null)
         {
+            double remainingMs = delay;
+            long lastTick = System.Diagnostics.Stopwatch.GetTimestamp();
             dismissTimer = dq.CreateTimer();
-            dismissTimer.Interval = TimeSpan.FromMilliseconds(delay);
-            dismissTimer.IsRepeating = false;
-            dismissTimer.Tick += (_, _) => DismissAnimated();
+            dismissTimer.Interval = TimeSpan.FromMilliseconds(16);
+            dismissTimer.IsRepeating = true;
+            dismissTimer.Tick += (_, _) =>
+            {
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                double dt = System.Diagnostics.Stopwatch.GetElapsedTime(lastTick, now).TotalMilliseconds;
+                lastTick = now;
+                if (hovered) return;
+                remainingMs -= dt;
+                double ratio = Math.Clamp(remainingMs / delay, 0d, 1d);
+                countdownScale.ScaleX = ratio;
+                if (remainingMs <= 0) DismissAnimated();
+            };
             dismissTimer.Start();
         }
     }

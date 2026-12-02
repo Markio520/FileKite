@@ -140,22 +140,23 @@ public sealed partial class FileInputView : UserControl
     private void Files_DragOver(object sender, DragEventArgs e)
     {
         ClearDropHighlight();
-        SetEmptyDropFan(true);
+        SetEmptyDropFan(true, isDrag: true);
         CollectionDragOver(e, ViewModel.CurrentFolderId);
     }
 
-    private void Files_DragLeave(object sender, DragEventArgs e) => SetEmptyDropFan(false);
+    private void Files_DragLeave(object sender, DragEventArgs e) => SetEmptyDropFan(false, isDrag: false);
 
     private async void Files_Drop(object sender, DragEventArgs e)
     {
-        SetEmptyDropFan(false);
+        SetEmptyDropFan(false, isDrag: false);
         await CollectionDropAsync(e, ViewModel.CurrentFolderId);
     }
 
-    private void EmptyState_PointerEntered(object sender, PointerRoutedEventArgs e) => SetEmptyDropFan(true);
-    private void EmptyState_PointerExited(object sender, PointerRoutedEventArgs e) => SetEmptyDropFan(false);
+    private void EmptyState_PointerEntered(object sender, PointerRoutedEventArgs e) => SetEmptyDropFan(true, isDrag: false);
+    private void EmptyState_PointerExited(object sender, PointerRoutedEventArgs e) => SetEmptyDropFan(false, isDrag: false);
 
-    private void SetEmptyDropFan(bool fanned)
+    private bool dropMarchRunning;
+    private void SetEmptyDropFan(bool fanned, bool isDrag = false)
     {
         if (EmptyStateCard is null) return;
         WorkspaceMotion.AnimateWidth(DispatcherQueue, EmptyFanLeftRotate.Angle, fanned ? -21 : -11, 220, a =>
@@ -170,8 +171,17 @@ public sealed partial class FileInputView : UserControl
             EmptyFanCenterTranslate.Y = -5 * t;
         });
         WorkspaceMotion.AnimateScale(EmptyFanCenter, fanned ? 1.07f : 1f, 200);
-        if (Application.Current.Resources.TryGetValue(fanned ? "WorkspaceAccentBrush" : "WorkspaceBorderBrush", out var b) && b is Brush br)
-            EmptyStateCard.BorderBrush = br;
+        if (EmptyMarchRect is not null) EmptyMarchRect.Opacity = isDrag ? 1 : fanned ? 0.5 : 0;
+        if (DragDropOverlay is not null)
+            DragDropOverlay.Visibility = isDrag && ViewModel?.ShowEmpty != true ? Visibility.Visible : Visibility.Collapsed;
+        if (dropMarchRunning != isDrag)
+        {
+            dropMarchRunning = isDrag;
+            if (Resources["DropMarchStoryboard"] is Microsoft.UI.Xaml.Media.Animation.Storyboard march)
+            {
+                if (isDrag && WorkspaceMotion.Enabled) march.Begin(); else march.Stop();
+            }
+        }
     }
 
     private async void QuickLook_Click(object sender, RoutedEventArgs e) => await OpenQuickLookAsync();

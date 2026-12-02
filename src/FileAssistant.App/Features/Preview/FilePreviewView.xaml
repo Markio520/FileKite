@@ -2,6 +2,13 @@
     x:Class="FileAssistant.App.Features.Preview.FilePreviewView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Storyboard x:Key="PreviewShimmerStoryboard" RepeatBehavior="Forever">
+            <DoubleAnimation Storyboard.TargetName="SkeletonSheenTransform" Storyboard.TargetProperty="X" From="-160" To="340" Duration="0:0:1.3">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
+    </UserControl.Resources>
     <Border x:Name="PreviewFrame" MinHeight="148" MaxHeight="220" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="8">
         <Grid>
             <FontIcon x:Name="FallbackIcon" Glyph="&#xE8A5;" FontSize="40" Foreground="{ThemeResource WorkspaceSecondaryBrush}" Opacity="0.7" />
@@ -9,7 +16,26 @@
             <ScrollViewer x:Name="TextViewport" Visibility="Collapsed" MaxHeight="198" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <TextBlock x:Name="TextPreview" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="12" FontFamily="Consolas" />
             </ScrollViewer>
-            <ProgressRing x:Name="PreviewLoading" Width="26" Height="26" IsActive="False" Visibility="Collapsed" Foreground="{ThemeResource WorkspaceAccentBrush}" />
+            <Grid x:Name="PreviewSkeleton" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="6" Padding="6">
+                <StackPanel Spacing="8" VerticalAlignment="Center">
+                    <Border Height="84" CornerRadius="6" Background="{ThemeResource WorkspaceFieldBrush}" Opacity="0.7" />
+                    <Border Height="10" Width="140" HorizontalAlignment="Left" CornerRadius="4" Background="{ThemeResource WorkspaceFieldBrush}" Opacity="0.6" />
+                    <Border Height="8" Width="96" HorizontalAlignment="Left" CornerRadius="4" Background="{ThemeResource WorkspaceFieldBrush}" Opacity="0.45" />
+                </StackPanel>
+                <Grid IsHitTestVisible="False">
+                    <Grid.Clip><RectangleGeometry Rect="0,0,500,240" /></Grid.Clip>
+                    <Border Width="140" HorizontalAlignment="Left" Opacity="0.45">
+                        <Border.RenderTransform><TranslateTransform x:Name="SkeletonSheenTransform" X="-160" /></Border.RenderTransform>
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                <GradientStop Color="#00FFFFFF" Offset="0" />
+                                <GradientStop Color="#B0FFFFFF" Offset="0.5" />
+                                <GradientStop Color="#00FFFFFF" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                </Grid>
+            </Grid>
             <Border x:Name="StatusPanel" Background="{ThemeResource WorkspaceSurfaceBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,3" HorizontalAlignment="Center" VerticalAlignment="Bottom" Visibility="Collapsed">
                 <TextBlock x:Name="StatusText" FontSize="11.5" TextWrapping="Wrap" MaxWidth="230" />
             </Border>

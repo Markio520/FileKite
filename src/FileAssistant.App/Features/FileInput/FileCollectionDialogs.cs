@@ -130,7 +130,7 @@ public static class FileCollectionDialogs
     public static ContentDialog Dialog(FrameworkElement owner, string title, object content, string primary) => DialogDismiss.Attach(new()
     {
         Title = title, Content = content, XamlRoot = owner.XamlRoot, RequestedTheme = owner.ActualTheme,
-        PrimaryButtonText = primary, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary
+        PrimaryButtonText = primary, CloseButtonText = Settings.InterfaceText.Get("取消", "Cancel"), DefaultButton = ContentDialogButton.Primary
     });
 
     private static ContentDialog FramelessPickerDialog(FrameworkElement owner, FrameworkElement content, string automationName, double minWidth = 520, Grid? resizableRoot = null, double minHeight = 340)

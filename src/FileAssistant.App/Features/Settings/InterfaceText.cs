@@ -14,19 +14,15 @@ public static class InterfaceText
         Brand;
 #endif
 
+    public static bool IsEnglish =>
+        Resolve(App.Preferences?.Current.Language ?? InterfaceLanguage.System) == InterfaceLanguage.English;
+
     public static string Get(string simplified, string english) =>
         Get(simplified, english, App.Preferences?.Current.Language ?? InterfaceLanguage.System);
 
     public static string Get(string simplified, string english, InterfaceLanguage language)
     {
-        if (language == InterfaceLanguage.System)
-        {
-            var culture = CultureInfo.CurrentUICulture;
-            language = culture.TwoLetterISOLanguageName == "zh"
-                ? culture.Name.Contains("Hant", StringComparison.OrdinalIgnoreCase) || culture.Name is "zh-TW" or "zh-HK" or "zh-MO"
-                    ? InterfaceLanguage.TraditionalChinese : InterfaceLanguage.SimplifiedChinese
-                : InterfaceLanguage.English;
-        }
+        language = Resolve(language);
         if (language != InterfaceLanguage.TraditionalChinese) return language == InterfaceLanguage.English ? english : simplified;
         if (simplified.Length == 0) return simplified;
         var length = LCMapStringEx("zh-TW", 0x04000000, simplified, simplified.Length, null, 0, 0, 0, 0);
@@ -34,6 +30,16 @@ public static class InterfaceText
         var result = new char[length];
         return LCMapStringEx("zh-TW", 0x04000000, simplified, simplified.Length, result, length, 0, 0, 0) > 0
             ? LocalTerms(new string(result)) : simplified;
+    }
+
+    private static InterfaceLanguage Resolve(InterfaceLanguage language)
+    {
+        if (language != InterfaceLanguage.System) return language;
+        var culture = CultureInfo.CurrentUICulture;
+        return culture.TwoLetterISOLanguageName == "zh"
+            ? culture.Name.Contains("Hant", StringComparison.OrdinalIgnoreCase) || culture.Name is "zh-TW" or "zh-HK" or "zh-MO"
+                ? InterfaceLanguage.TraditionalChinese : InterfaceLanguage.SimplifiedChinese
+            : InterfaceLanguage.English;
     }
 
     private static string LocalTerms(string traditional) => traditional

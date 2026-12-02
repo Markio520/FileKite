@@ -6,14 +6,44 @@ namespace FileAssistant.App.Features.Settings;
 
 public sealed partial class EnginesView : UserControl
 {
+    private double lastProgress;
+    private bool sheenRunning;
     internal StackPanel EngineRows => Rows;
-    public EnginesView() => InitializeComponent();
+    public EnginesView()
+    {
+        InitializeComponent();
+        Unloaded += (_, _) => SyncSheen(false);
+    }
+
+    private void Track_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateFill();
+
+    private void UpdateFill()
+    {
+        if (DownloadProgress.ActualWidth <= 0) return;
+        var pct = Math.Clamp(lastProgress, 0d, 100d);
+        BarFill.Width = Math.Max(pct > 0 ? 8 : 0, DownloadProgress.ActualWidth * pct / 100d);
+    }
+
+    private void SyncSheen(bool active)
+    {
+        bool shouldRun = active && IsLoaded && Controls.WorkspaceMotion.Enabled;
+        if (sheenRunning == shouldRun) return;
+        sheenRunning = shouldRun;
+        if (Resources["EngineSheenStoryboard"] is Microsoft.UI.Xaml.Media.Animation.Storyboard board)
+        {
+            if (shouldRun) board.Begin(); else board.Stop();
+        }
+    }
 
     internal void UpdateFeedback(EnginesViewModel model)
     {
         FeedbackPanel.Visibility = model.Stage == EngineInstallStage.Idle ? Visibility.Collapsed : Visibility.Visible;
         ProgressArea.Visibility = model.IsBusy ? Visibility.Visible : Visibility.Collapsed;
-        DownloadProgress.Value = model.Progress;
+        lastProgress = model.Stage == EngineInstallStage.Verifying ? 100d : model.Progress;
+        UpdateFill();
+        PercentText.Visibility = model.IsBusy ? Visibility.Visible : Visibility.Collapsed;
+        PercentText.Text = model.Stage == EngineInstallStage.Verifying ? "校验中" : $"{Math.Round(model.Progress):0}%";
+        SyncSheen(model.IsBusy);
         CancelDownload.Content = InterfaceText.Get("取消下载", "Cancel download");
         AutomationProperties.SetName(DownloadProgress, InterfaceText.Get("引擎下载进度", "Engine download progress"));
         string name = model.LastPackageId == "libreoffice" ? "LibreOffice" : "FFmpeg";

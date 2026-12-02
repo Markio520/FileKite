@@ -10,6 +10,10 @@
     xmlns:preview="using:FileAssistant.App.Features.Preview">
     <UserControl.Resources>
         <inputView:FileInputColumnWidths x:Key="FileColumns" />
+        <Storyboard x:Key="DropMarchStoryboard" RepeatBehavior="Forever">
+            <DoubleAnimation Storyboard.TargetName="DropMarchRect" Storyboard.TargetProperty="StrokeDashOffset" From="0" To="-20" Duration="0:0:0.9" EnableDependentAnimation="True" />
+            <DoubleAnimation Storyboard.TargetName="EmptyMarchRect" Storyboard.TargetProperty="StrokeDashOffset" From="0" To="-20" Duration="0:0:0.9" EnableDependentAnimation="True" />
+        </Storyboard>
         <DataTemplate x:Key="StagingItemTemplate" x:DataType="local:WorkspaceFile">
             <StackPanel Spacing="4" Padding="4,6">
                 <TextBlock Text="{x:Bind DisplayName, Mode=OneWay}" FontWeight="Normal" TextTrimming="CharacterEllipsis" />
@@ -57,8 +61,12 @@
                                 </Border>
                                 <TextBlock Grid.Column="4" Text="{x:Bind NamePreview.TrailUnchanged, Mode=OneWay}" Visibility="{x:Bind NamePreview.HasTrailUnchanged, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" MaxWidth="160" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource WorkspaceTextBrush}" />
                             </Grid>
-                            <TextBlock Text="{x:Bind NamePreview.Text, Mode=OneWay}" Visibility="{x:Bind NamePreview.ShowPlainSuccess, Mode=OneWay}" FontWeight="Normal" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource WorkspaceSuccessBrush}" />
-                            <TextBlock Text="{x:Bind NamePreview.Text, Mode=OneWay}" Visibility="{x:Bind NamePreview.ShowPlainError, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                            <Border CornerRadius="4" Padding="4,1" Margin="-4,0,0,0" HorizontalAlignment="Left" Visibility="{x:Bind NamePreview.ShowPlainSuccess, Mode=OneWay}" controls:WorkspaceMotion.DiffFlashKey="{x:Bind NamePreview.Text, Mode=OneWay}">
+                                <TextBlock Text="{x:Bind NamePreview.Text, Mode=OneWay}" FontWeight="Normal" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource WorkspaceSuccessBrush}" />
+                            </Border>
+                            <Border CornerRadius="5" Padding="6,2" HorizontalAlignment="Left" Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}" Visibility="{x:Bind NamePreview.ShowPlainError, Mode=OneWay}" controls:WorkspaceMotion.ConflictShakeKey="{x:Bind NamePreview.ShowPlainError, Mode=OneWay}">
+                                <TextBlock Text="{x:Bind NamePreview.Text, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                            </Border>
                             <TextBlock Text="{x:Bind NamePreview.Status, Mode=OneWay}" Visibility="{x:Bind NamePreview.HasStatus, Mode=OneWay}" TextTrimming="CharacterEllipsis" FontSize="11.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                         </StackPanel>
 
@@ -177,7 +185,8 @@
                                                     <Grid ColumnSpacing="6" ToolTipService.ToolTip="{x:Bind ((local:FolderNavigationItem)Content).Name, Mode=OneWay}">
                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                         <FontIcon Style="{StaticResource WorkspaceFolderIconStyle}" Foreground="{ThemeResource WorkspaceCategoryFolderBrush}" />
-                                                        <TextBlock Grid.Column="1" Text="{x:Bind ((local:FolderNavigationItem)Content).Name, Mode=OneWay}" Style="{StaticResource WorkspaceFolderNameStyle}" />
+                                                        <TextBlock Grid.Column="1" controls:WorkspaceLocalization.Text="全部文件" Visibility="{x:Bind ((local:FolderNavigationItem)Content).IsRoot, Mode=OneWay}" Style="{StaticResource WorkspaceFolderNameStyle}" />
+                                                        <TextBlock Grid.Column="1" Text="{x:Bind ((local:FolderNavigationItem)Content).Name, Mode=OneWay}" Visibility="{x:Bind ((local:FolderNavigationItem)Content).IsCustom, Mode=OneWay}" Style="{StaticResource WorkspaceFolderNameStyle}" />
                                                         <TextBlock Grid.Column="2" Text="{x:Bind ((local:FolderNavigationItem)Content).Count, Mode=OneWay}" Typography.NumeralAlignment="Tabular" Style="{StaticResource WorkspaceFolderMetadataStyle}" />
                                                     </Grid>
                                                 </DataTemplate>
@@ -221,7 +230,10 @@
                                                             <BreadcrumbBar.ItemTemplate>
                                                                 <DataTemplate x:DataType="local:FolderBreadcrumb">
                                                                     <controls:BreadcrumbLabel>
-                                                                        <TextBlock Text="{x:Bind Name}" ToolTipService.ToolTip="{x:Bind Name}" MaxWidth="148" Style="{StaticResource WorkspaceFolderNameStyle}" FontWeight="Normal" />
+                                                                        <Grid>
+                                                                            <TextBlock controls:WorkspaceLocalization.Text="全部文件" Visibility="{x:Bind IsRoot}" MaxWidth="148" Style="{StaticResource WorkspaceFolderNameStyle}" FontWeight="Normal" />
+                                                                            <TextBlock Text="{x:Bind Name}" Visibility="{x:Bind IsCustom}" ToolTipService.ToolTip="{x:Bind Name}" MaxWidth="148" Style="{StaticResource WorkspaceFolderNameStyle}" FontWeight="Normal" />
+                                                                        </Grid>
                                                                     </controls:BreadcrumbLabel>
                                                                 </DataTemplate>
                                                             </BreadcrumbBar.ItemTemplate>
@@ -286,38 +298,41 @@
 
                                                     <!-- Tactile Layered Empty State with Magnetic Fan-Out (Calm Neutral Border Only — No Yellow/Amber Glow) -->
                                                     <ContentControl Grid.Row="1" Style="{StaticResource WorkspaceCenteredStateStyle}" Visibility="{x:Bind ViewModel.ShowEmpty, Mode=OneWay}">
-                                                        <Border x:Name="EmptyStateCard" MaxWidth="440" Padding="32,28" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" PointerEntered="EmptyState_PointerEntered" PointerExited="EmptyState_PointerExited">
-                                                            <StackPanel Spacing="14" HorizontalAlignment="Center">
-                                                                <Grid Width="108" Height="68" HorizontalAlignment="Center" Margin="0,0,0,2">
-                                                                    <Border x:Name="EmptyFanLeft" Width="40" Height="50" CornerRadius="7" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-                                                                        <Border.RenderTransform>
-                                                                            <TransformGroup>
-                                                                                <RotateTransform x:Name="EmptyFanLeftRotate" Angle="-11" />
-                                                                                <TranslateTransform x:Name="EmptyFanLeftTranslate" X="-15" Y="4" />
-                                                                            </TransformGroup>
-                                                                        </Border.RenderTransform>
-                                                                    </Border>
-                                                                    <Border x:Name="EmptyFanRight" Width="40" Height="50" CornerRadius="7" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-                                                                        <Border.RenderTransform>
-                                                                            <TransformGroup>
-                                                                                <RotateTransform x:Name="EmptyFanRightRotate" Angle="11" />
-                                                                                <TranslateTransform x:Name="EmptyFanRightTranslate" X="15" Y="4" />
-                                                                            </TransformGroup>
-                                                                        </Border.RenderTransform>
-                                                                    </Border>
-                                                                    <Border x:Name="EmptyFanCenter" Width="44" Height="54" CornerRadius="8" Background="{ThemeResource WorkspaceSurfaceBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-                                                                        <Border.RenderTransform><TranslateTransform x:Name="EmptyFanCenterTranslate" Y="0" /></Border.RenderTransform>
-                                                                        <FontIcon Glyph="&#xE710;" FontSize="18" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                                    </Border>
-                                                                </Grid>
-                                                                <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" />
-                                                                <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.InputDescription, Mode=OneWay}" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" MaxWidth="340" />
-                                                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
-                                                                    <controls:AddFilesButton FilesRequested="PickFiles_Click" FolderRequested="PickFolder_Click" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" />
-                                                                    <controls:StagingImportButton TargetViewModel="{x:Bind ViewModel, Mode=OneWay}" PickerRequested="ImportFromStaging_Click" QuickImportRequested="QuickImportFromStaging_Requested" Visibility="{x:Bind ViewModel.IsFunctionInput, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" />
+                                                        <Grid MaxWidth="440">
+                                                            <Border x:Name="EmptyStateCard" Padding="32,28" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" PointerEntered="EmptyState_PointerEntered" PointerExited="EmptyState_PointerExited">
+                                                                <StackPanel Spacing="14" HorizontalAlignment="Center">
+                                                                    <Grid Width="108" Height="68" HorizontalAlignment="Center" Margin="0,0,0,2">
+                                                                        <Border x:Name="EmptyFanLeft" Width="40" Height="50" CornerRadius="7" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                                                            <Border.RenderTransform>
+                                                                                <TransformGroup>
+                                                                                    <RotateTransform x:Name="EmptyFanLeftRotate" Angle="-11" />
+                                                                                    <TranslateTransform x:Name="EmptyFanLeftTranslate" X="-15" Y="4" />
+                                                                                </TransformGroup>
+                                                                            </Border.RenderTransform>
+                                                                        </Border>
+                                                                        <Border x:Name="EmptyFanRight" Width="40" Height="50" CornerRadius="7" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                                                            <Border.RenderTransform>
+                                                                                <TransformGroup>
+                                                                                    <RotateTransform x:Name="EmptyFanRightRotate" Angle="11" />
+                                                                                    <TranslateTransform x:Name="EmptyFanRightTranslate" X="15" Y="4" />
+                                                                                </TransformGroup>
+                                                                            </Border.RenderTransform>
+                                                                        </Border>
+                                                                        <Border x:Name="EmptyFanCenter" Width="44" Height="54" CornerRadius="8" Background="{ThemeResource WorkspaceSurfaceBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                                                            <Border.RenderTransform><TranslateTransform x:Name="EmptyFanCenterTranslate" Y="0" /></Border.RenderTransform>
+                                                                            <FontIcon Glyph="&#xE710;" FontSize="18" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                        </Border>
+                                                                    </Grid>
+                                                                    <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" />
+                                                                    <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.InputDescription, Mode=OneWay}" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" MaxWidth="340" />
+                                                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                                                                        <controls:AddFilesButton FilesRequested="PickFiles_Click" FolderRequested="PickFolder_Click" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" />
+                                                                        <controls:StagingImportButton TargetViewModel="{x:Bind ViewModel, Mode=OneWay}" PickerRequested="ImportFromStaging_Click" QuickImportRequested="QuickImportFromStaging_Requested" Visibility="{x:Bind ViewModel.IsFunctionInput, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" />
+                                                                    </StackPanel>
                                                                 </StackPanel>
-                                                            </StackPanel>
-                                                        </Border>
+                                                            </Border>
+                                                            <Rectangle x:Name="EmptyMarchRect" RadiusX="12" RadiusY="12" Stroke="{ThemeResource WorkspaceAccentBrush}" StrokeThickness="1.5" StrokeDashArray="6,4" Fill="{ThemeResource WorkspaceAccentSoftBrush}" Opacity="0" IsHitTestVisible="False" />
+                                                        </Grid>
                                                     </ContentControl>
 
                                                     <ContentControl Grid.Row="1" Style="{StaticResource WorkspaceCenteredStateStyle}" Visibility="{x:Bind ViewModel.ShowNoResults, Mode=OneWay}">
@@ -356,10 +371,24 @@
                                                         </StackPanel>
                                                     </ContentControl>
 
+                                                    <!-- Magnetic Drag-Drop Overlay (Marching Ants Dashed Frame) -->
+                                                    <Grid x:Name="DragDropOverlay" Grid.Row="1" Margin="8" Visibility="Collapsed" IsHitTestVisible="False">
+                                                        <Rectangle x:Name="DropMarchRect" RadiusX="10" RadiusY="10" Stroke="{ThemeResource WorkspaceAccentBrush}" StrokeThickness="1.6" StrokeDashArray="6,4" Fill="{ThemeResource WorkspaceAccentSoftBrush}" />
+                                                        <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0" CornerRadius="14" Padding="12,5"
+                                                                Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+                                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                                <FontIcon Glyph="&#xE896;" FontSize="13" Foreground="{ThemeResource WorkspaceAccentBrush}" />
+                                                                <TextBlock controls:WorkspaceLocalization.Text="松手即可加入当前列表" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceTextBrush}" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </Grid>
+
                                                     <!-- Floating Frosted Multi-Select Action Island -->
                                                     <ContentControl x:Name="FloatingActionIsland" Grid.Row="1" Style="{StaticResource WorkspaceFloatingIslandStyle}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,12" controls:MarqueeSelection.IsExcluded="True">
                                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                            <TextBlock x:Name="IslandSummaryText" controls:WorkspaceLocalization.Text="{x:Bind ViewModel.IslandSummary, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceIslandTextBrush}" VerticalAlignment="Center" />
+                                                            <Border x:Name="IslandSummaryBadge" CornerRadius="10" Padding="8,2" Background="{ThemeResource WorkspaceAccentSoftBrush}" VerticalAlignment="Center">
+                                                                <TextBlock x:Name="IslandSummaryText" controls:WorkspaceLocalization.Text="{x:Bind ViewModel.IslandSummary, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceIslandTextBrush}" VerticalAlignment="Center" />
+                                                            </Border>
                                                             <Border Width="1" Height="14" Background="{ThemeResource WorkspaceIslandBorderBrush}" Margin="4,0" VerticalAlignment="Center" />
                                                             <Button controls:WorkspaceLocalization.Content="快速预览" Style="{StaticResource WorkspaceIslandActionStyle}" Click="QuickLook_Click" IsEnabled="{x:Bind ViewModel.CanPreviewSelection, Mode=OneWay}" controls:WorkspaceLocalization.Tip="全尺寸快速预览与画质对比" />
                                                             <Button controls:WorkspaceLocalization.Content="加入暂存" Style="{StaticResource WorkspaceIslandActionStyle}" Click="AddToStaging_Click" Visibility="{x:Bind ViewModel.IsFunctionInput, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanExportSelection, Mode=OneWay}" />

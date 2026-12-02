@@ -79,7 +79,7 @@ internal static class Program
             CleanupOperation.RemoveResidue => RegistryCleanup.Remove(request.Residues, request.Method, progress, token, request.BackupRegistry),
             CleanupOperation.PlanFiles => new() { Plan = new FileCleanupEngine().Plan(request.Paths, progress, token) },
             CleanupOperation.RunFiles => new() { Results = new FileCleanupEngine().Run(request.Plan ?? throw new IOException("请先检查清单。"), request.Method, progress, token) },
-            CleanupOperation.FindLocks => WindowsFileLocks.Find(request.Paths, token),
+            CleanupOperation.FindLocks => WindowsFileLocks.Find(request.Paths, token, request.QuickLockQuery),
             CleanupOperation.CloseLocks => WindowsFileLocks.Close(request.Paths, request.Locks, request.Terminate, token),
             _ => throw new IOException("不支持的清理操作。")
         };

@@ -73,6 +73,7 @@ public sealed partial class FileInspector : UserControl
         {
             fileInteraction.CopyText(paths);
             ViewModel.InputFeedback = "已复制完整路径。";
+            Controls.WorkspaceMotion.FlashCopied(sender as Button);
         }
         catch (FileInteractionException error) { ViewModel.InputFeedback = error.Message; }
     }

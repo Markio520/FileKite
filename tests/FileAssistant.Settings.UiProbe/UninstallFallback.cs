@@ -28,6 +28,8 @@ internal sealed partial class Probe
         string directUninstaller = Path.Combine(install, "uninst.exe");
         string failed = Path.Combine(fixture, "wizard.flag");
         string succeeded = Path.Combine(fixture, "uninstalled.flag");
+        var publisher = "Private Studio " + id;
+        var settingsKey = @"Software\" + publisher + "\\" + name;
         File.WriteAllText(residue, "private uninstall UI fixture");
 
         try
@@ -44,7 +46,7 @@ internal sealed partial class Probe
             ((FilterSearchBox)cleanup.FindName("Search")).Text = name;
             await Until(() => list.Items.Count == 1 && list.Items[0] is SoftwareRow row && row.Item.Name == name,
                 "The UI did not filter to the isolated software row.");
-            var execute = (Button)cleanup.FindName("Execute");
+            var quiet = (Button)cleanup.FindName("QuietVendorUninstall");
             var wizard = (Button)cleanup.FindName("OpenUninstallWizard");
             var refresh = (Button)cleanup.FindName("RefreshUninstallResult");
             var details = (Button)cleanup.FindName("UninstallResultDetails");
@@ -55,7 +57,7 @@ internal sealed partial class Probe
                 await Preferences.UpdateAsync(s => s with { Mode = mode, Palette = palette });
                 await Until(() => cleanup.ActualTheme == theme, "Cleanup didn't change theme.");
                 list.SelectedItem = list.Items.OfType<SoftwareRow>().Single(row => row.Item.Name == name);
-                await Until(() => execute.IsEnabled && model.SelectedSoftware?.Name == name, "Fixture selection did not become actionable.");
+                await Until(() => quiet.Visibility == Visibility.Visible && model.SelectedSoftware?.Name == name, "Fixture selection did not become actionable.");
                 await Until(() => list.ContainerFromItem(list.SelectedItem) is ListViewItem, "The isolated software row was not realized.");
                 var row = (ListViewItem)list.ContainerFromItem(list.SelectedItem);
                 row.Focus(FocusState.Programmatic);
@@ -64,7 +66,7 @@ internal sealed partial class Probe
                 Log($"{palette}: native double-click opened confirmation = {doubleClickOpened}");
                 Task activation = doubleClickOpened ? Task.CompletedTask : (Task)activate.Invoke(cleanup, [row.Content])!;
                 var confirm = await WaitDialog(cleanup);
-                await CheckConfirmation(confirm, "确认卸载", palette);
+                Require(confirm.Content is not UninstallConfirmation, "Double-click offered a vendor command.");
                 bool backdropDismissed = await TargetedClickAsync(cleanup, new(16, 80), false, () => !HasDialog());
                 Log($"{palette}: targeted backdrop click dismissed confirmation = {backdropDismissed}");
                 if (!backdropDismissed)
@@ -73,7 +75,8 @@ internal sealed partial class Probe
                 await Until(() => promptActive.GetValue(cleanup) is false, "The confirmation had not finished dismissing.");
                 Require(!File.Exists(failed), "Escape ran the uninstall command.");
                 await activation;
-                InvokeButton(execute);
+                ((Expander)cleanup.FindName("VendorActionsCard")).IsExpanded = true;
+                InvokeButton(quiet);
                 await Accept("确认卸载");
                 await Until(() => File.Exists(failed) && !model.IsBusy && model.Results.Any(result => result.Status == CleanupStatus.Failed) &&
                     wizard.Visibility == Visibility.Visible && wizard.IsEnabled, "A failed quiet command did not leave a usable wizard.", 35);
@@ -118,9 +121,9 @@ internal sealed partial class Probe
                 "The wizard-only fixture unexpectedly offers background uninstall.");
             Task interactiveActivation = (Task)activate.Invoke(cleanup, [interactiveRow])!;
             var interactiveDialog = await WaitDialog(cleanup);
-            Require(Elements(interactiveDialog).OfType<Button>().Any(b => b.Name == "ConfirmUninstall" &&
-                Equals(b.Content, "打开官方卸载向导")), "Wizard-only row activation did not open the wizard confirmation.");
-            InvokeButton(Elements(interactiveDialog).OfType<Button>().Single(b => b.Name == "CancelUninstall"));
+            Require(interactiveDialog.Content is not UninstallConfirmation,
+                "Wizard-only activation launched a vendor flow.");
+            interactiveDialog.Hide();
             await interactiveActivation;
             using (var key = Registry.CurrentUser.OpenSubKey(registryPath))
                 Require(key is not null, "Cancelling the wizard-only confirmation removed the fixture.");
@@ -128,32 +131,58 @@ internal sealed partial class Probe
 
             File.WriteAllText(directProgram, "private UI fixture");
             File.WriteAllText(directUninstaller, "unusable vendor executable");
+            using (var settings = Registry.CurrentUser.CreateSubKey(settingsKey))
+                settings.SetValue("InstallDir", install);
+            using (var sibling = Registry.CurrentUser.CreateSubKey(@"Software\" + publisher + @"\OtherProgram"))
+                sibling.SetValue("Keep", "yes");
             using (var key = Registry.CurrentUser.OpenSubKey(registryPath, writable: true)!)
             {
                 key.DeleteValue("InstallLocation", false);
                 key.SetValue("UninstallString", $"\"{directUninstaller}\"");
                 key.SetValue("DisplayIcon", $"\"{directProgram}\",0");
+                key.SetValue("Publisher", publisher);
             }
             await model.LoadSoftwareAsync();
             var directRow = list.Items.OfType<SoftwareRow>().Single(row => row.Item.Name == name);
             Require(directRow.Item.CanDirectUninstall, "Double-click cannot offer direct uninstall for the fixture.");
-            await (Task)activate.Invoke(cleanup, [directRow])!;
-            Require(model.DirectPlan?.InstallPath == install && model.ShowResidues && File.Exists(directProgram), "Activating the row did not open a read-only direct-uninstall review.");
-            var directResidues = (ListView)cleanup.FindName("ResidueList");
-            await Until(() => directResidues.Items.Count == 0 || directResidues.ContainerFromIndex(0) is ListViewItem,
-                "The optional residue rows did not become selectable.");
-            await Settle(cleanup);
-            await SaveWorkspacePhoto("direct-uninstall-review");
-            InvokeButton(execute);
+            var directActivation = (Task)activate.Invoke(cleanup, [directRow])!;
             var directDialog = await WaitDialog(cleanup);
-            Require(AutomationProperties.GetName(directDialog).StartsWith("自主卸载", StringComparison.Ordinal) &&
-                Elements(directDialog).OfType<TextBlock>().Any(label => label.Name == "DirectPaths" && label.Text.Contains(registryPath, StringComparison.OrdinalIgnoreCase)),
-                "Direct confirmation did not show the reviewed targets.");
-            await SavePng(Elements(directDialog).OfType<Border>().Single(b => b.Name == "BackgroundElement"), "direct-uninstall-confirmation", minimumHeight: 200);
-            InvokeButton(Elements(directDialog).OfType<Button>().Single(b => b.Name == "ConfirmUninstall"));
-            await Until(() => !model.IsBusy && model.CanScanResidue && !Directory.Exists(install), "Direct uninstall did not remove the fixture and its registration.", 40);
-            Require(model.Results.All(item => item.Status == CleanupStatus.Succeeded), "Direct uninstall returned incomplete targets.");
-            evidence.Add(new { directUninstallConfirmed = true, removedWithoutVendor = true, method = model.Method.ToString() });
+            Require(model.DirectPlan?.InstallPath == install && File.Exists(directProgram),
+                "Activating the row did not prepare a read-only direct uninstall.");
+            var content = (UninstallConfirmation)directDialog.Content;
+            var options = (Microsoft.UI.Xaml.Controls.Primitives.ToggleButton)content.FindName("Details");
+            var footer = (Border)content.FindName("UninstallFooter");
+            var explanation = (TextBlock)content.FindName("Explanation");
+            var card = Elements(directDialog).OfType<Border>().Single(b => b.Name == "BackgroundElement");
+            var residueList = (ListView)content.FindName("DirectResiduesList");
+            Require(options.IsChecked != true && residueList.SelectedItems.OfType<ResidueRow>().Any(r => r.Path.EndsWith(settingsKey, StringComparison.OrdinalIgnoreCase)) &&
+                explanation.Text.Contains("注册表") &&
+                Equals(((Button)content.FindName("ConfirmUninstall")).Content, "卸载并清理"), "Unexpected default confirmation.");
+            await Settle(content);
+            await SavePng(card, "direct-uninstall-confirmation", minimumHeight: 140);
+            options.IsChecked = true;
+            await Settle(content);
+            var targetDetails = (TextBlock)content.FindName("TargetDetails");
+            var method = (ComboBox)content.FindName("DirectMethodBox");
+            double Y(FrameworkElement item) => item.TransformToVisual(content).TransformPoint(new(0, 0)).Y;
+            Require(targetDetails.Text.Contains(registryPath, StringComparison.OrdinalIgnoreCase) &&
+                targetDetails.ActualHeight > 0 && Y(targetDetails) >= Y(options) + options.ActualHeight - 1 &&
+                Y(method) >= Y(targetDetails) + targetDetails.ActualHeight - 1 &&
+                Y(residueList) >= Y(method) + method.ActualHeight - 1 &&
+                Y(footer) > Y(explanation) + explanation.ActualHeight, "Direct confirmation text overlaps.");
+            await SavePng(card, "direct-uninstall-details", minimumHeight: 180);
+            var layout = (Grid)content.FindName("Layout");
+            layout.Width = 320;
+            await Settle(content);
+            Require(Y(method) >= Y(targetDetails) + targetDetails.ActualHeight - 1 &&
+                Y(residueList) >= Y(method) + method.ActualHeight - 1, "Narrow confirmation text overlaps.");
+            InvokeButton((Button)content.FindName("ConfirmUninstall"));
+            await directActivation;
+            Require(!model.IsBusy && model.CanScanResidue && !Directory.Exists(install) &&
+                model.Results.All(item => item.Status == CleanupStatus.Succeeded) &&
+                model.Results.Any(item => item.Path.EndsWith(settingsKey, StringComparison.OrdinalIgnoreCase)),
+                "Direct uninstall did not finish independently of the vendor executable.");
+            evidence.Add(new { directUninstallConfirmed = true, removedWithoutVendor = true, collapsedDetails = true });
 
             async Task Accept(string action)
             {
@@ -161,22 +190,6 @@ internal sealed partial class Probe
                 Require(confirm.Content is UninstallConfirmation && AutomationProperties.GetName(confirm).Contains(name, StringComparison.Ordinal),
                     "Unexpected uninstall target.");
                 InvokeButton(Elements(confirm).OfType<Button>().Single(b => b.Name == "ConfirmUninstall" && Equals(b.Content, action)));
-            }
-
-            async Task CheckConfirmation(ContentDialog confirm, string action, string palette)
-            {
-                Require(confirm.Content is UninstallConfirmation && AutomationProperties.GetName(confirm).Contains(name, StringComparison.Ordinal),
-                    "Unexpected uninstall confirmation.");
-                var buttons = Elements(confirm).OfType<Button>().ToArray();
-                var primary = buttons.Single(b => b.Name == "ConfirmUninstall");
-                var cancel = buttons.Single(b => b.Name == "CancelUninstall");
-                var footer = Elements(confirm).OfType<Border>().Single(b => b.Name == "UninstallFooter");
-                Require(Equals(primary.Content, action) && primary.Background is SolidColorBrush red && red.Color.ToString() == "#FFC9372C" &&
-                    cancel.Background is SolidColorBrush secondary && secondary.Color != red.Color &&
-                    footer.Background is SolidColorBrush clear && clear.Color.A == 0,
-                    $"Uninstall action colors differ from the design: {primary.Background}, {cancel.Background}, {footer.Background}.");
-                var card = Elements(confirm).OfType<Border>().Single(b => b.Name == "BackgroundElement");
-                await SavePng(card, palette + "-uninstall-confirmation", minimumHeight: 180);
             }
 
             async Task VerifyResult(string palette, string state, Button primary, string label)
@@ -203,6 +216,7 @@ internal sealed partial class Probe
         finally
         {
             Registry.CurrentUser.DeleteSubKeyTree(registryPath, false);
+            Registry.CurrentUser.DeleteSubKeyTree(@"Software\" + publisher, false);
             foreach (var file in new[] { residue, failed, succeeded, directProgram, directUninstaller })
                 if (File.Exists(file)) File.Delete(file);
             if (Directory.Exists(install)) Directory.Delete(install);

@@ -61,6 +61,7 @@ internal static class UpdateAnnouncementDialog
         layoutRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layoutRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         layoutRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layoutRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var dialog = new ContentDialog
         {
@@ -307,6 +308,116 @@ internal static class UpdateAnnouncementDialog
         Grid.SetRow(scroller, 1);
         layoutRoot.Children.Add(scroller);
 
+        // 2.5 Pinned Official QQ Group Strip (Position A — always visible above footer)
+        var qqAccent = theme == ElementTheme.Dark
+            ? Color.FromArgb(255, 124, 179, 255)
+            : Color.FromArgb(255, 29, 88, 184);
+        var qqBg = new SolidColorBrush(Color.FromArgb(theme == ElementTheme.Dark ? (byte)24 : (byte)16, qqAccent.R, qqAccent.G, qqAccent.B));
+        var qqBorder = new SolidColorBrush(Color.FromArgb(theme == ElementTheme.Dark ? (byte)72 : (byte)56, qqAccent.R, qqAccent.G, qqAccent.B));
+        var qqFg = new SolidColorBrush(qqAccent);
+
+        var qqIconHolder = new Border
+        {
+            Width = 28,
+            Height = 28,
+            CornerRadius = new CornerRadius(7),
+            Background = ThemeBrush("WorkspaceCardBrush"),
+            BorderBrush = qqBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new FontIcon
+            {
+                Glyph = "\uE8BD",
+                FontSize = 13,
+                Foreground = qqFg,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+
+        var qqTitleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        qqTitleRow.Children.Add(new TextBlock
+        {
+            Text = InterfaceText.Get("官方交流 QQ 群", "Official QQ Group"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeBrush("WorkspaceTextBrush"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        qqTitleRow.Children.Add(new Border
+        {
+            Background = ThemeBrush("WorkspaceCardBrush"),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 1, 6, 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = SettingsOperations.OfficialQqGroup,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                FontFamily = new FontFamily("Consolas"),
+                Foreground = qqFg,
+                IsTextSelectionEnabled = true
+            }
+        });
+
+        var qqTexts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        qqTexts.Children.Add(qqTitleRow);
+        qqTexts.Children.Add(new TextBlock
+        {
+            Text = InterfaceText.Get("更新抢先体验、使用技巧交流与问题反馈直达", "Get early previews, tips, and direct issue feedback"),
+            FontSize = 11.5,
+            Foreground = ThemeBrush("WorkspaceSecondaryBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+
+        Button copyQqBtn = null!;
+        copyQqBtn = new Button
+        {
+            Content = InterfaceText.Get("复制群号", "Copy ID"),
+            Style = (Style)Application.Current.Resources["WorkspaceToolbarButtonStyle"],
+            FontSize = 12,
+            MinHeight = 28,
+            Padding = new Thickness(10, 3, 10, 3),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        copyQqBtn.Click += (_, _) =>
+        {
+            var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(SettingsOperations.OfficialQqGroup);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            WorkspaceMotion.FlashCopied(copyQqBtn);
+        };
+
+        var qqInnerGrid = new Grid { ColumnSpacing = 10 };
+        qqInnerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        qqInnerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        qqInnerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        qqInnerGrid.Children.Add(qqIconHolder);
+        Grid.SetColumn(qqTexts, 1);
+        qqInnerGrid.Children.Add(qqTexts);
+        Grid.SetColumn(copyQqBtn, 2);
+        qqInnerGrid.Children.Add(copyQqBtn);
+
+        var qqHost = new Border
+        {
+            Background = ThemeBrush("WorkspaceSubtleBrush"),
+            BorderBrush = ThemeBrush("WorkspaceBorderBrush"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(20, 10, 20, 10),
+            Child = new Border
+            {
+                Background = qqBg,
+                BorderBrush = qqBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(12, 8, 10, 8),
+                Child = qqInnerGrid
+            }
+        };
+        Grid.SetRow(qqHost, 2);
+        layoutRoot.Children.Add(qqHost);
+
         // 3. Unified Footer (Skip checkbox left + Secondary "稍后" & Primary "前往更新 ↗" right)
         var skipCheck = new CheckBox
         {
@@ -364,7 +475,7 @@ internal static class UpdateAnnouncementDialog
             Padding = new Thickness(20, 12, 20, 12),
             Child = footerGrid
         };
-        Grid.SetRow(footerBorder, 2);
+        Grid.SetRow(footerBorder, 3);
         layoutRoot.Children.Add(footerBorder);
 
         // Wire backdrop click-outside dismiss + 4-edge/corner resize + top-header drag-to-move

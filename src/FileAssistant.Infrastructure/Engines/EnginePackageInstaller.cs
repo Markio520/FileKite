@@ -117,7 +117,7 @@ public sealed class EnginePackageInstaller(HttpClient? client, string enginesDir
         finally
         {
             try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); if (File.Exists(archivePath)) File.Delete(archivePath); }
-            catch (IOException) { } catch (UnauthorizedAccessException) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { System.Diagnostics.Debug.WriteLine($"[EngineInstaller.Cleanup] {error.Message}"); }
             gate.Release();
         }
     }

@@ -92,9 +92,9 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     }
     public string SoftwareSelectionHint => SelectedSoftware is not { } software ? "选择要卸载的软件。"
         : software.IsProtected ? "此软件受保护，不能在这里卸载。"
-        : software.CanDirectUninstall ? "双击核对自主卸载清单。"
-        : software.CanUninstallQuietly ? "双击软件，确认后在后台卸载。"
-        : software.CanUninstall ? "双击软件，确认后打开官方卸载向导。" : "未找到可用的卸载程序。";
+        : software.CanDirectUninstall ? "双击卸载并清理注册表。"
+        : software.CanUninstall ? "无法确认此软件可独立移除。可在「其他卸载方式」中手动选择。"
+        : "未找到可独立移除的安装目录或可用的卸载入口。";
     public void SetOptions(CleanupMethod method, bool elevated)
     {
         if (IsBusy || Method == method && Elevated == elevated) return;
@@ -185,6 +185,8 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     public Task PlanDirectUninstallAsync()
     {
         if (!CanDirectUninstall) return active;
+        DirectPlan = null;
+        ShowResidues = false;
         return Start(new(CleanupOperation.PlanDirectUninstall) { Software = SelectedSoftware }, false, "核对自主卸载", response =>
         {
             if (response.DirectPlan is not { } plan) return;
@@ -194,7 +196,7 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
             Message = $"安装目录：{plan.InstallPath}\n软件卸载登记将一并移除并备份。可勾选关联残留。";
         });
     }
-    public Task RunDirectUninstallAsync(CleanupResidue[] selected)
+    public Task RunDirectUninstallAsync(CleanupResidue[] selected, CleanupMethod method = CleanupMethod.Recycle)
     {
         if (!CanDirectUninstall || !ShowResidues || DirectPlan is not { } plan || selected.Any(item => !Residues.Contains(item)))
             return active;
@@ -204,14 +206,16 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
         ShowResidues = false;
         return Start(new(CleanupOperation.RunDirectUninstall)
         {
-            Software = software, DirectPlan = plan, Residues = selected, Method = Method
+            Software = software, DirectPlan = plan, Residues = selected, Method = method
         }, elevated, "自主卸载", response =>
         {
             if (response.SoftwareRegistrationRemoved)
                 Software = Software.Where(item => item.Id != software.Id).ToArray();
             var incomplete = response.Results.Count(result => result.Status != CleanupStatus.Succeeded);
+            var registry = selected.Where(item => item.Kind is ResidueKind.RegistryKey or ResidueKind.RegistryValue)
+                .Count(item => response.Results.Any(result => result.ItemId == item.Id && result.Status == CleanupStatus.Succeeded));
             Message = response.SoftwareRegistrationRemoved
-                ? incomplete == 0 ? "安装目录和软件登记已移除。" : $"软件已移除，另有 {incomplete:N0} 项残留需要核对。"
+                ? incomplete == 0 ? $"已卸载，已清理 {registry + 1} 项注册表记录。" : $"软件登记已移除，另有 {incomplete:N0} 项需要核对。"
                 : response.Results.FirstOrDefault(result => result.Status != CleanupStatus.Succeeded)?.Message ?? "软件登记仍在，请查看详情。";
             SoftwareChanged?.Invoke(this, EventArgs.Empty);
         });

@@ -66,6 +66,32 @@ public static class LauncherCatalog
             .OrderByDescending(v => v.Last).Take(256)).ToArray();
     }
 
+    public static LauncherUse[] ReorderPinned(IReadOnlyList<LauncherUse> previous, IReadOnlyList<string> orderedPinnedPaths)
+    {
+        var pinnedByPath = previous.Where(v => v.Pinned)
+            .DistinctBy(v => v.Path, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(v => v.Path, StringComparer.OrdinalIgnoreCase);
+        var reordered = new List<LauncherUse>(pinnedByPath.Count);
+        var placed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var path in orderedPinnedPaths)
+        {
+            if (pinnedByPath.TryGetValue(path, out var entry) && placed.Add(entry.Path))
+                reordered.Add(entry);
+        }
+        foreach (var entry in previous)
+        {
+            if (entry.Pinned && placed.Add(entry.Path))
+                reordered.Add(entry);
+        }
+        foreach (var entry in previous)
+        {
+            if (!entry.Pinned)
+                reordered.Add(entry);
+        }
+        return reordered.ToArray();
+    }
+
     public static LauncherItem[] Rank(IEnumerable<LauncherItem> candidates, IReadOnlyList<LauncherUse> history,
         DateTimeOffset now, string query)
     {
