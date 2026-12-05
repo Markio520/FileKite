@@ -11,7 +11,7 @@ public enum TrayCommand { Open = 1, Index, Settings, Exit, Launcher, Staging }
 /// <summary>Owns this window's notification icon, hotkeys and native callback for the UI thread.</summary>
 public sealed class DesktopShell : IDisposable
 {
-    private const uint CallbackMessage = 0x8000 + 61, ModNoRepeat = 0x4000;
+    private const uint CallbackMessage = 0x8000 + 61, FocusDeadlineMessage = 0x8000 + 62, ModNoRepeat = 0x4000;
     private const uint IconId = 1;
     private readonly nint window;
     private readonly SubclassProc procedure;
@@ -22,6 +22,11 @@ public sealed class DesktopShell : IDisposable
     private string? iconPath;
     private bool ownsIcon, disposed;
     private ShortcutBindings bindings;
+    private ForegroundShortcutGuard? focusGuard;
+    private bool recordingSuspended;
+    public FocusPauseReason FocusPause { get; private set; }
+    public bool HotkeysSuspended => recordingSuspended || FocusPause != FocusPauseReason.None;
+    public event Action? HotkeySuspensionChanged;
     private static readonly ShortcutAction[] GlobalActions = [ShortcutAction.ToggleWindow, ShortcutAction.GlobalSearch];
     public bool TrayAvailable { get; private set; }
     public IReadOnlyDictionary<ShortcutAction, string> Warnings => warnings;
@@ -30,7 +35,7 @@ public sealed class DesktopShell : IDisposable
     public event Action<ShortcutAction>? Hotkey;
     public Func<TrayCommand, string> MenuLabel { get; set; } = command => command.ToString();
 
-    public DesktopShell(nint window, ShortcutBindings initial, string title, string? initialIconPath = null)
+    public DesktopShell(nint window, ShortcutBindings initial, string title, string? initialIconPath = null, ShortcutFocusSettings? focus = null)
     {
         this.window = window;
         bindings = initial;
@@ -47,7 +52,9 @@ public sealed class DesktopShell : IDisposable
         }
         catch (Win32Exception) { icon = LoadIcon(0, 32512); }
         AddIcon();
-        ResumeHotkeys();
+        if (focus != null)
+            focusGuard = new(SetFocusPause, () => PostMessage(window, FocusDeadlineMessage, 0, 0), focus);
+        if (!HotkeysSuspended) RegisterBindings();
     }
 
     public string Title { get; private set; }
@@ -101,10 +108,12 @@ public sealed class DesktopShell : IDisposable
 
     private nint HandleMessage(nint hwnd, uint msg, nint wParam, nint lParam, nuint id, nuint context)
     {
-        if (msg == taskbarCreated && taskbarCreated != 0) AddIcon();
+        if (msg == FocusDeadlineMessage || msg == 0x001e || msg == 0x0218 && wParam == 0x12)
+            focusGuard?.TimeChanged(); // WM_TIMECHANGE / automatic resume from sleep
+        else if (msg == taskbarCreated && taskbarCreated != 0) AddIcon();
         else if (msg == 0x0312 && GlobalActions.Contains((ShortcutAction)((int)wParam - 101)))
         {
-            Hotkey?.Invoke((ShortcutAction)((int)wParam - 101));
+            if (!HotkeysSuspended) Hotkey?.Invoke((ShortcutAction)((int)wParam - 101));
             return 0;
         }
         else if (msg == CallbackMessage)
@@ -145,12 +154,43 @@ public sealed class DesktopShell : IDisposable
         finally { DestroyMenu(menu); }
     }
 
-    public void SuspendHotkeys()
+    public void SuspendHotkeys(FocusPauseReason? focus = null)
     {
-        foreach (var action in registered.Keys.ToArray()) Release(action);
+        if (focus.HasValue ? FocusPause == focus.Value : recordingSuspended) return;
+        bool wasPaused = HotkeysSuspended;
+        if (focus is { } reason) FocusPause = reason;
+        else recordingSuspended = true;
+        RefreshSuspension(wasPaused);
     }
 
-    public void ResumeHotkeys()
+    public void ResumeHotkeys(bool resumeFocus = false)
+    {
+        if (resumeFocus ? FocusPause == FocusPauseReason.None : !recordingSuspended) return;
+        bool wasPaused = HotkeysSuspended;
+        if (resumeFocus) FocusPause = FocusPauseReason.None;
+        else recordingSuspended = false;
+        RefreshSuspension(wasPaused);
+    }
+
+    public void ConfigureFocus(ShortcutFocusSettings focus) => focusGuard?.Configure(focus);
+
+    private void SetFocusPause(FocusPauseReason reason)
+    {
+        if (reason == FocusPauseReason.None) ResumeHotkeys(resumeFocus: true);
+        else SuspendHotkeys(reason);
+    }
+
+    private void RefreshSuspension(bool wasPaused)
+    {
+        if (HotkeysSuspended && !wasPaused)
+        {
+            foreach (var action in GlobalActions) Release(action);
+        }
+        else if (wasPaused && !HotkeysSuspended) RegisterBindings();
+        HotkeySuspensionChanged?.Invoke();
+    }
+
+    private void RegisterBindings()
     {
         warnings.Clear();
         foreach (var action in GlobalActions)
@@ -160,6 +200,7 @@ public sealed class DesktopShell : IDisposable
 
     public void ChangeHotkeys(ShortcutBindings next, bool retryUnavailable = false)
     {
+        if (HotkeysSuspended) { bindings = next; warnings.Clear(); return; }
         var changed = GlobalActions.Where(a => next.Get(a) != bindings.Get(a) || retryUnavailable && !registered.ContainsKey(a)).ToArray();
         var old = registered.ToDictionary();
         foreach (var action in changed) Release(action);
@@ -205,7 +246,8 @@ public sealed class DesktopShell : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        SuspendHotkeys();
+        focusGuard?.Dispose();
+        foreach (var action in GlobalActions) Release(action);
         var data = IconData(0);
         Shell_NotifyIcon(2, ref data);
         RemoveWindowSubclass(window, procedure, 61);

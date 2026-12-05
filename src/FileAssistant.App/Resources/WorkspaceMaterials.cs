@@ -208,6 +208,7 @@ internal static class WorkspaceMaterials
             SyncItemBrush("ListViewItemBackgroundSelectedPointerOver", activeSelectionHover);
             SyncItemBrush("ListViewItemBackgroundSelectedPressed", activeSelectionHover);
             SyncItemBrush("ListViewItemForegroundPointerOver", activeText);
+            SyncItemBrush("ListViewItemForeground", activeText);
             SyncItemBrush("ListViewItemForegroundSelected", activeText);
             SyncItemBrush("ListViewItemForegroundSelectedPointerOver", activeText);
             SyncItemBrush("ListViewItemSelectionIndicatorBrush", activeAccent);
@@ -216,6 +217,12 @@ internal static class WorkspaceMaterials
             SyncItemBrush("ListViewItemCheckBrush", activeOnAccent);
             SyncItemBrush("ListViewItemCheckPressedBrush", activeOnAccent);
             SyncItemBrush("ListViewItemCheckBoxSelectedBrush", activeAccent);
+            SyncItemBrush("AccentButtonBackground", activeAccent);
+            SyncItemBrush("AccentButtonBackgroundPointerOver", activeAccent);
+            SyncItemBrush("AccentButtonBackgroundPressed", activeAccent);
+            SyncItemBrush("AccentButtonForeground", activeOnAccent);
+            SyncItemBrush("AccentButtonForegroundPointerOver", activeOnAccent);
+            SyncItemBrush("AccentButtonForegroundPressed", activeOnAccent);
 
             SyncItemBrush("ComboBoxItemBackgroundPointerOver", activeRowHover);
             SyncItemBrush("ComboBoxItemBackgroundPressed", activeNavSelected);
@@ -223,6 +230,12 @@ internal static class WorkspaceMaterials
             SyncItemBrush("ComboBoxItemBackgroundSelectedPointerOver", activeSelectionHover);
             SyncItemBrush("ComboBoxItemBackgroundSelectedPressed", activeSelectionHover);
             SyncItemBrush("ComboBoxItemForegroundSelected", activeText);
+            SyncItemBrush("ComboBoxItemForeground", activeText);
+            SyncItemBrush("ComboBoxItemForegroundPointerOver", activeText);
+            SyncItemBrush("ComboBoxItemForegroundPressed", activeText);
+            SyncItemBrush("ComboBoxItemForegroundSelectedPointerOver", activeText);
+            SyncItemBrush("ComboBoxItemForegroundSelectedPressed", activeText);
+            SyncItemBrush("ComboBoxItemForegroundSelectedUnfocused", activeText);
 
             // Prevent WinUI C++ controls created before entering WindowRoot from caching Dark white foregrounds in Light mode
             foreach (var fgKey in new[]

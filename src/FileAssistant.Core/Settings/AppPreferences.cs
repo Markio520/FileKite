@@ -71,6 +71,7 @@ public sealed class AppPreferences(ISettingsStore store)
     public static AppSettings Parse(string json)
     {
         var value = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? throw new JsonException("设置文档为空。");
+        value = value with { ShortcutFocus = (value.ShortcutFocus ?? new()).OnLoad(DateTimeOffset.UtcNow) };
         if (value.Shortcuts is { ToggleWindow: "Alt+Space", GlobalSearch: "Ctrl+Shift+F" })
         {
             using var document = JsonDocument.Parse(json);

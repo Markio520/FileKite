@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using FileAssistant.Core.Features.Organize;
 using FileAssistant.Core.Features.SpaceAnalysis;
@@ -37,8 +37,20 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
         Func<SpaceScanMetadata, int, IEnumerable<SpaceEntry>, T> consume)
         => Task.Run(() => ScanTo(root, progress, token, consume), token);
 
+    // The index owns the rows as they arrive. Only directory totals and hard-link ownership
+    // have to survive the walk; no file spool or second traversal is necessary.
+    public SpaceScanMetadata ScanToIndex(string root, IProgress<SpaceScanProgress>? progress, CancellationToken token,
+        IReadOnlySet<string> priority, Action<SpaceEntry, string> observe, Action<int, long, long, SpaceEntryFlags> directoryTotals)
+    {
+        var rows = new DirectoryScanEntries(indexing: true);
+        var metadata = Scan(root, progress, token, rows, priority, observe);
+        token.ThrowIfCancellationRequested();
+        rows.PublishDirectoryTotals(directoryTotals);
+        return metadata;
+    }
+
     private SpaceScanMetadata Scan(string root, IProgress<SpaceScanProgress>? progress, CancellationToken token,
-        DirectoryScanEntries rows)
+        DirectoryScanEntries rows, IReadOnlySet<string>? priority = null, Action<SpaceEntry, string>? observe = null)
     {
         root = Normalize(root);
         CheckAncestors(root);
@@ -47,8 +59,10 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
         if (!metadata.Stamp.IsDirectory || metadata.Stamp.IsReparsePoint || metadata.Cloud)
             throw new IOException("请选择可直接读取的磁盘或文件夹。");
 
-        rows.Add(new(Path.GetFileName(root) is { Length: > 0 } name ? name : root, -1, metadata.Stamp, 0, 0, 0), -1);
-        return new ScanState(root, rows, progress, token, excludedDirectory).Run(metadata.Stamp);
+        var rootEntry = new SpaceEntry(Path.GetFileName(root) is { Length: > 0 } name ? name : root, -1, metadata.Stamp, 0, 0, 0);
+        rows.Add(rootEntry, -1);
+        observe?.Invoke(rootEntry, root);
+        return new ScanState(root, rows, progress, token, excludedDirectory, priority, observe).Run(metadata.Stamp);
     }
 
     internal static string Normalize(string path)
@@ -108,7 +122,8 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
         return new(name, parent, stamp, metadata.Length, allocated, Math.Max(0, allocated), flags);
     }
 
-    private sealed class ScanState(string root, DirectoryScanEntries entries, IProgress<SpaceScanProgress>? progress, CancellationToken token, string? excludedDirectory)
+    private sealed class ScanState(string root, DirectoryScanEntries entries, IProgress<SpaceScanProgress>? progress, CancellationToken token, string? excludedDirectory,
+        IReadOnlySet<string>? priority, Action<SpaceEntry, string>? observe)
     {
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly SpaceDirectoryReader directoryReader = new();
@@ -125,6 +140,7 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
         // released as soon as the last pending directory no longer needs them.
         private readonly record struct PendingDirectory(int Id, int Slot, string ParentPath, string Name, SpaceStamp Stamp, Branch? Top);
         private readonly Stack<PendingDirectory> pending = new();
+        private readonly Queue<PendingDirectory> preferred = new();
         private readonly Dictionary<SpaceIdentity, (long Changed, long Allocated)> sharedFiles = [];
         private readonly List<Branch> topSizes = [];
         private readonly Dictionary<SpaceIssueKind, int> counts = [];
@@ -142,7 +158,7 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
             var cancelled = false;
             try
             {
-                while (pending.TryPop(out var next))
+                while (preferred.TryDequeue(out var next) || pending.TryPop(out next))
                 {
                     ReadDirectory(next);
                     Report();
@@ -321,12 +337,20 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
             }
 
             var slot = entries.Add(entry, node.Slot);
+            // Storage errors must escape the directory access-error handler above.
+            try { observe?.Invoke(entry, directory); }
+            catch (Exception ex) when (IsFileError(ex)) { throw new InvalidOperationException("写入索引失败。", ex); }
             if (entry.IsDirectory)
             {
                 folders++;
                 var branch = node.Top;
                 if (parent == 0) { branch = new(entry.Name); topSizes.Add(branch); }
-                if (!entry.IsSkipped) pending.Push(new(index, slot, directory, entry.Name, entry.Stamp, branch));
+                if (!entry.IsSkipped)
+                {
+                    var next = new PendingDirectory(index, slot, directory, entry.Name, entry.Stamp, branch);
+                    if (priority?.Contains(ChildPath()) == true) preferred.Enqueue(next);
+                    else pending.Push(next);
+                }
             }
             else
             {

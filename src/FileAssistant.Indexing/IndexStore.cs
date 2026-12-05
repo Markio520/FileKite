@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using FileAssistant.Core.Features.SpaceAnalysis;
 using Microsoft.Data.Sqlite;
 using SQLitePCL;
@@ -156,61 +156,69 @@ public sealed partial class IndexStore
             CheckVersion(db, tx);
             command.CommandText = ResetSnapshot;
             command.ExecuteNonQuery();
-            var (counted, types) = InsertEntries(db, entries, expected, scan.Folders, token, writing);
-            token.ThrowIfCancellationRequested();
-            foreach (var item in types.Where(t => t.Count > 0))
-            {
-                command.Parameters.Clear();
-                command.CommandText = "INSERT INTO types(kind,count,bytes,unknown) VALUES($kind,$count,$bytes,$unknown);";
-                command.Parameters.AddWithValue("$kind", (int)item.Kind);
-                command.Parameters.AddWithValue("$count", item.Count);
-                command.Parameters.AddWithValue("$bytes", item.Bytes);
-                command.Parameters.AddWithValue("$unknown", item.Unknown);
-                command.ExecuteNonQuery();
-            }
-            command.Parameters.Clear();
-            command.CommandText = CreateIndexes + (live ? "" : OfflineNameIndex);
-            command.ExecuteNonQuery();
-            if (live) InitializeLive(db, tx, root, cursor);
-            token.ThrowIfCancellationRequested();
-            var info = new IndexInfo(root, Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow, scan.Files, scan.Folders,
-                counted, scan.ScanMethod, scan.ScanNotice, scan.Volume, scan.IssueCounts, scan.Issues);
-            command.CommandText = """
-                INSERT OR REPLACE INTO scan(id,root,generation,updated,files,folders,bytes,method,notice,volume,issue_counts,issues)
-                VALUES(1,$root,$gen,$updated,$files,$folders,$bytes,$method,$notice,$volume,$counts,$issues);
-                """;
-            command.Parameters.AddWithValue("$root", root);
-            command.Parameters.AddWithValue("$gen", info.Generation);
-            command.Parameters.AddWithValue("$updated", info.Updated.ToUnixTimeMilliseconds());
-            command.Parameters.AddWithValue("$files", info.Files);
-            command.Parameters.AddWithValue("$folders", info.Folders);
-            command.Parameters.AddWithValue("$bytes", counted);
-            command.Parameters.AddWithValue("$method", info.Method);
-            command.Parameters.AddWithValue("$notice", info.Notice);
-            command.Parameters.AddWithValue("$volume", JsonSerializer.Serialize(info.Volume));
-            command.Parameters.AddWithValue("$counts", JsonSerializer.Serialize(info.IssueCounts));
-            command.Parameters.AddWithValue("$issues", JsonSerializer.Serialize(info.Issues));
-            command.ExecuteNonQuery();
-            token.ThrowIfCancellationRequested();
-            if (live)
-            {
-                LivePatch.NormalizeBaseline(db,tx,excludedDirectory,token);
-                info=ReadInfo(db,tx)!;
-                Run(db,tx,"DELETE FROM live_dirty");
-            }
-            BuildNamePages(db, tx, token, live, freshLive: live);
-            token.ThrowIfCancellationRequested();
-            tx.Commit();
-            ReleaseBootstrapLookup();
-            return info;
+            var (counted, types, wideIds) = InsertEntries(db, entries, expected, scan.Folders, token, writing);
+            return FinishSnapshot(db, tx, command, scan, counted, types, wideIds, token, live, cursor, excludedDirectory);
         }
         catch (SqliteException) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
+    }
+
+    private IndexInfo FinishSnapshot(SqliteConnection db, SqliteTransaction tx, SqliteCommand command, SpaceScanMetadata scan,
+        long counted, SpaceTypeTotal[] types, bool wideIds, CancellationToken token, bool live, JournalCursor? cursor,
+        string? excludedDirectory)
+    {
+        token.ThrowIfCancellationRequested();
+        foreach (var item in types.Where(t => t.Count > 0))
+        {
+            command.Parameters.Clear();
+            command.CommandText = "INSERT INTO types(kind,count,bytes,unknown) VALUES($kind,$count,$bytes,$unknown);";
+            command.Parameters.AddWithValue("$kind", (int)item.Kind);
+            command.Parameters.AddWithValue("$count", item.Count);
+            command.Parameters.AddWithValue("$bytes", item.Bytes);
+            command.Parameters.AddWithValue("$unknown", item.Unknown);
+            command.ExecuteNonQuery();
+        }
+        command.Parameters.Clear();
+        command.CommandText = CreateIndexes + (live ? "" : OfflineNameIndex);
+        command.ExecuteNonQuery();
+        if (live) InitializeLive(db, tx, root, cursor, wideIds);
+        token.ThrowIfCancellationRequested();
+        var info = new IndexInfo(root, Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow, scan.Files, scan.Folders,
+            counted, scan.ScanMethod, scan.ScanNotice, scan.Volume, scan.IssueCounts, scan.Issues);
+        command.CommandText = """
+            INSERT OR REPLACE INTO scan(id,root,generation,updated,files,folders,bytes,method,notice,volume,issue_counts,issues)
+            VALUES(1,$root,$gen,$updated,$files,$folders,$bytes,$method,$notice,$volume,$counts,$issues);
+            """;
+        command.Parameters.AddWithValue("$root", root);
+        command.Parameters.AddWithValue("$gen", info.Generation);
+        command.Parameters.AddWithValue("$updated", info.Updated.ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("$files", info.Files);
+        command.Parameters.AddWithValue("$folders", info.Folders);
+        command.Parameters.AddWithValue("$bytes", counted);
+        command.Parameters.AddWithValue("$method", info.Method);
+        command.Parameters.AddWithValue("$notice", info.Notice);
+        command.Parameters.AddWithValue("$volume", JsonSerializer.Serialize(info.Volume));
+        command.Parameters.AddWithValue("$counts", JsonSerializer.Serialize(info.IssueCounts));
+        command.Parameters.AddWithValue("$issues", JsonSerializer.Serialize(info.Issues));
+        command.ExecuteNonQuery();
+        token.ThrowIfCancellationRequested();
+        if (live)
+        {
+            LivePatch.NormalizeBaseline(db,tx,excludedDirectory,token);
+            info=ReadInfo(db,tx)!;
+            Run(db,tx,"DELETE FROM live_dirty");
+        }
+        BuildNamePages(db, tx, token, live, freshLive: live);
+        token.ThrowIfCancellationRequested();
+        tx.Commit();
+        ReleaseBootstrapLookup();
+        Volatile.Write(ref lastVisibility, null);
+        return info;
     }
 
     // Replacing a whole scan already has a complete source. Recreate the two payload tables in its
     // transaction so replacing a v1/v2 snapshot goes directly to the current physical layout.
     private const string ResetSnapshot = """
-        DROP TABLE IF EXISTS entries; DROP TABLE IF EXISTS live_dirs;
+        DROP TABLE IF EXISTS bootstrap_pages; DROP TABLE IF EXISTS entries; DROP TABLE IF EXISTS live_dirs;
         DROP TABLE IF EXISTS live_dirty; DROP TABLE IF EXISTS live_state;
         """ + Schema + "DELETE FROM types; DELETE FROM name_pages;";
 
@@ -234,7 +242,7 @@ public sealed partial class IndexStore
     private const string OfflineNameIndex = "CREATE INDEX names ON entries(name_key);";
     // id is the rowid, already the final ascending key in each SQLite index.
     private const string CreateIndexes = """
-        CREATE INDEX directory_items ON entries(parent,counted DESC);
+        CREATE INDEX IF NOT EXISTS directory_items ON entries(parent,counted DESC);
         CREATE INDEX largest_files ON entries(allocated DESC) WHERE kind<>1;
         """;
 
@@ -243,15 +251,18 @@ public sealed partial class IndexStore
     private static string? UpperOverride(string name)
     {
         if (Ascii.IsValid(name)) return null;
-        var upper = name.ToUpperInvariant();
-        if (upper.Length != name.Length) return upper;
+        Span<char> scratch = name.Length <= 256 ? stackalloc char[name.Length] : default;
+        int written = name.AsSpan().ToUpperInvariant(scratch);
+        string? fallback = written < 0 ? name.ToUpperInvariant() : null;
+        ReadOnlySpan<char> upper = fallback is null ? scratch[..written] : fallback;
+        if (upper.Length != name.Length) return fallback ?? upper.ToString();
         for (int i = 0; i < name.Length; i++)
-            if (name[i] > 127 && name[i] != upper[i]) return upper;
+            if (name[i] > 127 && name[i] != upper[i]) return fallback ?? upper.ToString();
         return null;
     }
 
-    private static (long Counted, SpaceTypeTotal[] Types) InsertEntries(SqliteConnection db,
-        IEnumerable<SpaceEntry> entries, int expected, int expectedFolders, CancellationToken token, IProgress<int>? writing)
+    private static (long Counted, SpaceTypeTotal[] Types, bool WideIds) InsertEntries(SqliteConnection db,
+        IEnumerable<SpaceEntry> entries, int expected, int expectedFolders, CancellationToken token, IProgress<int>? writing, int batchStart = 0, System.Collections.BitArray? directory = null)
     {
         // One statement on the connection's existing transaction. Bind by position
         // to avoid re-resolving and boxing sixteen named parameters for each file.
@@ -267,28 +278,48 @@ public sealed partial class IndexStore
         }
         Check(raw.sqlite3_prepare_v2(handle, sql, out var prepared));
         using var insert = prepared;
-        void Integer(int column, long value) => Check(raw.sqlite3_bind_int64(insert, column, value));
+        int id = batchStart, folders = 0;
+        bool wideIds = false, hasUpperOverride = false;
+        var previous = new long[17];
+        // sqlite3_reset retains parameter bindings. Set every field on the first row,
+        // then only cross the native boundary for values that changed.
+        void Integer(int column, long value)
+        {
+            if (id > batchStart && previous[column] == value) return;
+            Check(raw.sqlite3_bind_int64(insert, column, value));
+            previous[column] = value;
+        }
+        Span<byte> utf8 = stackalloc byte[1024];
         var groups = new (int Count, long Bytes, int Unknown)[Enum.GetValues<SpaceKind>().Length];
-        var directory = new System.Collections.BitArray(expected);
-        int id = 0, folders = 0;
+        directory ??= new System.Collections.BitArray(expected);
         long rootBytes = 0;
         foreach (var e in entries)
         {
             token.ThrowIfCancellationRequested();
-            if (id >= expected || (id == 0 ? e.Parent != -1 || !e.IsDirectory :
+            if (id - batchStart >= expected || (id == 0 ? e.Parent != -1 || !e.IsDirectory :
                 e.Parent < 0 || e.Parent >= id || !directory[e.Parent]))
                 throw new InvalidDataException("索引记录的父目录无效。");
             if (id == 0) rootBytes = e.CountedBytes;
             directory[id] = e.IsDirectory;
             var stamp = e.Stamp;
             var kind = SpaceKinds.Of(e);
-            Integer(1, id);
+            if (id == batchStart) Integer(1, id);
+            else if (id == batchStart + 1) Check(raw.sqlite3_bind_null(insert, 1)); // subsequent sequential rowids
             Integer(2, e.Parent);
-            Check(raw.sqlite3_bind_text(insert, 3, e.Name));
+            if (e.Name.Length <= utf8.Length / 3)
+                Check(raw.sqlite3_bind_text(insert, 3, utf8[..Encoding.UTF8.GetBytes(e.Name, utf8)]));
+            else Check(raw.sqlite3_bind_text(insert, 3, e.Name));
             if (UpperOverride(e.Name) is { } upper)
+            {
                 Check(raw.sqlite3_bind_text(insert, 4, upper));
-            else
+                hasUpperOverride = true;
+            }
+            else if (hasUpperOverride)
+            {
                 Check(raw.sqlite3_bind_null(insert, 4));
+                hasUpperOverride = false;
+            }
+            wideIds |= stamp.Identity.High != 0;
             Integer(5, unchecked((long)stamp.Identity.Volume));
             Integer(6, unchecked((long)stamp.Identity.Low));
             Integer(7, unchecked((long)stamp.Identity.High));
@@ -314,8 +345,8 @@ public sealed partial class IndexStore
             }
             if ((++id & 8191) == 0) writing?.Report(id);
         }
-        if (id != expected || folders != expectedFolders) throw new InvalidDataException("索引记录传输不完整。");
+        if (id - batchStart != expected || folders != expectedFolders) throw new InvalidDataException("索引记录传输不完整。");
         writing?.Report(id);
-        return (rootBytes, groups.Select((g, k) => new SpaceTypeTotal((SpaceKind)k, g.Count, g.Bytes, g.Unknown)).ToArray());
+        return (rootBytes, groups.Select((g, k) => new SpaceTypeTotal((SpaceKind)k, g.Count, g.Bytes, g.Unknown)).ToArray(), wideIds);
     }
 }

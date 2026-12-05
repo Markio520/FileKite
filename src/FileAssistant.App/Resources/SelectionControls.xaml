@@ -95,9 +95,11 @@
         <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
     </Style>
     <DataTemplate x:Key="SelectionDropDownItemTemplate" x:DataType="controls:SelectionOption">
+        <!-- Inherit the presenter's effective foreground, including high-contrast selection. -->
         <TextBlock Text="{x:Bind Text}" TextTrimming="CharacterEllipsis" />
     </DataTemplate>
     <Style x:Key="SelectionDropDownItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+        <Setter Property="Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
         <Setter Property="MinHeight" Value="{StaticResource SelectionDropDownMinHeight}" />
         <Setter Property="Padding" Value="{StaticResource SelectionDropDownItemPadding}" />
         <Setter Property="Margin" Value="{StaticResource SelectionDropDownItemMargin}" />
@@ -106,7 +108,8 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListViewItem">
-                    <ListViewItemPresenter
+                    <ListViewItemPresenter x:Name="ItemPresenter"
+                        Foreground="{TemplateBinding Foreground}"
                         Control.IsTemplateFocusTarget="True"
                         ContentTransitions="{TemplateBinding ContentTransitions}"
                         HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -133,7 +136,27 @@
                         SelectionIndicatorBrush="{ThemeResource SelectionIndicatorBrush}"
                         SelectionIndicatorPointerOverBrush="{ThemeResource SelectionIndicatorBrush}"
                         SelectionIndicatorPressedBrush="{ThemeResource SelectionIndicatorBrush}"
-                        SelectionIndicatorDisabledBrush="{ThemeResource ListViewItemSelectionIndicatorDisabledBrush}" />
+                        SelectionIndicatorDisabledBrush="{ThemeResource ListViewItemSelectionIndicatorDisabledBrush}">
+                        <!-- The native presenter exposes hover and selection foregrounds, but no PressedForeground. -->
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver" />
+                                <VisualState x:Name="Selected" />
+                                <VisualState x:Name="PointerOverSelected" />
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="ItemPresenter.Foreground" Value="{ThemeResource ComboBoxItemForegroundPressed}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="PressedSelected">
+                                    <VisualState.Setters>
+                                        <Setter Target="ItemPresenter.Foreground" Value="{ThemeResource ComboBoxItemForegroundSelectedPressed}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                    </ListViewItemPresenter>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

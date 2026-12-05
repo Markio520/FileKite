@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory)][string]$PackageZip,
     [string]$Uninstaller = ''
 )
@@ -62,8 +62,10 @@ Require (-not $verify.Invoke($null, @($clean, $list))) 'A fully removed package 
 Require (@(Remove-PackageFiles $clean).Count -eq 0 -and $errors.Count -eq 0) 'Retry after removal failed.'
 
 [string]$mixed = New-Fixture '文件混放 [保留] %TMP% &'
+$localeKeep = if (Test-Path -LiteralPath (Join-Path $mixed "$runtime\mi-NZ")) { 'mi-NZ' } else { 'zh-TW' }
+$localeEmpty = if (Test-Path -LiteralPath (Join-Path $mixed "$runtime\mk-MK")) { 'mk-MK' } else { 'en-GB' }
 $changed = @('README.txt','LICENSE.txt',"$runtime\FileAssistant.App.exe")
-$extra = @('我的文件.txt','app\私人数据.txt','app\私人资料\保留.txt',"$runtime\mi-NZ\个人资料.txt")
+$extra = @('我的文件.txt','app\私人数据.txt','app\私人资料\保留.txt',"$runtime\$localeKeep\个人资料.txt")
 New-Item -Path (Join-Path $mixed 'app\私人资料') -ItemType Directory | Out-Null
 New-Item -Path (Join-Path $mixed 'app\个人空目录') -ItemType Directory | Out-Null
 foreach ($name in @($changed + $extra)) {
@@ -103,13 +105,14 @@ $retained = @(Remove-PackageFiles $mixed)
 Require ($errors.Count -eq 0 -and !(Test-Path -LiteralPath $lockedFile)) 'An unlocked file must be removable on retry.'
 Require ($retained -contains "$runtime\FileAssistant.App.exe") 'The replaced app executable should be retained.'
 Require (!(Test-Path -LiteralPath (Join-Path $mixed 'FileKite.exe'))) 'Recognized launcher was not removed after retry.'
-Require (!(Test-Path -LiteralPath (Join-Path $mixed "$runtime\mk-MK"))) 'An empty locale folder was left behind.'
-Require ([IO.File]::ReadAllText((Join-Path $mixed "$runtime\mi-NZ\个人资料.txt")) -ceq "User data $runtime\mi-NZ\个人资料.txt") 'A nonempty locale folder was deleted.'
+Require (!(Test-Path -LiteralPath (Join-Path $mixed "$runtime\$localeEmpty"))) 'An empty locale folder was left behind.'
+Require ([IO.File]::ReadAllText((Join-Path $mixed "$runtime\$localeKeep\个人资料.txt")) -ceq "User data $runtime\$localeKeep\个人资料.txt") 'A nonempty locale folder was deleted.'
 Require (Test-Path -LiteralPath (Join-Path $mixed 'app\个人空目录')) 'A user-added empty folder was deleted.'
 Require (Test-Path -LiteralPath $linkedDir) 'A junction was deleted.'
 
 [string]$alias = Join-Path $fixtureRoot 'linked-extraction'
-New-Item -ItemType Junction -Path $alias -Target $mixed | Out-Null
+& cmd.exe /c mklink /J "`"$alias`"" "`"$mixed`"" | Out-Null
+Require ($LASTEXITCODE -eq 0) 'Could not create junction for alias check.'
 Require (-not $verify.Invoke($null, @($alias, $list))) 'Extraction reached through a junction should not qualify.'
 [pscustomobject]@{ passed = $true; inventoryFiles = $list.Count; inventoryDirectories = $directories.Count; retainedMixedEntries = $retained.Count; fixture = $fixtureRoot }
 

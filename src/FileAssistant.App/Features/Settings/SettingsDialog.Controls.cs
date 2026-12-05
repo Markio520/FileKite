@@ -57,10 +57,10 @@ public sealed partial class SettingsDialog
         return grid;
     }
 
-    private static FrameworkElement Pair(FrameworkElement left, FrameworkElement? right, double minInline)
+    private static FrameworkElement Pair(FrameworkElement left, FrameworkElement? right, double minInline, int stackAt = int.MaxValue)
     {
         if (right is null) return left;
-        var panel = new SettingsPairPanel { MinimumInlineWidth = minInline };
+        var panel = new SettingsPairPanel { MinimumInlineWidth = minInline, StackAt = stackAt };
         panel.Children.Add(left);
         panel.Children.Add(right);
         return panel;
@@ -183,17 +183,26 @@ public sealed partial class SettingsDialog
 internal sealed partial class SettingsPairPanel : Panel
 {
     internal double MinimumInlineWidth { get; init; }
+    internal int StackAt { get; init; } = int.MaxValue;
     private const double Gap = 12;
+    private const double MinimumLabelWidth = 88;
+    private bool stacked;
 
     protected override Size MeasureOverride(Size available)
     {
         var left = Children[0]; var right = Children[1];
         var width = available.Width;
-        right.Measure(new(width, double.PositiveInfinity));
-        var stacked = width < MinimumInlineWidth || width - right.DesiredSize.Width - Gap < 88;
+        var valueBudget = Math.Max(0, width - MinimumLabelWidth - Gap);
+        stacked = width < MinimumInlineWidth || right is SettingsFlowPanel flow && flow.Children.Count >= StackAt;
+        if (!stacked)
+        {
+            right.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            stacked = right.DesiredSize.Width > valueBudget;
+        }
+        right.Measure(new(stacked ? width : valueBudget, double.PositiveInfinity));
         left.Measure(new(stacked ? width : Math.Max(0, width - right.DesiredSize.Width - Gap), double.PositiveInfinity));
         return stacked
-            ? new(Math.Max(left.DesiredSize.Width, right.DesiredSize.Width), left.DesiredSize.Height + 6 + right.DesiredSize.Height)
+            ? new(Math.Max(left.DesiredSize.Width, right.DesiredSize.Width), Math.Ceiling(left.DesiredSize.Height + 6 + right.DesiredSize.Height))
             : new(left.DesiredSize.Width + Gap + right.DesiredSize.Width, Math.Max(left.DesiredSize.Height, right.DesiredSize.Height));
     }
 
@@ -201,11 +210,10 @@ internal sealed partial class SettingsPairPanel : Panel
     {
         var left = Children[0]; var right = Children[1];
         var rw = Math.Min(final.Width, right.DesiredSize.Width);
-        var stacked = final.Width < MinimumInlineWidth || final.Width - rw - Gap < 88;
         if (stacked)
         {
             left.Arrange(new(0, 0, final.Width, left.DesiredSize.Height));
-            right.Arrange(new(0, left.DesiredSize.Height + 6, rw, right.DesiredSize.Height));
+            right.Arrange(new(0, left.DesiredSize.Height + 6, right is SettingsFlowPanel ? final.Width : rw, right.DesiredSize.Height));
         }
         else
         {
@@ -232,17 +240,23 @@ internal sealed partial class SettingsFlowPanel : Panel
     }
     private Size Layout(double width, bool arrange)
     {
+        var scale = XamlRoot?.RasterizationScale ?? 1;
+        // Plan the same pixel-aligned gaps WinUI will actually arrange. Several
+        // fractional gaps can otherwise push the last chip beyond the card edge.
+        var gap = UseLayoutRounding ? Math.Round(Gap * scale, MidpointRounding.AwayFromZero) / scale : Gap;
+        if (UseLayoutRounding && double.IsFinite(width)) width = Math.Floor(width * scale + .0001) / scale;
+        var tolerance = UseLayoutRounding ? .49 / scale : .5;
         double x = 0, y = 0, rowHeight = 0, used = 0;
         foreach (var child in Children)
         {
             if (child.Visibility == Visibility.Collapsed) continue;
             var w = Math.Min(width, child.DesiredSize.Width);
-            if (x > 0 && x + w > width) { x = 0; y += rowHeight + Gap; rowHeight = 0; }
+            if (x > 0 && x + w > width + tolerance) { x = 0; y += rowHeight + gap; rowHeight = 0; }
             if (arrange) child.Arrange(new(x, y, w, child.DesiredSize.Height));
             used = Math.Max(used, x + w);
             rowHeight = Math.Max(rowHeight, child.DesiredSize.Height);
-            x += w + Gap;
+            x += w + gap;
         }
-        return new(used, y + rowHeight);
+        return new(Math.Ceiling(used), Math.Ceiling(y + rowHeight));
     }
 }

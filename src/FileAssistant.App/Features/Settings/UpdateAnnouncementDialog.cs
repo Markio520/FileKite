@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using FileAssistant.App.Controls;
 using FileAssistant.App.Resources;
 using FileAssistant.Core.Settings;
+using FileAssistant.Infrastructure.Updates;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -19,7 +20,7 @@ namespace FileAssistant.App.Features.Settings;
 /// Modern, draggable, 4-edge/corner resizable, backdrop-dismissable update announcement modal dialog
 /// aligned with FileKite's global ResizableDialogShell + DialogDismiss chrome.
 /// </summary>
-internal static class UpdateAnnouncementDialog
+internal static partial class UpdateAnnouncementDialog
 {
     internal sealed record Result(bool VisitReleasePage, bool SkipThisVersion);
 
@@ -31,7 +32,8 @@ internal static class UpdateAnnouncementDialog
         FrameworkElement owner,
         string installedVersion,
         PublishedRelease release,
-        string rawNotes)
+        string rawNotes,
+        DownloadedRelease? preStaged = null)
     {
         if (owner.XamlRoot is not { } xamlRoot)
             return new Result(false, false);
@@ -436,21 +438,26 @@ internal static class UpdateAnnouncementDialog
             MinWidth = 76,
             Height = 32
         };
-        laterBtn.Click += (_, _) => dialog.Hide();
 
         var updateBtn = new Button
         {
-            Content = isNewerRelease ? InterfaceText.Get("前往更新 ↗", "Update Now ↗") : InterfaceText.Get("打开发布页 ↗", "Open GitHub ↗"),
+            Content = InterfaceText.Get("前往更新 ↗", "Update Now ↗"),
             Style = (Style)Application.Current.Resources["WorkspacePrimaryActionStyle"],
+            Background = ThemeBrush("WorkspaceAccentBrush"),
+            Foreground = ThemeBrush("WorkspaceOnAccentBrush"),
+            BorderBrush = ThemeBrush("WorkspaceAccentBrush"),
             MinWidth = 104,
-            Height = 32
+            Height = 32,
+            Visibility = isNewerRelease ? Visibility.Visible : Visibility.Collapsed
         };
-        updateBtn.Click += (_, _) =>
+        if (!isNewerRelease)
         {
-            visitRelease = true;
-            dialog.Hide();
-        };
-
+            laterBtn.Style = (Style)Application.Current.Resources["WorkspacePrimaryActionStyle"];
+            laterBtn.Background = ThemeBrush("WorkspaceAccentBrush");
+            laterBtn.Foreground = ThemeBrush("WorkspaceOnAccentBrush");
+            laterBtn.BorderBrush = ThemeBrush("WorkspaceAccentBrush");
+            laterBtn.MinWidth = 88;
+        }
         var actionButtons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -458,7 +465,8 @@ internal static class UpdateAnnouncementDialog
             VerticalAlignment = VerticalAlignment.Center
         };
         actionButtons.Children.Add(laterBtn);
-        actionButtons.Children.Add(updateBtn);
+        if (isNewerRelease)
+            actionButtons.Children.Add(updateBtn);
 
         var footerGrid = new Grid { ColumnSpacing = 12 };
         footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -467,13 +475,26 @@ internal static class UpdateAnnouncementDialog
         Grid.SetColumn(actionButtons, 1);
         footerGrid.Children.Add(actionButtons);
 
+        var footerContent = new StackPanel { Spacing = 6 };
+        if (release.IsNewerThan(installedVersion) && release.Package is not null &&
+            App.Preferences.Current.AllowInAppUpdates && UpdaterLauncher.IsSupported(Core.BundledLayout.AppDirectory))
+        {
+            AddDownloadActions(footerContent, dialog, release, updateBtn, laterBtn, skipCheck, ThemeBrush("WorkspaceTextBrush"), preStaged);
+        }
+        else
+        {
+            laterBtn.Click += (_, _) => dialog.Hide();
+            updateBtn.Click += (_, _) => { visitRelease = true; dialog.Hide(); };
+        }
+        footerContent.Children.Add(footerGrid);
+
         var footerBorder = new Border
         {
             Background = new SolidColorBrush(Colors.Transparent),
             BorderBrush = ThemeBrush("WorkspaceBorderBrush"),
             BorderThickness = new Thickness(0, 1, 0, 0),
             Padding = new Thickness(20, 12, 20, 12),
-            Child = footerGrid
+            Child = footerContent
         };
         Grid.SetRow(footerBorder, 3);
         layoutRoot.Children.Add(footerBorder);

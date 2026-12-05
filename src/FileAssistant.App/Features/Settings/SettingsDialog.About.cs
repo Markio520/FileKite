@@ -12,7 +12,7 @@ public sealed partial class SettingsDialog
 {
     private void BuildAbout()
     {
-        AddSection("版本与运行环境", "Version & environment", "纸鸢 FileKite Markio 作者 关于 软件 版本 环境 检查更新 更新公告 更新日志 诊断 日志 排障 QQ群 交流群 1135467486 GitHub 仓库 反馈 Issues .NET Windows App SDK WinUI 3 SQLite author specifications release feedback logs diagnostics",
+        AddSection("版本与运行环境", "Version & environment", "纸鸢 FileKite Markio 作者 关于 软件 版本 环境 检查更新 自动更新 静默 后台 自动下载 更新公告 更新日志 诊断 日志 排障 QQ群 交流群 1135467486 GitHub 仓库 反馈 Issues .NET Windows App SDK WinUI 3 SQLite author specifications release feedback logs diagnostics silent background",
             cards =>
         {
             var name = Label(InterfaceText.Brand, "SettingHeading");
@@ -33,16 +33,10 @@ public sealed partial class SettingsDialog
                 try
                 {
                     var result = await SettingsOperations.QueryUpdateAsync();
+                    if (!opened) return;
                     if (!result.Failed && result.UpdateAvailable && result.Release is { } release)
                     {
-                        var notes = App.FormatReleaseNotes(release);
-                        Hide();
-                        await Task.Delay(80);
-                        var choice = await UpdateAnnouncementDialog.ShowAsync(themeRoot, SettingsOperations.AppVersion, release, notes);
-                        if (choice.SkipThisVersion)
-                            await App.SavePreferenceAsync(current => current with { SkippedUpdateVersion = release.Version.ToString() });
-                        if (choice.VisitReleasePage)
-                            await Launcher.LaunchUriAsync(release.Page);
+                        await ShowReleaseAsync(release);
                         return;
                     }
                     HyperlinkButton? action = null;
@@ -71,12 +65,7 @@ public sealed partial class SettingsDialog
             {
                 var currentVer = Version.TryParse(SettingsOperations.AppVersion, out var parsed) ? parsed : new Version(1, 2, 0);
                 var previewRelease = new Core.Settings.PublishedRelease(currentVer, new Uri(SettingsOperations.ReleasesUrl), "");
-                var notes = App.FormatReleaseNotes(previewRelease);
-                Hide();
-                await Task.Delay(80);
-                var choice = await UpdateAnnouncementDialog.ShowAsync(themeRoot, SettingsOperations.AppVersion, previewRelease, notes);
-                if (choice.VisitReleasePage)
-                    await Launcher.LaunchUriAsync(previewRelease.Page);
+                await ShowReleaseAsync(previewRelease);
             });
 
             var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
@@ -91,6 +80,14 @@ public sealed partial class SettingsDialog
             cards.Children.Add(header);
             SwitchRow(cards, T("启动时自动检查更新提醒", "Check for updates at startup"), s => s.CheckUpdatesAtStartup, (s, v) => s with { CheckUpdatesAtStartup = v },
                 T("首次打开主窗口时检查 GitHub 正式版，离线时不提示", "Checks GitHub when the main window first opens. No reminder while offline."));
+            SwitchRow(cards, T("允许在应用内安装更新", "Allow in-app updates"), s => s.AllowInAppUpdates, (s, v) => s with { AllowInAppUpdates = v },
+                T("点击「立即更新」后下载并校验正式版，任务结束后重启纸鸢", "Choose Update now to download and verify a release. FileKite restarts when your tasks are finished."));
+            var silentUpdateTitle = T("检测到新版本时后台静默下载", "Download updates silently in the background");
+            var silentUpdateSwitch = Switch(silentUpdateTitle, s => s.AutoDownloadUpdates, (s, v) => s with { AutoDownloadUpdates = v });
+            Bind(s => silentUpdateSwitch.IsEnabled = s.AllowInAppUpdates);
+            Row(cards, silentUpdateTitle, silentUpdateSwitch,
+                T("发现正式版后自动在后台下载并校验，就绪后再提示一键安装并重启", "Automatically downloads and verifies new releases in the background, then prompts to install and restart."),
+                minInline: 210);
             Button copyQqBtn = null!;
             copyQqBtn = ActionButton(T("复制群号", "Copy group ID"), () =>
             {
@@ -165,8 +162,8 @@ public sealed partial class SettingsDialog
             cards =>
         {
             Row(cards, T("本机离线处理 · 零遥测", "Local processing · zero telemetry"),
-                desc: T("文件搜索、预览、转换、空间扫描和卸载清理均在本机执行。文件内容和路径保留在你的电脑上。",
-                    "File search, preview, conversion, space analysis, and cleanup run on this device. File contents and paths stay on your computer."), glyph: "\uE72E");
+                desc: T("文件操作在本机执行。启用 AI 插件后，智能体可以获取所查询的路径和元数据。",
+                    "File operations run on this device. Enabling the AI plugin lets your agent receive the paths and metadata it queries."), glyph: "\uE72E");
             var sheet = new StackPanel { Spacing = 3 };
             AddLicense(sheet, "CommunityToolkit.Mvvm / Microsoft.Data.Sqlite / TaskScheduler", "MIT", "CommunityToolkit*");
             AddLicense(sheet, "Magick.NET / PdfPig / PDFiumCore / BCUninstaller", "Apache-2.0", "Apache-2*");
@@ -182,6 +179,26 @@ public sealed partial class SettingsDialog
             string title = T("第三方开源组件与许可证清单", "Third-party components and licenses");
             cards.Children.Add(Disclosure(title, Texts(title, "Licenses/", "\uE8A5"), sheet, expanded: false));
         });
+    }
+
+    private async Task ShowReleaseAsync(Core.Settings.PublishedRelease release)
+    {
+        var dismissed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void AfterClose(ContentDialog _, ContentDialogClosedEventArgs __) => dismissed.TrySetResult();
+        Closed += AfterClose;
+        try
+        {
+            Hide();
+            await dismissed.Task.WaitAsync(App.Stopping);
+        }
+        finally { Closed -= AfterClose; }
+        var preStaged = ((App)Application.Current).TryGetStagedUpdate(release);
+        var choice = await UpdateAnnouncementDialog.ShowAsync(themeRoot, SettingsOperations.AppVersion, release, App.FormatReleaseNotes(release), preStaged);
+        if (App.Stopping.IsCancellationRequested) return;
+        if (choice.SkipThisVersion)
+            await App.SavePreferenceAsync(current => current with { SkippedUpdateVersion = release.Version.ToString() });
+        if (choice.VisitReleasePage)
+            await Launcher.LaunchUriAsync(release.Page);
     }
 
     private void AddLicense(StackPanel panel, string component, string license, string? pattern)

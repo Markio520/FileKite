@@ -8,6 +8,8 @@ namespace FileAssistant.Infrastructure.Windows;
 
 public static class LauncherShortcuts
 {
+    private static StringBuilder? spareBuffer;
+
     public static LauncherItem[] Discover(CancellationToken token)
     {
         var items = new List<LauncherItem>();
@@ -34,17 +36,24 @@ public static class LauncherShortcuts
     {
         if (file.IsFolder || !file.FullPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return new(file);
         var link = (ShortcutIcons.IShellLinkW)new ShortcutIcons.ShellLink();
+        // Shell can return a full Windows command line. Share one scratch buffer between
+        // sequential reads without sharing a mutable buffer between simultaneous callers.
+        var buffer = Interlocked.Exchange(ref spareBuffer, null) ?? new StringBuilder(32768);
         try
         {
             ((IPersistFile)link).Load(file.FullPath, 0);
-            var target = new StringBuilder(32768);
-            link.GetPath(target, target.Capacity, 0, 4);
-            var arguments = new StringBuilder(32768);
-            link.GetArguments(arguments, arguments.Capacity);
-            var path = Environment.ExpandEnvironmentVariables(target.ToString());
-            return new(file, Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : null, arguments.ToString());
+            link.GetPath(buffer, buffer.Capacity, 0, 4);
+            var path = Environment.ExpandEnvironmentVariables(buffer.ToString());
+            buffer.Clear();
+            link.GetArguments(buffer, buffer.Capacity);
+            return new(file, Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : null, buffer.ToString());
         }
         catch (Exception error) when (error is COMException or IOException or ArgumentException or UnauthorizedAccessException) { return new(file); }
-        finally { Marshal.FinalReleaseComObject(link); }
+        finally
+        {
+            buffer.Clear();
+            Interlocked.CompareExchange(ref spareBuffer, buffer, null);
+            Marshal.FinalReleaseComObject(link);
+        }
     }
 }

@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <AssemblyName>FileKite.McpServer</AssemblyName>
+    <RootNamespace>FileAssistant.McpServer</RootNamespace>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'x86'">win-x86</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <SelfContained Condition="'$(SelfContained)' == ''">true</SelfContained>
+    <SatelliteResourceLanguages>zh-CN;zh-TW;zh-Hans;zh-Hant;en-US;en</SatelliteResourceLanguages>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+    <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="1" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The WinUI desktop output already contains the native WinRT projection of the same filename.
+         Keep the managed controller and its architecture-matched loader in their own directory. -->
+    <PackageReference Include="Microsoft.Web.WebView2" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
+    <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" Private="false" />
+    <None Include="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll;$(PkgMicrosoft_Web_WebView2)/runtimes/$(RuntimeIdentifier)/native/WebView2Loader.dll"
+          Link="Workbench/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../third-party/index-lab/Microsoft.Web.WebView2-*.txt" Link="Licenses/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <ProjectReference Include="../FileAssistant.Core/FileAssistant.Core.csproj" />
+    <ProjectReference Include="../FileAssistant.Indexing/FileAssistant.Indexing.csproj" />
+    <ProjectReference Include="../FileAssistant.Indexing.Windows/FileAssistant.Indexing.Windows.csproj" />
+    <ProjectReference Include="../FileAssistant.Infrastructure/FileAssistant.Infrastructure.csproj" />
+    <ProjectReference Include="../FileAssistant.BcuCore/FileAssistant.BcuCore.csproj" />
+    <EmbeddedResource Include="../../packaging/antigravity-plugin/ui/explorer.html" LogicalName="FileKite.explorer.html" />
+    <InternalsVisibleTo Include="FileAssistant.McpServer.Tests" />
+  </ItemGroup>
+</Project>

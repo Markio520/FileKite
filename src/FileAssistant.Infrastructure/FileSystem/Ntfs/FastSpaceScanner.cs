@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
@@ -10,6 +10,10 @@ namespace FileAssistant.Infrastructure.FileSystem.Ntfs;
 /// <summary>Only the read-only helper is elevated. All ordinary file operations retain their existing token.</summary>
 public sealed class FastSpaceScanner(string helperPath, string? excludedDirectory = null) : ISpaceScanner, IStreamingSpaceScanner
 {
+    // The explicit multi-volume index command owns its own instance; cancelling UAC
+    // for that command also declines further prompts in the same run.
+    public FastSpaceScanner ForVolumeBatch() => new(helperPath, excludedDirectory);
+    public bool PermissionDeclined { get; private set; }
     private readonly SpaceScanner fallback = new(excludedDirectory);
     public IReadOnlyList<SpaceDrive> GetDrives() => fallback.GetDrives();
 
@@ -23,9 +27,16 @@ public sealed class FastSpaceScanner(string helperPath, string? excludedDirector
 
     public Task<T> ScanToAsync<T>(string root, IProgress<SpaceScanProgress>? progress, CancellationToken token,
         Func<SpaceScanMetadata, int, IEnumerable<SpaceEntry>, T> receive)
-        => ScanCoreAsync(root, progress, token, false, (r, attributes) => SpaceScanWire.Read(r, receive, token, attributes),
-            (path, notice) => fallback.ScanTo(path, progress, token, (metadata, count, rows) =>
+        => ScanToAsync(root, progress, token, receive, (path, notice) =>
+            fallback.ScanTo(path, progress, token, (metadata, count, rows) =>
                 receive(metadata with { ScanNotice = notice }, count, rows)));
+
+    // The index can publish partial search generations when the helper is declined or
+    // unavailable. The ordinary space-analysis caller continues to consume one snapshot.
+    public Task<T> ScanToAsync<T>(string root, IProgress<SpaceScanProgress>? progress, CancellationToken token,
+        Func<SpaceScanMetadata, int, IEnumerable<SpaceEntry>, T> receive, Func<string, string, T> readDirectory)
+        => ScanCoreAsync(root, progress, token, false, (r, attributes) =>
+            SpaceScanWire.Read(r, receive, token, attributes), readDirectory);
 
     private async Task<T> ScanCoreAsync<T>(string root, IProgress<SpaceScanProgress>? progress, CancellationToken token,
         bool retrySnapshotRead, Func<BinaryReader, long, T> readWire, Func<string, string, T> readDirectory)
@@ -49,7 +60,8 @@ public sealed class FastSpaceScanner(string helperPath, string? excludedDirector
             (SpaceScanner.IsFileError(error) || error is TimeoutException or InvalidOperationException))
         {
             token.ThrowIfCancellationRequested();
-            reason = error is Win32Exception { NativeErrorCode: 1223 }
+            PermissionDeclined = error is Win32Exception { NativeErrorCode: 1223 };
+            reason = PermissionDeclined
                 ? "未授予快速扫描权限，已使用目录扫描；受保护目录可能无法统计。"
                 : "快速扫描不可用，已使用目录扫描：" + error.Message;
         }
@@ -57,7 +69,7 @@ public sealed class FastSpaceScanner(string helperPath, string? excludedDirector
         return await Task.Run(() => readDirectory(root, reason), token).ConfigureAwait(false);
     }
 
-    internal static bool IsNtfsRoot(string root)
+    public static bool IsNtfsRoot(string root)
     {
         if (root.Length != 3 || !char.IsAsciiLetter(root[0]) || root[1] != ':' || root[2] != '\\') return false;
         try

@@ -20,6 +20,8 @@ public sealed class BulkStoreTests
         fixture.File(1, "multi.part..TXT");
         fixture.File(1, "no_extension");
         fixture.File(1, "trailing.");
+        fixture.File(1, new string('界', 248) + "-µ𐐨.txt");
+        fixture.File(2, new string('界', 257) + "-µ𐐨.bin");
         var info = fixture.Publish();
         var matches = entries.Skip(5).Where(e => e.Name.Contains("项目", StringComparison.Ordinal))
             .Select(e => (e.Name, Path: Path.Join(fixture.Directories[e.Parent], e.Name)))
@@ -33,13 +35,13 @@ public sealed class BulkStoreTests
             Assert.Equal(matches.Length, page.Total);
             Assert.Equal(matches.Skip(offset).Take(32), page.Items.Select(x => x.FullPath));
         }
-        foreach (var term in new[] { "µ", "σ", "Í", "📁", "ſ" })
+        foreach (var term in new[] { "µ", "σ", "Í", "📁", "ſ", "𐐀" })
         {
             var key = term.ToUpperInvariant();
             var expected = entries.Skip(5).Count(e => e.Name.ToUpperInvariant().Contains(key, StringComparison.Ordinal));
             Assert.Equal(expected, IndexedFileSearch.Query([store], new() { Text = term }, default).Total);
         }
-        Assert.Equal(matches.Length + 2, IndexedFileSearch.Query([store], new() { Text = "ext:txt" }, default).Total);
+        Assert.Equal(matches.Length + 3, IndexedFileSearch.Query([store], new() { Text = "ext:txt" }, default).Total);
         Assert.Equal(entries.Count - 5, info.Files);
 
         // Compare the entire on-disk expression index, including empty extensions,

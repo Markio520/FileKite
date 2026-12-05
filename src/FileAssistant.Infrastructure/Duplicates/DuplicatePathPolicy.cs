@@ -99,7 +99,7 @@ public sealed class DuplicatePathPolicy
         return parent;
     }
 
-    private static string? RegisteredExe(string? value)
+    internal static string? RegisteredExe(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
         var match = Regex.Match(value.Trim(), @"^(?:""([^""]+\.exe)""|([^""]+?\.exe)(?=,|\s|$))",
@@ -199,7 +199,7 @@ public sealed class DuplicatePathPolicy
     }
 
     // Recognize the actual directory even when the supplied path uses a DOS alias.
-    private static string? ResolveLocalPath(SafeFileHandle file)
+    internal static string? ResolveLocalPath(SafeFileHandle file)
     {
         Span<char> resolved = stackalloc char[512];
         var length = GetFinalPathNameByHandleW(file, ref MemoryMarshal.GetReference(resolved), (uint)resolved.Length, 0);

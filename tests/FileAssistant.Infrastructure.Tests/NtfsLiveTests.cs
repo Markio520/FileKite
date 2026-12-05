@@ -40,6 +40,14 @@ public sealed class NtfsLiveTests(ITestOutputHelper output)
                 Assert.True(DeviceIoControl(sparse.SafeFileHandle, 0x900c4, [], 0, 0, 0, out _, 0));
                 sparse.SetLength(32 * 1024 * 1024); sparse.Write(new byte[8192]); sparse.Flush(true);
             }
+            using (var mapped = new FileStream(Path.Combine(root, "mapped-sparse.bin"), FileMode.CreateNew, FileAccess.ReadWrite))
+            {
+                Assert.True(DeviceIoControl(mapped.SafeFileHandle, 0x900c4, [], 0, 0, 0, out _, 0));
+                var data = new byte[131071];
+                new Random(1).NextBytes(data);
+                mapped.Write(data);
+                mapped.Flush(true);
+            }
             using (var compressed = new FileStream(Path.Combine(root, "compressed.bin"), FileMode.CreateNew, FileAccess.ReadWrite))
             {
                 compressed.Write(new byte[128 * 1024]); compressed.Flush(true);

@@ -79,7 +79,9 @@ internal static partial class SpaceFileMetadata
     [DllImport("kernelbase.dll", EntryPoint = "GetFileInformationByName", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern bool StatByName(string path, int infoClass, out StatBasic stat, uint size);
 
-    public static Metadata Read(SafeFileHandle handle)
+    public static Metadata Read(SafeFileHandle handle) => Read(handle, out _, out _);
+
+    public static Metadata Read(SafeFileHandle handle, out long lastAccess, out uint reparseTag)
     {
         if (!ReadBasic(handle, 0, out var basic, (uint)Marshal.SizeOf<BasicInfo>()) ||
             !ReadStandard(handle, 1, out var standard, (uint)Marshal.SizeOf<StandardInfo>()))
@@ -92,9 +94,14 @@ internal static partial class SpaceFileMetadata
 
         var attributes = basic.Attributes;
         var cloud = IsOffline(attributes);
+        lastAccess = basic.LastAccess;
+        reparseTag = 0;
         if ((attributes & FileAttributes.ReparsePoint) != 0 &&
             ReadTag(handle, 9, out var tag, (uint)Marshal.SizeOf<TagInfo>()))
+        {
+            reparseTag = tag.Tag;
             cloud = IsCloudTag(tag.Tag) || (cloud && tag.Tag is not (0xA0000003 or 0xA000000C));
+        }
 
         var stamp = new SpaceStamp(identity, basic.LastWrite, basic.Change, attributes, standard.Links);
         var allocation = standard.Allocation;

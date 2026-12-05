@@ -139,6 +139,8 @@ public partial class App : Application
             activationDispatch = inbox.RunAsync(DispatchExplorerAsync, lifetime.Token);
             Window.AppWindow.Closing += OnWindowClosing;
             Window.Activated += CheckUpdateOnFirstActivation;
+            if (!unlockLaunch && (Preferences.Current.PrewarmIndex || BackgroundLaunch))
+                indexWarmup = WarmIndexAsync(waitForFrame: !BackgroundLaunch);
             if (!BackgroundLaunch && !unlockLaunch) Window.Activate();
             else if (unlockLaunch) Window.Activated += WarmAfterUnlockLaunch;
 
@@ -150,7 +152,6 @@ public partial class App : Application
             catch (Exception) { }
             throw;
         }
-        if (!unlockLaunch && (Preferences.Current.PrewarmIndex || BackgroundLaunch)) indexWarmup = WarmIndexAsync();
         startupMaintenance = Task.WhenAll(RunStartupMaintenanceAsync(),
             ReleaseStartupBuffersAsync(collectionsLoading, indexWarmup, lifetime.Token));
     }
@@ -159,7 +160,7 @@ public partial class App : Application
     {
         if (args.WindowActivationState == WindowActivationState.Deactivated) return;
         Window.Activated -= WarmAfterUnlockLaunch;
-        if (!closing && Preferences.Current.PrewarmIndex) indexWarmup = WarmIndexAsync();
+        if (!closing && Preferences.Current.PrewarmIndex) indexWarmup = WarmIndexAsync(waitForFrame: true);
     }
 
     private static async Task ReleaseStartupBuffersAsync(Task collections, Task warmup, CancellationToken stop)
@@ -186,11 +187,16 @@ public partial class App : Application
         await RequestExitAsync(forceQuit: false);
     }
 
-    private async Task RequestExitAsync(bool forceQuit)
+    private Task RequestExitAsync(bool forceQuit) => ExitGracefullyAsync(forceQuit, launchUpdater: null);
+
+    private async Task ExitGracefullyAsync(bool forceQuit, Action? launchUpdater)
     {
         if (closing || decidingClose) return;
         decidingClose = true;
-        try { if (!await ShouldExitAsync(forceQuit)) return; }
+        try
+        {
+            if (launchUpdater is null && !await ShouldExitAsync(forceQuit)) return;
+        }
         catch (Exception error) { ReportFailure(error); return; }
         finally { decidingClose = false; }
         closing = true;
@@ -232,6 +238,8 @@ public partial class App : Application
             await PaneWidths.FlushAsync();
             await Preferences.FlushAsync();
             await Space.ReleaseIndexViewAsync();
+            // Hand off only after settings and collections have been flushed successfully.
+            launchUpdater?.Invoke();
             await lifetime.CancelAsync();
             await Task.WhenAll(activations, activationDispatch);
             await startupMaintenance;
@@ -244,6 +252,7 @@ public partial class App : Application
             if (!lifetime.IsCancellationRequested) { ResumeAfterFailedClose(); return; }
         }
         launcher?.Release();
+        DisposeWheel();
         trayDrop?.Dispose();
         shell?.Dispose();
         closed = true;
@@ -361,13 +370,22 @@ public partial class App : Application
         Jobs.BatchCompleted += OnBatchCompleted;
     }
 
-    private async Task WarmIndexAsync()
+    private async Task WarmIndexAsync(bool waitForFrame)
     {
         try
         {
-            // Defer background index catch-up briefly so initial login UI stays instant with minimal startup disk I/O.
-            await Task.Delay(TimeSpan.FromSeconds(3), lifetime.Token).ConfigureAwait(false);
-            await indexRuntime!.EnsureReadyAsync(null, lifetime.Token).ConfigureAwait(false);
+            if (waitForFrame)
+            {
+                var firstFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Rendered(object? sender, RenderedEventArgs args) => firstFrame.TrySetResult();
+                CompositionTarget.Rendered += Rendered;
+                try { await firstFrame.Task.WaitAsync(lifetime.Token); }
+                finally { CompositionTarget.Rendered -= Rendered; }
+            }
+            var engine = indexRuntime!;
+            if (await Task.Run(engine.HasSavedVolumeIndex, lifetime.Token).ConfigureAwait(false))
+                await Task.Delay(TimeSpan.FromSeconds(3), lifetime.Token).ConfigureAwait(false);
+            await engine.EnsureReadyAsync(null, lifetime.Token).ConfigureAwait(false);
         }
         catch (Exception) { /* The search view presents the retained failure and an explicit retry. */ }
     }

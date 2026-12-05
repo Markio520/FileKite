@@ -1,9 +1,9 @@
-﻿using FileAssistant.Core.Features.SpaceAnalysis;
+using FileAssistant.Core.Features.SpaceAnalysis;
 using FileAssistant.Infrastructure.FileSystem.Ntfs;
 
 namespace FileAssistant.Infrastructure.FileSystem;
 
-internal sealed class DirectoryScanEntries(BinaryWriter? spool = null, string? spoolPath = null)
+internal sealed class DirectoryScanEntries(BinaryWriter? spool = null, string? spoolPath = null, bool indexing = false)
 {
     internal static T Stream<T>(Func<DirectoryScanEntries, SpaceScanMetadata> collect,
         Func<SpaceScanMetadata, int, IEnumerable<SpaceEntry>, T> consume, CancellationToken token)
@@ -21,7 +21,7 @@ internal sealed class DirectoryScanEntries(BinaryWriter? spool = null, string? s
         return consume(metadata, rows.Count, rows.Replay(reader));
     }
 
-    private readonly List<SpaceEntry>? all = spool is null ? [] : null;
+    private readonly List<SpaceEntry>? all = spool is null && !indexing ? [] : null;
     // The spool owns immutable metadata for every entry. Only mutable subtree
     // totals survive in memory once a directory has been traversed.
     private const int BlockSize = 512;
@@ -31,9 +31,10 @@ internal sealed class DirectoryScanEntries(BinaryWriter? spool = null, string? s
     public int Count { get; private set; }
     public IReadOnlyList<SpaceEntry> MemoryRows => all is null ? [] : all.AsReadOnly();
 
-    private struct DirectoryTotals(SpaceEntry row, int parentSlot)
+    private struct DirectoryTotals(SpaceEntry row, int parentSlot, int rowId = -1)
     {
         public readonly int ParentSlot = parentSlot;
+        public readonly int RowId = rowId;
         public readonly bool UnknownIdentity = !row.Stamp.Identity.IsKnown;
         public long Logical = row.LogicalBytes, Counted = row.CountedBytes;
         public SpaceEntryFlags Flags = row.Flags;
@@ -63,14 +64,14 @@ internal sealed class DirectoryScanEntries(BinaryWriter? spool = null, string? s
             all.Add(row);
             return Count++;
         }
-        try { SpaceScanWire.WriteEntry(spool!, row); }
+        try { if (spool != null) SpaceScanWire.WriteEntry(spool, row); }
         catch (IOException ex) { throw new InvalidOperationException("临时扫描存储写入失败。", ex); }
         Count++;
         if (row.IsDirectory)
         {
             int slot = folders++;
             if (slot % BlockSize == 0) blocks.Add(new DirectoryTotals[BlockSize]);
-            DirectoryAt(slot) = new(row, parentSlot);
+            DirectoryAt(slot) = new(row, parentSlot, Count - 1);
             return slot;
         }
         DirectoryAt(parentSlot).Include(row.LogicalBytes, row.CountedBytes, row.Flags, !row.Stamp.Identity.IsKnown);
@@ -104,6 +105,16 @@ internal sealed class DirectoryScanEntries(BinaryWriter? spool = null, string? s
         {
             var child = DirectoryAt(i);
             DirectoryAt(child.ParentSlot).Include(child.Logical, child.Counted, child.Flags, child.UnknownIdentity);
+        }
+    }
+
+    public void PublishDirectoryTotals(Action<int, long, long, SpaceEntryFlags> publish)
+    {
+        for (int slot = 0; slot < folders; slot++)
+        {
+            var totals = DirectoryAt(slot);
+            publish(totals.RowId, totals.Logical, totals.Counted, totals.Flags);
+            if ((slot + 1) % BlockSize == 0) blocks[slot / BlockSize] = [];
         }
     }
 

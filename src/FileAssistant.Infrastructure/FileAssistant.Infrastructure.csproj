@@ -6,6 +6,8 @@
     <PackageReference Include="PDFiumCore" />
     <PackageReference Include="PdfPig" />
     <EmbeddedResource Include="../../engines/manifest.json" LogicalName="FileAssistant.EngineManifest.json" />
+    <EmbeddedResource Include="../../packaging/antigravity-plugin/plugin.json" LogicalName="FileAssistant.AntigravityPlugin.json" />
+    <EmbeddedResource Include="../../packaging/antigravity-plugin/skills/filekite-advisor/SKILL.md" LogicalName="FileAssistant.AntigravitySkill.md" />
   </ItemGroup>
 
   <ItemGroup>

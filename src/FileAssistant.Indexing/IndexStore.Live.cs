@@ -1,4 +1,4 @@
-﻿using FileAssistant.Core.Features.SpaceAnalysis;
+using FileAssistant.Core.Features.SpaceAnalysis;
 using Microsoft.Data.Sqlite;
 
 namespace FileAssistant.Indexing;
@@ -30,9 +30,9 @@ public sealed partial class IndexStore
         return cmd.ExecuteScalar() is not null;
     }
 
-    private static void InitializeLive(SqliteConnection db, SqliteTransaction tx, string root, JournalCursor? cursor)
+    private static void InitializeLive(SqliteConnection db, SqliteTransaction tx, string root, JournalCursor? cursor, bool wideIds)
     {
-        Run(db, tx, DirectorySchema + LiveEntryIndexes + """
+        Run(db, tx, DirectorySchema + PhysicalFileIndex(wideIds) + LiveEntryIndexes + """
             CREATE TABLE live_state(id INTEGER PRIMARY KEY CHECK(id=1),journal INTEGER,next INTEGER);
             WITH RECURSIVE dirs(id,path,prefix,flags,protected) AS (
               SELECT id,$p0,$p1,flags,0 FROM entries WHERE id=0
@@ -64,10 +64,15 @@ public sealed partial class IndexStore
         CREATE TABLE live_dirs(id INTEGER PRIMARY KEY,path TEXT NOT NULL,own_flags INTEGER NOT NULL DEFAULT 0,
             prefix_override TEXT,prefix TEXT AS (coalesce(prefix_override,rtrim(path,char(92))||char(92))) VIRTUAL);
         """;
+    // Keep both halves in the row and in identity predicates. A volume whose IDs all fit
+    // in 64 bits can seek by the low half without duplicating a constant in every index key.
+    private static string PhysicalFileIndex(bool wideIds) => wideIds
+        ? "CREATE INDEX physical_files ON entries(file_low,file_high);"
+        : "CREATE INDEX physical_files ON entries(file_low);";
+
     private const string LiveEntryIndexes = """
-        CREATE INDEX physical_files ON entries(file_low,file_high);
-        CREATE INDEX live_name_order ON entries(name COLLATE WINORD,parent);
-        CREATE INDEX live_directory_children ON entries(parent) WHERE kind=1;
+        CREATE INDEX IF NOT EXISTS live_name_order ON entries(name COLLATE WINORD,parent);
+        CREATE INDEX IF NOT EXISTS live_directory_children ON entries(parent) WHERE kind=1;
         """;
     // A case-sensitive directory can contain both spelling variants. Enforce exact uniqueness with
     // an indexed probe of their shared WINORD range instead of storing every filename a second time.

@@ -9,7 +9,7 @@ try {
     if (-not $Offline -and -not $Everything) { & (Join-Path $PSScriptRoot 'restore-processing-engines.ps1') }
     if (-not $Offline -and $Office) { & (Join-Path $PSScriptRoot 'restore-office-engine.ps1') -Extract }
     $taskFilter = if ($Everything) { 'Category=Everything' } elseif ($Office) { 'Category=Office' } else { 'Category!=Everything&Category!=Office' }
-    $taskProjects = if ($Everything -or $Office) { @('tests/FileAssistant.Infrastructure.Tests/FileAssistant.Infrastructure.Tests.csproj') } else { @('tests/FileAssistant.Core.Tests/FileAssistant.Core.Tests.csproj', 'tests/FileAssistant.Infrastructure.Tests/FileAssistant.Infrastructure.Tests.csproj', 'tests/FileAssistant.Indexing.Tests/FileAssistant.Indexing.Tests.csproj', 'tests/FileAssistant.App.Tests/FileAssistant.App.Tests.csproj') }
+    $taskProjects = if ($Everything -or $Office) { @('tests/FileAssistant.Infrastructure.Tests/FileAssistant.Infrastructure.Tests.csproj') } else { @('tests/FileAssistant.Core.Tests/FileAssistant.Core.Tests.csproj', 'tests/FileAssistant.Infrastructure.Tests/FileAssistant.Infrastructure.Tests.csproj', 'tests/FileAssistant.Indexing.Tests/FileAssistant.Indexing.Tests.csproj', 'tests/FileAssistant.App.Tests/FileAssistant.App.Tests.csproj', 'tests/FileAssistant.McpServer.Tests/FileAssistant.McpServer.Tests.csproj') }
     foreach ($taskProject in $taskProjects) {
         $taskArguments = @('test', $taskProject, '--filter', $taskFilter, '--verbosity', 'minimal')
         if ($Offline) { $taskArguments += @('--no-build', '--no-restore') }

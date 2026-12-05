@@ -6,7 +6,7 @@
     xmlns:controls="using:FileAssistant.App.Controls"
     xmlns:local="using:FileAssistant.App.Features.FloatingSearch"
     Title="纸鸢 · 悬浮搜索">
-    <Grid x:Name="Surface" Background="Transparent" AllowDrop="True" DragOver="DragPrograms" Drop="DropPrograms" PreviewKeyDown="OnKey">
+    <Grid x:Name="Surface" Background="Transparent" AllowDrop="True" PreviewKeyDown="OnKey">
         <Grid.Resources>
             <ResourceDictionary>
                 <ResourceDictionary.ThemeDictionaries>
@@ -369,18 +369,25 @@
                         </Grid>
 
                         <!-- Favorites 8-Column Grid (Drag to Reorder Alt+1..9) -->
-                        <GridView x:Name="FavoritesGrid" ItemTemplate="{StaticResource FavTile}" ItemContainerStyle="{StaticResource FavTileItem}"
-                            SelectionMode="Single" IsItemClickEnabled="False" MaxHeight="160"
-                            CanDragItems="True" CanReorderItems="True" AllowDrop="True"
-                            DragItemsStarting="FavoritesGrid_DragItemsStarting" DragItemsCompleted="FavoritesGrid_DragItemsCompleted"
-                            ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                            SelectionChanged="FavoriteSelected" DoubleTapped="OpenSelected" ContextRequested="ShowMenu" SizeChanged="FavoritesGrid_SizeChanged">
-                            <GridView.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <ItemsWrapGrid x:Name="FavoritesWrapGrid" Orientation="Horizontal" ItemWidth="78" ItemHeight="74" />
-                                </ItemsPanelTemplate>
-                            </GridView.ItemsPanel>
-                        </GridView>
+                        <Grid x:Name="FavoriteDropHost" DragLeave="Favorites_DragLeave">
+                            <GridView x:Name="FavoritesGrid" ItemTemplate="{StaticResource FavTile}" ItemContainerStyle="{StaticResource FavTileItem}"
+                                SelectionMode="Single" IsItemClickEnabled="False" MaxHeight="160"
+                                CanDragItems="True" CanReorderItems="False" AllowDrop="True"
+                                DragStarting="Favorite_DragStarting"
+                                DragItemsStarting="FavoritesGrid_DragItemsStarting" DragItemsCompleted="FavoritesGrid_DragItemsCompleted"
+                                ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                SelectionChanged="FavoriteSelected" DoubleTapped="OpenSelected" ContextRequested="ShowMenu" SizeChanged="FavoritesGrid_SizeChanged">
+                                <GridView.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <ItemsWrapGrid x:Name="FavoritesWrapGrid" Orientation="Horizontal" ItemWidth="78" ItemHeight="74" />
+                                    </ItemsPanelTemplate>
+                                </GridView.ItemsPanel>
+                            </GridView>
+                            <Canvas IsHitTestVisible="False">
+                                <Border x:Name="FavoriteInsertionLine" Width="3" CornerRadius="1.5" Opacity="0.55"
+                                    Background="{ThemeResource WorkspaceSuccessBrush}" Visibility="Collapsed" />
+                            </Canvas>
+                        </Grid>
 
                         <TextBlock x:Name="FavoritesEmpty" Text="可直接拖入程序或快捷方式，或点击右上角「+ 添加程序」" FontSize="11.5" Foreground="{ThemeResource LauncherMutedBrush}" Margin="8,4,8,6" Visibility="Collapsed" />
 
@@ -436,13 +443,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Viewbox Width="15" Height="15" AutomationProperties.Name="纸鸢">
-                    <Canvas Width="382" Height="378">
-                        <Path x:Name="Brand" Data="M0,33 L58,35 L27,0 L201,27 L257,94 L300,50 L344,44 L377,89 L339,82 L326,177 L197,270 L204,312 L106,376 L168,170 Z" />
-                        <Path Fill="#45FFFFFF" Data="M201,27 L326,177 L168,170 Z M168,170 L179,308 L106,376 Z" />
-                        <Path Fill="#43000000" Data="M0,33 L58,35 L168,170 Z M344,44 L339,82 L377,89 Z" />
-                    </Canvas>
-                </Viewbox>
+                <Image x:Name="Brand" Width="15" Height="15" Stretch="Uniform" AutomationProperties.Name="纸鸢" />
                 <Grid Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock x:Name="PathLabel" FontSize="11" FontFamily="Consolas" VerticalAlignment="Center" Foreground="{ThemeResource LauncherMutedBrush}" TextTrimming="CharacterEllipsis" SizeChanged="PathLabel_SizeChanged" />
                     <Border x:Name="FooterToast" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center"

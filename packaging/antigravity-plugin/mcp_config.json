@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "filekite": {
+      "command": "cmd.exe",
+      "cwd": "${PLUGIN_ROOT}/server",
+      "args": ["/d", "/c", ".\\FileKite.McpServer.exe"]
+    }
+  }
+}

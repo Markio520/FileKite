@@ -11,7 +11,8 @@ public interface ICopyFileTransfer
     void Copy(string source, string temporary, Action<long> progress, CancellationToken token);
 }
 
-public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? transfer = null) : ICopyService
+public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? transfer = null,
+    Action<string, FileStamp>? copiedOutput = null) : ICopyService
 {
     private const string BothEndsExistMarker = "两处均有文件";
     private readonly CopyRecoveryStore recovery = new(recoveryDirectory);
@@ -340,6 +341,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
 
                     if (!isMove)
                     {
+                        copiedOutput?.Invoke(item.Target, copied);
                         var output = new ProducedFile(item.Target, copied.Length, new DateTimeOffset(new DateTime(copied.ModifiedUtcTicks, DateTimeKind.Utc)), [item.Source.Path]);
                         results.Add(new(item, CopyOutcome.Success, note ?? (item.Action == CopyAction.Number ? "已复制，目标名称已编号。" : "已复制并校验。"), output));
                         continue;

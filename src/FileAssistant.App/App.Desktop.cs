@@ -49,7 +49,9 @@ public partial class App
 
     private void InstallDesktopShell()
     {
-        shell = new(WindowHandle, Preferences.Current.Shortcuts, InterfaceText.Brand, AppIconAssets.Ico(Preferences.Current.AppIcon));
+        shell = new(WindowHandle, Preferences.Current.Shortcuts, InterfaceText.Brand, AppIconAssets.Ico(Preferences.Current.AppIcon), Preferences.Current.ShortcutFocus);
+        shell.HotkeySuspensionChanged += () => { ApplyWheelPreferences(); GlobalInputPauseChanged?.Invoke(); };
+        ApplyWheelPreferences();
         shell.MenuLabel = cmd => cmd switch
         {
             TrayCommand.Open => InterfaceText.Get("打开主窗口", "Open main window"),
@@ -74,7 +76,7 @@ public partial class App
         });
         shell.Hotkey += action => DispatcherQueue.TryEnqueue(() =>
         {
-            if (closing || decidingClose || SettingsDialog.IsRecordingShortcut) return;
+            if (closing || decidingClose || GlobalInputPaused || SettingsDialog.IsRecordingShortcut) return;
             if (action == ShortcutAction.GlobalSearch)
             {
                 try { ToggleLauncher(); } catch (Exception error) { ReportFailure(error); }
@@ -111,6 +113,9 @@ public partial class App
 
     private void PrepareSettings(AppSettings previous, AppSettings next)
     {
+        // A language change rebuilds the main window's XAML input elements. Retire the
+        // hidden tray window while its original non-client input site is still valid.
+        if (previous.Language != next.Language) ReleaseIdleTrayMenu();
         if (previous.AppIcon != next.AppIcon)
         {
             var path = AppIconAssets.Ico(next.AppIcon);
@@ -146,6 +151,9 @@ public partial class App
 
     public static IReadOnlyDictionary<ShortcutAction, string> ShortcutWarnings =>
         ((App)Current).shell?.Warnings ?? new Dictionary<ShortcutAction, string>();
+    internal static bool GlobalInputPaused => ((App)Current).shell?.HotkeysSuspended ?? false;
+    internal static FocusPauseReason CurrentFocusPause => ((App)Current).shell?.FocusPause ?? FocusPauseReason.None;
+    internal static event Action? GlobalInputPauseChanged;
     public static void SetShortcutRecording(bool recording)
     {
         var shell = ((App)Current).shell;
@@ -168,8 +176,16 @@ public partial class App
         try
         {
             var defaults = new ShortcutBindings();
-            if (Preferences.Current.Shortcuts == defaults) ((App)Current).shell?.ChangeHotkeys(defaults, retryUnavailable: true);
-            else await Preferences.UpdateAsync(s => s with { Shortcuts = defaults });
+            var wheel = Preferences.Current.Wheel;
+            bool wheelDefault = wheel.Trigger == WheelTrigger.X1 && wheel.CustomTrigger == RadialWheelSettings.DefaultKeyboardTrigger;
+            if (Preferences.Current.Shortcuts == defaults && wheelDefault)
+                ((App)Current).shell?.ChangeHotkeys(defaults, retryUnavailable: true);
+            else
+                await Preferences.UpdateAsync(s => s with
+                {
+                    Shortcuts = defaults,
+                    Wheel = s.Wheel with { Trigger = WheelTrigger.X1, CustomTrigger = RadialWheelSettings.DefaultKeyboardTrigger }
+                });
             return null;
         }
         catch (Exception error) { return error.Message; }
@@ -195,7 +211,10 @@ public partial class App
         if (initial || old!.LogicalSpaceSize != s.LogicalSpaceSize)
             Space.ApplyPreferences();
         if (initial) return;
-        if (old!.PrewarmIndex != s.PrewarmIndex && s.PrewarmIndex) indexWarmup = WarmIndexAsync();
+        if (old!.ShortcutFocus != s.ShortcutFocus) shell?.ConfigureFocus(s.ShortcutFocus);
+        if (old.Wheel != s.Wheel || old.Mode != s.Mode || old.Palette != s.Palette || old.Language != s.Language || old.AppIcon != s.AppIcon || old.Animations != s.Animations)
+            ApplyWheelPreferences();
+        if (old!.PrewarmIndex != s.PrewarmIndex && s.PrewarmIndex) indexWarmup = WarmIndexAsync(waitForFrame: false);
         if (old.IndexedVolumes != s.IndexedVolumes && indexRuntime is not null) _ = UpdateVolumesAsync();
         if (old.Units != s.Units || old.ShowExtensions != s.ShowExtensions)
         {
@@ -320,12 +339,15 @@ public partial class App
                 return false;
             }
         }
-        var busy = Jobs.HasRunningJobs || Copy.IsBusy || Conversion.IsBusy || Naming.IsBusy || Cleanup.IsBusy || Space.IsBusy || EngineSettings.IsBusy ||
-            Search.IsBusy || Workspace.IsLoading || CopyInput.IsLoading || Conversion.Input.IsLoading || Naming.Input.IsLoading || !indexWarmup.IsCompleted;
-        return !s.ConfirmBusyExit || !busy || MessageBox(WindowHandle,
+        return !s.ConfirmBusyExit || !HasActiveWork || MessageBox(WindowHandle,
             InterfaceText.Get("仍有后台任务。退出会取消这些任务，是否继续？", "Background tasks are running. Cancel them and quit?"),
             InterfaceText.Get("退出纸鸢", "Quit FileKite"), 0x124) == 6;
     }
+
+    private bool HasActiveWork => Jobs.HasRunningJobs || Copy.IsBusy || Conversion.IsBusy || Naming.IsBusy ||
+        Cleanup.IsBusy || Space.IsBusy || EngineSettings.IsBusy || Search.IsBusy || Workspace.IsLoading ||
+        CopyInput.IsLoading || Conversion.Input.IsLoading || Naming.Input.IsLoading || !indexWarmup.IsCompleted ||
+        ((MainWindow)Window).WorkspacePage?.IsProcessingDuplicates == true;
 
     private void OnBatchCompleted(object? sender, BatchCompletion result)
     {
@@ -341,6 +363,22 @@ public partial class App
     private async Task RunStartupMaintenanceAsync()
     {
         try { await SettingsOperations.PruneExpiredAsync(); } catch (Exception e) { ReportFailure(e); }
+        try
+        {
+            if (Version.TryParse(SettingsOperations.AppVersion, out var installed))
+                Infrastructure.Updates.ReleaseDownload.PruneOldPackages(ProfileDirectory, removeAtOrBelow: installed);
+        }
+        catch (Exception e) { ReportFailure(e); }
+        try
+        {
+            if (Preferences.Current.AutoSyncAiClients)
+            {
+                var mcpExe = Path.Combine(AppContext.BaseDirectory, "FileKite.McpServer.exe");
+                if (File.Exists(mcpExe))
+                    await Task.Run(() => new Infrastructure.Mcp.McpClientIntegrator(mcpExe, ProfileDirectory).SyncOutdatedConnected());
+            }
+        }
+        catch (Exception e) { LogWarning("AiClientAutoSync", e); }
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int MessageBox(nint window, string text, string caption, uint buttons);

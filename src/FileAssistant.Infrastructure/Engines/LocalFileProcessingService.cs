@@ -14,7 +14,8 @@ using ImageMagick;
 namespace FileAssistant.Infrastructure.Engines;
 
 /// <summary>Shared local engines. Preview caches are never used as conversion inputs.</summary>
-public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecutionSlots? slots = null) : IFileProcessingService
+public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecutionSlots? slots = null,
+    Action<string, FileAssistant.Core.Features.Organize.FileStamp>? convertedOutput = null) : IFileProcessingService
 {
     private readonly SemaphoreSlim previewGate = new(1, 1);
     private readonly BatchExecutionSlots executionSlots = slots ?? new(1);
@@ -225,7 +226,7 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
             return new ConversionReport(results, token.IsCancellationRequested);
         }, CancellationToken.None);
 
-    private static async Task<ConversionItemResult> ConvertItemAsync(ConversionPlanItem item, ConversionPlan plan,
+    private async Task<ConversionItemResult> ConvertItemAsync(ConversionPlanItem item, ConversionPlan plan,
         HashSet<string> sources, HashSet<string> plannedOutputs, FfmpegConverter media, string? office, CancellationToken token)
     {
         if (item.Sources.Count == 0 || item.Sources.Any(source => !ConversionCapabilities.GetTargets(source.Path, includeSameFormat: true).Contains(plan.Request.Target)))
@@ -268,6 +269,7 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
             }
             foreach (var source in item.Sources) Verify(source);
             token.ThrowIfCancellationRequested();
+            var outputStamp = convertedOutput is null ? null : CopyFileSystem.Stamp(temporary, false, token);
             if (item.OverwriteTarget is { } expected)
             {
                 if (plan.Request.Collision != ConversionCollision.Overwrite || !CopyFileSystem.Same(expected, CopyFileSystem.Stamp(target, false, token)))
@@ -288,6 +290,7 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
                 }
             }
             var info = new FileInfo(target);
+            if (outputStamp is not null) convertedOutput!.Invoke(target, outputStamp);
             result = new(item with { OutputPath = target }, new(target, info.Length, info.LastWriteTimeUtc, item.Sources.Select(source => source.Path).ToArray()), "已完成");
         }
         catch (IOException) when (plan.Request.Collision == ConversionCollision.Skip && Exists(target)) { result = Skipped(); }

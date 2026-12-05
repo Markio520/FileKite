@@ -1,0 +1,218 @@
+<UserControl
+    x:Class="FileAssistant.App.Features.Settings.WheelEditorView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:FileAssistant.App.Controls"
+    SizeChanged="Editor_SizeChanged">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="WheelStage" Color="#F5F4EE"/>
+                    <SolidColorBrush x:Key="WheelStageCard" Color="#FCFBF8"/>
+                    <SolidColorBrush x:Key="WheelDot" Color="#1322241E"/>
+                    <SolidColorBrush x:Key="WheelPanel" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="WheelSoft" Color="#EFEEE8"/>
+                    <SolidColorBrush x:Key="WheelBorder" Color="#1C252620"/>
+                    <SolidColorBrush x:Key="WheelMuted" Color="#63665D"/>
+                    <SolidColorBrush x:Key="WheelFaint" Color="#93968C"/>
+                    <SolidColorBrush x:Key="WheelAccent" Color="#292E25"/>
+                    <SolidColorBrush x:Key="WheelTint" Color="#14292E25"/>
+                    <SolidColorBrush x:Key="WheelEmpty" Color="#EEFAF9F5"/>
+                    <SolidColorBrush x:Key="WheelStroke" Color="#20252620"/>
+                    <SolidColorBrush x:Key="WheelFill" Color="#FCFFFFFF"/>
+                    <SolidColorBrush x:Key="WheelHub" Color="#FFFFFF"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="WheelStage" Color="#15181F"/>
+                    <SolidColorBrush x:Key="WheelStageCard" Color="#1A1E27"/>
+                    <SolidColorBrush x:Key="WheelDot" Color="#12FFFFFF"/>
+                    <SolidColorBrush x:Key="WheelPanel" Color="#1F232C"/>
+                    <SolidColorBrush x:Key="WheelSoft" Color="#262B36"/>
+                    <SolidColorBrush x:Key="WheelBorder" Color="#1CFFFFFF"/>
+                    <SolidColorBrush x:Key="WheelMuted" Color="#9DA2B0"/>
+                    <SolidColorBrush x:Key="WheelFaint" Color="#727887"/>
+                    <SolidColorBrush x:Key="WheelAccent" Color="#C24B44"/>
+                    <SolidColorBrush x:Key="WheelTint" Color="#2AC24B44"/>
+                    <SolidColorBrush x:Key="WheelEmpty" Color="#D61E232E"/>
+                    <SolidColorBrush x:Key="WheelStroke" Color="#24FFFFFF"/>
+                    <SolidColorBrush x:Key="WheelFill" Color="#F5242935"/>
+                    <SolidColorBrush x:Key="WheelHub" Color="#1D212B"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="WheelStage" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WheelStageCard" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WheelDot" Color="Transparent"/>
+                    <SolidColorBrush x:Key="WheelStroke" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="WheelFill" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WheelHub" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WheelPanel" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WheelSoft" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WheelBorder" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="WheelMuted" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="WheelFaint" Color="{ThemeResource SystemColorGrayTextColor}"/>
+                    <SolidColorBrush x:Key="WheelAccent" Color="{ThemeResource SystemColorHighlightColor}"/>
+                    <SolidColorBrush x:Key="WheelTint" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WheelEmpty" Color="{ThemeResource SystemColorWindowColor}"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <Style x:Key="WheelButton" TargetType="Button">
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="24"/>
+                <Setter Property="Padding" Value="7,2"/>
+                <Setter Property="CornerRadius" Value="7"/>
+                <Setter Property="Background" Value="{ThemeResource WheelPanel}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource WheelBorder}"/>
+            </Style>
+            <Style x:Key="WheelHeaderDropDown" TargetType="DropDownButton" BasedOn="{StaticResource SelectionDropDownButtonStyle}">
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="24"/>
+                <Setter Property="Height" Value="24"/>
+                <Setter Property="Padding" Value="8,0,6,0"/>
+                <Setter Property="FontSize" Value="11.5"/>
+                <Setter Property="CornerRadius" Value="6"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Single 48px Fused Top Header Bar (Variant B) -->
+        <Grid x:Name="WheelHeader" MinHeight="48" Padding="16,8,12,8"
+              BorderBrush="{ThemeResource WheelBorder}" BorderThickness="0,0,0,1" ColumnSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel x:Name="HeaderLeft" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                <TextBlock x:Name="WheelTitle" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,2,0"/>
+
+                <!-- Compact Numbered Page Switcher [1][2][+] -->
+                <Border Background="{ThemeResource WheelSoft}" BorderBrush="{ThemeResource WheelBorder}"
+                        BorderThickness="1" CornerRadius="9" Padding="2" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <StackPanel x:Name="PageTabs" Orientation="Horizontal" Spacing="2"/>
+                        <Button x:Name="AddPage" Style="{StaticResource WheelButton}" Content="+" Click="AddPage_Click"
+                                MinWidth="24" Width="24" Height="24" Padding="0" CornerRadius="6"
+                                Background="Transparent" BorderThickness="0" Foreground="{ThemeResource WheelMuted}"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Merged Selection Capsule [Style | Count] -->
+                <Border x:Name="ConfigCapsule" Background="{ThemeResource WheelPanel}" BorderBrush="{ThemeResource WheelBorder}"
+                        BorderThickness="1" CornerRadius="9" Padding="2" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
+                        <controls:SelectionDropDown x:Name="StyleDropDown" Style="{StaticResource WheelHeaderDropDown}" SelectionCommitted="StyleDropDown_Committed"/>
+                        <Border Width="1" Height="12" Margin="1,0" VerticalAlignment="Center" Background="{ThemeResource WheelBorder}"/>
+                        <controls:SelectionDropDown x:Name="CountDropDown" Style="{StaticResource WheelHeaderDropDown}" SelectionCommitted="CountDropDown_Committed"/>
+                    </StackPanel>
+                </Border>
+
+                <Button x:Name="Clear" Style="{StaticResource WheelButton}" Click="Clear_Click"
+                        Height="28" Padding="8,0" Background="Transparent" BorderThickness="0"
+                        Foreground="{ThemeResource WheelMuted}" FontSize="12" VerticalAlignment="Center"/>
+            </StackPanel>
+
+            <StackPanel x:Name="HeaderTools" Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <TextBlock x:Name="EnableLabel" FontSize="12" VerticalAlignment="Center"/>
+                <ToggleSwitch x:Name="Master" MinWidth="0" OnContent="" OffContent="" Toggled="Enabled_Toggled" VerticalAlignment="Center"/>
+                <Button x:Name="CloseButton" Style="{StaticResource WheelButton}" Click="Close_Click"
+                        Width="26" Height="26" Padding="0" Background="Transparent" BorderThickness="0" Content="✕"/>
+            </StackPanel>
+        </Grid>
+
+        <ScrollViewer x:Name="BodyScroll" Grid.Row="1" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollMode="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+            <Grid x:Name="Body">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="276"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Variant C Rounded Inset Stage Frame + Pure Open Wheel Space -->
+                <Grid x:Name="Stage" Background="{ThemeResource WheelStage}" Padding="12" PointerWheelChanged="Dial_Wheel">
+                    <Border x:Name="StageFrame" CornerRadius="14" BorderThickness="1"
+                            BorderBrush="{ThemeResource WheelBorder}" Background="{ThemeResource WheelStageCard}">
+                        <Grid x:Name="StageCanvas" SizeChanged="Stage_SizeChanged">
+                            <Path x:Name="Dots" IsHitTestVisible="False" Stroke="{ThemeResource WheelDot}"
+                                  StrokeThickness="1.6" StrokeDashArray="0.14,7.86" StrokeDashCap="Round"/>
+
+                            <Viewbox x:Name="WheelBox" MaxWidth="358" MaxHeight="358" Stretch="Uniform" Margin="10,12,10,36"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Canvas x:Name="Dial" Width="360" Height="360" Background="Transparent" AllowDrop="True"
+                                        DragOver="Dial_DragOver" DragLeave="Dial_DragLeave" Drop="Dial_Drop"
+                                        PointerPressed="Dial_Pressed" PointerMoved="Dial_Moved" PointerReleased="Dial_Released"
+                                        PointerExited="Dial_Exited"
+                                        PointerCaptureLost="Dial_CaptureLost" PointerCanceled="Dial_CaptureLost"
+                                        RightTapped="Dial_RightTapped">
+                                    <Canvas x:Name="DialRing" Width="360" Height="360" IsHitTestVisible="False"/>
+                                    <Canvas x:Name="DialHub" Width="360" Height="360" IsHitTestVisible="False"/>
+                                </Canvas>
+                            </Viewbox>
+
+                            <TextBlock x:Name="Hint" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                       Margin="14,0,14,14" FontSize="11" TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource WheelFaint}" IsHitTestVisible="False"/>
+
+                            <Border x:Name="ToastHost" IsHitTestVisible="False" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Top"
+                                    MaxWidth="345" Padding="12,5" Margin="0,12,0,0" CornerRadius="12"
+                                    Background="{ThemeResource WheelPanel}" BorderThickness="1" BorderBrush="{ThemeResource WheelBorder}">
+                                <TextBlock x:Name="Toast" FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- Right Action Library Drawer -->
+                <Grid x:Name="Library" Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource WheelBorder}" Background="{ThemeResource WheelPanel}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Spacing="7" Padding="10" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource WheelBorder}">
+                        <Grid ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="LibrarySearch" FontSize="12" MinHeight="28" Padding="8,3" TextChanged="Search_Changed"/>
+                            <Button x:Name="Batch" Grid.Column="1" Style="{StaticResource WheelButton}" Click="Batch_Click"/>
+                        </Grid>
+                        <Grid x:Name="Categories" Background="{ThemeResource WheelSoft}" CornerRadius="9" Padding="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                        </Grid>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="LibraryItems" Padding="8,7" Spacing="3"/>
+                    </ScrollViewer>
+                    <Border Grid.Row="2" Padding="8" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource WheelBorder}">
+                        <Grid x:Name="Footer"/>
+                    </Border>
+                </Grid>
+            </Grid>
+        </ScrollViewer>
+
+        <Canvas x:Name="DragOverlay" Grid.RowSpan="2" IsHitTestVisible="False" Canvas.ZIndex="20"/>
+    </Grid>
+</UserControl>

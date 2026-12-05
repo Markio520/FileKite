@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Text.Json;
 using FileAssistant.Core.Features.Search;
 using FileAssistant.Core.Features.SpaceAnalysis;
@@ -37,6 +37,11 @@ if (args is ["directory-scan", var directoryRoot])
             scanMs = (long)scan.Elapsed.TotalMilliseconds, totalMs = watch.ElapsedMilliseconds, peakPrivateMiB = scanLimit.PeakBytes() / 1048576.0 };
     });
     Console.WriteLine(JsonSerializer.Serialize(result));
+    return;
+}
+if (args.Length is 4 or 5 && args[0] == "cold-keyword" && (args.Length == 4 || args[4] == "defaults"))
+{
+    await StartupAcceptance.MeasureKeywordAsync(args[1], args[2], args[3], useAppDefaults: args.Length == 5);
     return;
 }
 if (args.Length > 0 && args[0] is "engine-startup" or "engine-replay" or "journal-range")

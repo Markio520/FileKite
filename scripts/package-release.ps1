@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = '1.2.2',
+    [string]$Version = '1.3.0',
     [ValidateSet('x64', 'x86', 'ARM64')]
     [string]$Architecture = 'x64',
     [string]$OutputZip = '',
@@ -46,6 +46,11 @@ try {
     if (-not (Test-Path -LiteralPath $appPri) -or (Get-Item -LiteralPath $appPri).Length -lt 1000000) {
         throw "Self-contained FileAssistant.App.pri is missing or incomplete at $buildOut; WinUI themes would fail to load."
     }
+    foreach ($helperExe in @('FileKite.McpServer.exe', 'FileAssistant.Updater.exe', 'Workbench\WebView2Loader.dll')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $buildOut $helperExe))) {
+            throw "Expected v$Version bundled component missing at $buildOut\$helperExe"
+        }
+    }
 
     $pkgDir = Join-Path $stageRoot 'FileKite'
     $appDir = Join-Path $pkgDir 'app'
@@ -65,7 +70,7 @@ try {
 ======================================================
 
 1. 请把压缩包完整解压到全新的独立文件夹，再双击「FileKite.exe」启动（无需安装运行库）。
-2. 「app」内按 Runtime（运行库与语言资源）、Engines（转换引擎）和 Licenses（第三方许可）分组，请保持文件夹结构。
+2. 「app」内按 Runtime（主程序、运行库与 AI/更新辅助进程）、Engines（转换引擎）和 Licenses（第三方许可）分组，请保持文件夹结构。
 3. 如需卸载，双击「卸载 FileKite.exe」。卸载器移除与清单一致的文件和已经清空的包内目录。混放文件及其目录会保留。清除本地配置和索引需另行勾选。
 4. 所有文件索引、空间扫描、预览、批量整理、格式转换与卸载清理均在本机离线运行。
 5. 完整源代码与更新说明：https://github.com/Markio520/FileKite
@@ -344,7 +349,7 @@ internal static class UninstallerProgram
 
     private static void StopProcessesIn(string rootDir, Dictionary<string, string> inventory)
     {
-        string[] names = { "FileAssistant.App", "FileAssistant.SpaceScan", "FileAssistant.CleanupHost", "FileKite" };
+        string[] names = { "FileAssistant.App", "FileAssistant.SpaceScan", "FileAssistant.CleanupHost", "FileKite.McpServer", "FileAssistant.Updater", "FileKite" };
         int selfPid = Process.GetCurrentProcess().Id;
         foreach (string name in names)
         {

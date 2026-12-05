@@ -58,9 +58,6 @@
                                 <Setter Target="Divider.Background" Value="{ThemeResource WorkspaceAccentBrush}" />
                                 <Setter Target="Divider.Height" Value="1.5" />
                                 <Setter Target="Divider.Opacity" Value="0.42" />
-                                <Setter Target="GripPill.Background" Value="{ThemeResource WorkspaceAccentBrush}" />
-                                <Setter Target="GripPill.Width" Value="48" />
-                                <Setter Target="GripPill.Opacity" Value="0.85" />
                             </VisualState.Setters>
                         </VisualState>
                         <VisualState x:Name="Pressed">
@@ -68,9 +65,6 @@
                                 <Setter Target="Divider.Background" Value="{ThemeResource WorkspaceAccentBrush}" />
                                 <Setter Target="Divider.Height" Value="1.5" />
                                 <Setter Target="Divider.Opacity" Value="0.72" />
-                                <Setter Target="GripPill.Background" Value="{ThemeResource WorkspaceAccentBrush}" />
-                                <Setter Target="GripPill.Width" Value="56" />
-                                <Setter Target="GripPill.Opacity" Value="1" />
                             </VisualState.Setters>
                         </VisualState>
                     </VisualStateGroup>
@@ -82,15 +76,11 @@
                                 <Setter Target="Divider.Background" Value="{ThemeResource WorkspaceAccentBrush}" />
                                 <Setter Target="Divider.Height" Value="1.5" />
                                 <Setter Target="Divider.Opacity" Value="0.65" />
-                                <Setter Target="GripPill.Background" Value="{ThemeResource WorkspaceAccentBrush}" />
-                                <Setter Target="GripPill.Width" Value="52" />
-                                <Setter Target="GripPill.Opacity" Value="0.95" />
                             </VisualState.Setters>
                         </VisualState>
                     </VisualStateGroup>
                 </VisualStateManager.VisualStateGroups>
                 <Border x:Name="Divider" Height="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" Opacity="0" Background="{ThemeResource WorkspaceSplitterRestBrush}" />
-                <Border x:Name="GripPill" Width="32" Height="3" CornerRadius="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.65" Background="{ThemeResource WorkspaceSplitterRestBrush}" />
             </Grid>
         </ControlTemplate></Setter.Value></Setter>
     </Style>

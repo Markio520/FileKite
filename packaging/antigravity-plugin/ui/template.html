@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-palette="sand">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src SCRIPT_HASH; style-src STYLE_HASH; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark"><title>纸鸢 · FileKite AI 工作台</title>
+<style>/* INLINE_STYLE */</style>
+</head>
+<body>
+<div id="workbench" class="fk-window">
+  <header id="titlebar" class="titlebar"></header>
+  <div class="shell-body">
+    <nav id="rail" class="rail"></nav>
+    <section id="canvas-card" class="canvas-card">
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+      <div id="view-root" class="view-root">
+        <div id="toolbar" class="canvas-top"></div>
+        <div id="list-head" class="list-head" hidden></div>
+        <section id="canvas" class="list-body fk-scroll"></section>
+      </div>
+      <aside id="selection" class="action-island" aria-live="polite"></aside>
+      <div id="recovery-bar" class="recovery-bar" role="status" aria-live="polite"></div>
+      <dialog id="drawer" class="cmd-dialog" aria-labelledby="drawer-title"></dialog>
+    </section>
+  </div>
+</div>
+<div id="ctx-menu" class="ctx-menu" role="menu"></div>
+<template id="third-party-licenses"><pre>THIRD_PARTY_LICENSES</pre></template>
+<script>/* INLINE_SCRIPT */</script>
+</body>
+</html>

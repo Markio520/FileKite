@@ -123,6 +123,34 @@ public static class FileAssistantTestDesktop {
         int exit;
         if(WaitForSingleObject(pi.process,15000)!=0 || !GetExitCodeProcess(pi.process,out exit) || exit!=0) throw new InvalidOperationException("Normal private desktop shutdown failed.");
     }
+    static void CheckColdUnlock(IntPtr desk, ProcessInfo pi, int seconds, List<string> log) {
+        var timer = Stopwatch.StartNew();
+        var visibleFor = new Stopwatch();
+        IntPtr main = IntPtr.Zero, unlock = IntPtr.Zero;
+        while (timer.Elapsed.TotalSeconds < seconds && WaitForSingleObject(pi.process, 40) == 258) {
+            bool exposedMain = false;
+            EnumDesktopWindows(desk, (hwnd, data) => {
+                int pid; GetWindowThreadProcessId(hwnd, out pid);
+                if (pid != pi.id) return true;
+                var title = new StringBuilder(256); GetWindowText(hwnd, title, title.Capacity);
+                if (title.ToString().Contains("文件占用解锁")) unlock = hwnd;
+                else if (title.ToString().Contains("FileKite")) { main = hwnd; exposedMain |= IsWindowVisible(hwnd); }
+                return true;
+            }, IntPtr.Zero);
+            if (exposedMain) throw new InvalidOperationException("Explorer unlock activated the main window.");
+            if (main == IntPtr.Zero || unlock == IntPtr.Zero || !IsWindowVisible(unlock)) continue;
+            visibleFor.Start();
+            if (visibleFor.ElapsedMilliseconds < 800) continue;
+            PostMessage(unlock, 0x0010, IntPtr.Zero, IntPtr.Zero);
+            PostMessage(main, 0x0010, IntPtr.Zero, IntPtr.Zero);
+            int code;
+            if (WaitForSingleObject(pi.process, 15000) != 0 || !GetExitCodeProcess(pi.process, out code) || code != 0)
+                throw new InvalidOperationException("Private Explorer unlock did not exit normally.");
+            log.Add("Cold Explorer unlock: independent visible HWND, hidden main window, normal exit 0.");
+            return;
+        }
+        throw new TimeoutException("Expected an independent Explorer unlock window.");
+    }
     public static string Run(string file,string[] args,int seconds,bool smoke,bool background,string dropPath,string measure,string[] explorerPaths) {
         var log = new List<string>();
         string name = "FileAssistant-Test-" + Guid.NewGuid().ToString("N");
@@ -137,6 +165,10 @@ public static class FileAssistantTestDesktop {
             if (background || measure!="None") cmd.Append(" --background");
             if(!CreateProcess(file,cmd,IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,System.IO.Path.GetDirectoryName(file),ref si,out pi))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (smoke && args.Length >= 3 && args[0] == "--filekite" && args[1] == "unlock") {
+                CheckColdUnlock(desk,pi,seconds,log);
+                return string.Join(Environment.NewLine,log);
+            }
             if(measure!="None") {
                 WaveMeasurement(desk,pi,measure,si.desktop,file,explorerPaths,log);
                 return string.Join(Environment.NewLine,log);

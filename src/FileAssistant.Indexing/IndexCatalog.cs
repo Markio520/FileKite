@@ -10,6 +10,7 @@ public sealed record IndexInfo(string Root, string Generation, DateTimeOffset Up
     IReadOnlyDictionary<SpaceIssueKind, int> IssueCounts, IReadOnlyList<SpaceIssue> Issues)
 {
     public bool IsBuildingNames => Method == IndexStore.NameIndexMethod && Notice == IndexStore.PartialNameNotice;
+    public bool HasFullSnapshot => Method != IndexStore.NameIndexMethod;
     public override string ToString() => Root;
 }
 

@@ -16,7 +16,8 @@ public sealed partial class SettingsDialog
     private Border? indexPill, indexPillDot;
     private Microsoft.UI.Xaml.Media.Animation.Storyboard? indexDotBreath;
     private SettingsFlowPanel? volumeHost;
-    private Button? indexSync, indexRebuild;
+    private Button? indexSync, indexRebuild, indexFast;
+    private bool hasSelectedVolume;
     private string? renderedVolumeSelection;
     private long driveCheckTime;
     private bool loadingDrives, loadedDrives, readingIndexStatus, indexActionPending, indexReadyForAction;
@@ -43,8 +44,12 @@ public sealed partial class SettingsDialog
             indexSync = ActionButton(T("同步", "Sync"), () => RunIndexAction(false), canExecute: CanRunIndexAction);
             indexRebuild = ActionButton(T("重建索引", "Rebuild index"), () => RunIndexAction(true), canExecute: CanRunIndexAction);
             cards.Children.Add(Card(Pair(Leading(Icon("\uEDA2"), summary), Flow(6, indexSync, indexRebuild), 410), 60));
+            var fastTitle = T("极速建库（NTFS 极速读取）", "Build index using NTFS fast read");
+            indexFast = ActionButton(T("极速建库", "Build fast"), RunFastBuild, canExecute: () => hasSelectedVolume && !indexActionPending);
+            Row(cards, fastTitle, indexFast, T("授权后只读本地 NTFS 卷。取消授权或使用其他文件系统时，通过目录扫描建库。",
+                "Allow read-only access to local NTFS volumes. Other file systems and declined requests use a folder scan."));
             volumeHost = Flow(5);
-            var volumeRow = Card(Pair(Label(T("纳入实时索引的本地卷", "Local volumes included in the index")), volumeHost, 450));
+            var volumeRow = Card(Pair(Label(T("纳入实时索引的本地卷", "Local volumes included in the index")), volumeHost, 450, stackAt: 3));
             cards.Children.Add(volumeRow);
             renderedVolumeSelection = null;
             Bind(_ => RenderIndexDrives());
@@ -92,6 +97,7 @@ public sealed partial class SettingsDialog
     {
         if (indexSync is not null) indexSync.IsEnabled = CanRunIndexAction();
         if (indexRebuild is not null) indexRebuild.IsEnabled = CanRunIndexAction();
+        if (indexFast is not null) indexFast.IsEnabled = hasSelectedVolume && !indexActionPending;
     }
 
     private async void RefreshIndexStatus()
@@ -116,6 +122,7 @@ public sealed partial class SettingsDialog
                 state.Ready, state.Selected, FileDisplay.Size(Environment.WorkingSet, shown.Units));
             UpdateIndexPill(state.Updating, state.Selected > 0 && state.Ready == state.Selected);
             indexReadyForAction = !state.Updating && state.Selected > 0;
+            hasSelectedVolume = state.Selected > 0;
             UpdateIndexButtons();
         }
         catch (Exception error)
@@ -124,6 +131,7 @@ public sealed partial class SettingsDialog
             indexTitle.Text = T("暂时无法读取索引状态", "Index status is unavailable");
             indexDescription.Text = error.Message;
             indexReadyForAction = false;
+            hasSelectedVolume = false;
             UpdateIndexButtons();
         }
         finally { readingIndexStatus = false; }
@@ -184,6 +192,19 @@ public sealed partial class SettingsDialog
                 indexPillText.Text = T("待就绪", "Pending");
             }
         }
+    }
+
+    private async Task RunFastBuild()
+    {
+        if (indexActionPending || App.Index is not { } engine) return;
+        indexActionPending = true;
+        UpdateIndexButtons();
+        try
+        {
+            await engine.RebuildFastAsync(App.Stopping);
+            Notify(T("索引建库完成", "Index build completed"), "", InfoBarSeverity.Success);
+        }
+        finally { indexActionPending = false; RefreshIndexStatus(); }
     }
 
     private async Task RunIndexAction(bool rebuild)

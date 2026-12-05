@@ -22,6 +22,10 @@
     </Project>
     <Project Path="src/FileAssistant.Indexing.Windows/FileAssistant.Indexing.Windows.csproj"><Platform Project="Any CPU" /></Project>
     <Project Path="src/FileAssistant.Indexing/FileAssistant.Indexing.csproj"><Platform Project="Any CPU" /></Project>
+    <Project Path="src/FileAssistant.Updater/FileAssistant.Updater.csproj"><Platform Project="Any CPU" /></Project>
+    <Project Path="src/FileAssistant.McpServer/FileAssistant.McpServer.csproj">
+      <Platform Solution="*|x64" Project="x64" /><Platform Solution="*|x86" Project="x86" /><Platform Solution="*|ARM64" Project="ARM64" />
+    </Project>
     <Project Path="src/FileAssistant.SpaceScan/FileAssistant.SpaceScan.csproj">
       <Platform Solution="*|x64" Project="x64" />
       <Platform Solution="*|x86" Project="x86" />
@@ -29,6 +33,7 @@
     </Project>
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/FileAssistant.McpServer.Tests/FileAssistant.McpServer.Tests.csproj"><Platform Project="Any CPU" /></Project>
     <Project Path="tests/FileAssistant.Core.Tests/FileAssistant.Core.Tests.csproj"><Platform Project="Any CPU" /></Project>
     <Project Path="tests/FileAssistant.Infrastructure.Tests/FileAssistant.Infrastructure.Tests.csproj"><Platform Project="Any CPU" /></Project>
     <Project Path="tests/FileAssistant.Indexing.Tests/FileAssistant.Indexing.Tests.csproj"><Platform Project="Any CPU" /></Project>

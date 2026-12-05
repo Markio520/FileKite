@@ -29,6 +29,7 @@ internal sealed partial class Probe
         var surface = (FrameworkElement)launcher.Content;
         await Until(() => surface.IsLoaded && launcher.AppWindow.IsVisible, "Launcher did not open on the private desktop.");
         await Settle(surface);
+        await CheckFavoriteInsertion(launcher, surface);
         await CheckLauncherFrame(launcher, surface);
         await CheckFrameRim(launcher, surface, "light-default");
         await CheckScopePlacement(launcher, surface, "light-default");
@@ -46,6 +47,60 @@ internal sealed partial class Probe
         await CheckFrameRim(launcher, surface, "dark-short-at-bottom");
         await CheckScopePlacement(launcher, surface, "dark-short-at-bottom");
         Require(window.Size.Equals(shortSize), "Opening a menu changed the stored manual window size.");
+    }
+
+    private static async Task CheckFavoriteInsertion(LauncherWindow launcher, FrameworkElement surface)
+    {
+        var type = typeof(LauncherWindow);
+        var add = type.GetMethod("AddPrograms", InstancePrivate)!;
+        var move = type.GetMethod("MoveFavoriteAsync", InstancePrivate)!;
+        var hover = type.GetMethod("UpdateFavoriteInsertion", InstancePrivate)!;
+        var grid = (GridView)surface.FindName("FavoritesGrid");
+        var host = (Grid)surface.FindName("FavoriteDropHost");
+        var line = (Border)surface.FindName("FavoriteInsertionLine");
+        var paths = Enumerable.Range(1, 12).Select(i => Path.Join(profile, $"Pinned-{i:D2}.cmd")).ToArray();
+        foreach (string path in paths) File.WriteAllText(path, "@exit /b");
+        await (Task)add.Invoke(launcher, [paths])!;
+        await Until(() => grid.Items.Count == paths.Length && grid.ContainerFromIndex(10) is GridViewItem { ActualWidth: > 0 },
+            "The wrapped pinned grid did not finish layout.");
+        await Settle(surface);
+
+        int Hover(int index, double fraction)
+        {
+            var tile = (GridViewItem)grid.ContainerFromIndex(index);
+            var pos = tile.TransformToVisual(host).TransformPoint(new Point(tile.ActualWidth * fraction, tile.ActualHeight / 2));
+            return (int)hover.Invoke(launcher, [pos])!;
+        }
+        string[] Order() => grid.Items.Cast<LauncherRow>().Select(r => r.Item.Path).ToArray();
+        var original = Order();
+        int left = Hover(1, 0.25);
+        double leftX = Canvas.GetLeft(line);
+        int right = Hover(1, 0.75);
+        Require(left == 1 && right == 2 && Canvas.GetLeft(line) > leftX && line.Visibility == Visibility.Visible &&
+            Order().SequenceEqual(original), "Hovering a tile did not show distinct left/right slots with a stable order.");
+        await SavePng(surface, "pinned-insert-right", minimumHeight: 150);
+        await (Task)move.Invoke(launcher, [grid.Items[0], right])!;
+        Require(Order()[1] == original[0], "Dropping to the right of an adjacent item placed it on the wrong side.");
+        await Settle(surface);
+        int wrapped = Hover(10, 0.25);
+        Require(wrapped == 10, "The second grid row used the wrong insertion slot.");
+        await (Task)move.Invoke(launcher, [grid.Items[11], wrapped])!;
+        var saved = Order();
+        Require(saved[10] == original[11] && grid.Items.Cast<LauncherRow>().Take(9)
+            .Select(r => r.SlotDigit).SequenceEqual(Enumerable.Range(1, 9).Select(i => i.ToString())), "Wrapped order or shortcut labels are stale.");
+        Require((int)hover.Invoke(launcher, [new Point(-1, 0)])! == -1 && line.Visibility == Visibility.Collapsed,
+            "An outside drop retained its insertion cue.");
+        var persisted = System.Text.Json.JsonSerializer.Deserialize<FileAssistant.Core.Features.Launcher.LauncherUse[]>(
+            File.ReadAllText(Path.Join(profile, "launcher-history.json")))!;
+        Require(persisted.Where(r => r.Pinned).Select(r => r.Path).SequenceEqual(saved), "Pinned order was not saved.");
+
+        foreach (var icon in AppIconCatalog.Choices)
+        {
+            await Preferences.UpdateAsync(s => s with { AppIcon = icon.Id });
+            await Until(() => ((Image)surface.FindName("Brand")).Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage bitmap &&
+                bitmap.UriSource.AbsolutePath == $"/Assets/AppIcons/{icon.Id}.png" && bitmap.PixelWidth > 0, "Launcher logo did not load: " + icon.Id);
+        }
+        evidence.Add(new { pinnedApps = paths.Length, left, right, wrapped, persisted = true, icons = AppIconCatalog.Choices.Count });
     }
 
     private static async Task CheckFrameRim(LauncherWindow launcher, FrameworkElement surface, string scenario)

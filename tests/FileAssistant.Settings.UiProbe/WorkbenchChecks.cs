@@ -239,7 +239,7 @@ internal sealed partial class Probe
             rail = railBox, detail = panel, close = closeBox, categories, sections, controls,
             viewportHeight = scroll.ViewportHeight, extentHeight = scroll.ExtentHeight });
         Require(pageTitle == title && sections.Any(s => s.StartsWith(landmark, StringComparison.Ordinal)), "Missing page text: " + id + " / " + string.Join(", ", sections));
-        Require(categories.Length == 8 && categories.All(n => n.rect.Width > 20 && n.rect.Height >= 28), "Wrong number or size of categories on " + id);
+        Require(categories.Length == 9 && categories.All(n => n.rect.Width > 20 && n.rect.Height >= 28), "Wrong number or size of categories on " + id);
         Require(compact ? railBox.Width is >= 50 and <= 58 : railBox.Width >= 160, "Wrong sidebar width on " + id);
         Require(compact == (Part<TextBox>(dialog, "CompactSearch").Visibility == Visibility.Visible), "Incorrect compact search visibility.");
         Require(panel.X >= railBox.Width - 1 && Math.Abs(panel.X + panel.Width - layout.ActualWidth) < 2

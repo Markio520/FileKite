@@ -117,7 +117,12 @@ public sealed partial class IndexStore
     {
         if (Ascii.ToUpper(name, output.GetSpan(name.Length), out int written) != OperationStatus.Done)
         {
-            var upper = Encoding.UTF8.GetString(name).ToUpperInvariant();
+            // Fold ordinary mixed-script filenames without constructing decoded and uppercased strings per row.
+            // UTF-16 needs at most one code unit per input byte, including replacement characters.
+            Span<char> decoded = name.Length <= 768 ? stackalloc char[name.Length] : default;
+            Span<char> folded = stackalloc char[decoded.Length];
+            int length = decoded.IsEmpty ? -1 : decoded[..Encoding.UTF8.GetChars(name, decoded)].ToUpperInvariant(folded);
+            ReadOnlySpan<char> upper = length >= 0 ? folded[..length] : Encoding.UTF8.GetString(name).ToUpperInvariant();
             written = Encoding.UTF8.GetBytes(upper, output.GetSpan(Encoding.UTF8.GetByteCount(upper)));
         }
         output.Advance(written);

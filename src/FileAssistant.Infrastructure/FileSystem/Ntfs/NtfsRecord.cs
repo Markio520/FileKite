@@ -16,6 +16,17 @@ internal sealed class NtfsRecord
     public bool HasList;
     public int DosNames;
     public bool DataCompressed;
+    // Directory scans use FILE_COMPRESSION_INFO for compressed and sparse files.
+    // For fully mapped streams Windows caps that size at EOF, excluding the tail of the final cluster.
+    public long WindowsAllocation
+    {
+        get
+        {
+            if (Length < 0 || (Attributes & (FileAttributes.Compressed | FileAttributes.SparseFile)) == 0)
+                return Allocation;
+            return DataCompressed ? Math.Min(Allocation, Length) : Length;
+        }
+    }
     // Most live records have exactly one non-DOS name.
     private (ulong Parent, string Name) firstName;
     private List<(ulong Parent, string Name)>? otherNames;

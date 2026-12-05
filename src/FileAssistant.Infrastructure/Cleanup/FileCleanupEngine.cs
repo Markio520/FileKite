@@ -80,7 +80,7 @@ internal sealed class FileCleanupEngine
         return results.ToArray();
     }
 
-    internal static CleanupRoot Inspect(string path, CancellationToken token)
+    internal static CleanupRoot Inspect(string path, CancellationToken token, Action<string, SpaceFileMetadata.Metadata>? observe = null)
     {
         var nodes = new List<CleanupNode>();
         var pending = new Stack<string>();
@@ -90,12 +90,18 @@ internal sealed class FileCleanupEngine
             token.ThrowIfCancellationRequested();
             if (nodes.Count >= MaximumNodes) throw new IOException("目录超过本次核对上限（10 万项），请分批处理。");
             var data = SpaceFileMetadata.Read(current);
+            observe?.Invoke(current, data);
             if (!data.Stamp.Identity.IsKnown || data.Cloud || data.Stamp.IsReparsePoint)
                 throw new IOException("包含链接、云端占位或无法核实身份的项目，未加入可执行清单。");
             var relative = current.Equals(path, StringComparison.Ordinal) ? "" : Path.GetRelativePath(path, current);
             nodes.Add(new(relative, data.Stamp, data.Length));
             if (!data.Stamp.IsDirectory) continue;
-            foreach (var child in Directory.EnumerateFileSystemEntries(current)) pending.Push(child);
+            foreach (var child in Directory.EnumerateFileSystemEntries(current))
+            {
+                token.ThrowIfCancellationRequested();
+                if (nodes.Count + pending.Count >= MaximumNodes) throw new IOException("目录超过本次核对上限（10 万项），请分批处理。");
+                pending.Push(child);
+            }
         }
         return new(path, nodes);
     }

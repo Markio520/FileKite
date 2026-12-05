@@ -11,7 +11,7 @@
   <Identity
     Name="5CD3F0A5-7B0B-4788-A13C-0FC1AF1B9141"
     Publisher="CN=Markio"
-    Version="1.2.2.0" />
+    Version="1.3.0.0" />
 
   <mp:PhoneIdentity PhoneProductId="5CD3F0A5-7B0B-4788-A13C-0FC1AF1B9141" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 

@@ -68,6 +68,8 @@ public sealed record AppSettings
     public bool ShowExtensions { get; init; } = true;
     public bool Animations { get; init; } = true;
     public ShortcutBindings Shortcuts { get; init; } = new();
+    public ShortcutFocusSettings ShortcutFocus { get; init; } = new();
+    public RadialWheelSettings Wheel { get; init => field = (value ?? new()).Normalize(); } = new();
     public DropDestination DropTarget { get; init; }
     public Features.Launcher.LauncherFilter LauncherDefault { get; init; }
     public bool ExplorerMenu { get; init; }
@@ -100,5 +102,8 @@ public sealed record AppSettings
     public string OfficePath { get; init; } = "";
     public int BackupRetentionDays { get; init; } = 30;
     public bool CheckUpdatesAtStartup { get; init; } = true;
+    public bool AllowInAppUpdates { get; init; } = true;
+    public bool AutoDownloadUpdates { get; init; } = true;
+    public bool AutoSyncAiClients { get; init; } = true;
     public string SkippedUpdateVersion { get; init; } = "";
 }

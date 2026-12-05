@@ -73,7 +73,7 @@ public sealed partial class IndexStore
         }
         // Complete compact snapshots maintain sparse indexes for hidden attributes and
         // their directory tree. Match the blocked roots once, then follow parent IDs.
-        if (HasPackedNames(db, tx) && IsLive(db, tx))
+        if (HasPackedNames(db, tx) && IsLive(db, tx) || HasBootstrapPages(db, tx))
         {
             FillLiveVisibility(db, tx, request, result, token);
             result.Freeze();

@@ -317,6 +317,7 @@ public sealed partial class WorkspaceLocalization
         ["加载更多"] = "Load more",
         ["搜索已取消"] = "Search cancelled",
         ["已索引的文件中暂无匹配"] = "No matches among the files indexed so far",
+        ["后台索引进行中 · 已索引条目数 "] = "Indexing in the background · Items indexed ",
         ["没有匹配结果"] = "No matching results",
         ["已停止本次查找，可修改条件或刷新重新搜索。"] = "Search stopped. Change the filters or refresh to search again.",
         ["索引仍在更新，新匹配会自动出现。"] = "New matches will appear as indexing continues.",

@@ -1,4 +1,7 @@
 using FileAssistant.Core.Settings;
+using FileAssistant.App.Features.Settings;
+using FileAssistant.Infrastructure.Updates;
+using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -58,14 +61,75 @@ internal sealed partial class Probe
         await Until(() => Popup() is not null, "Dismissal of 1.2.0 should not hide 1.2.1.");
         Popup()!.Hide();
         await newer;
+        const string name = "FileKite-v8.0.0-win-x64.zip";
+        var asset = new { name, size = 1024, browser_download_url = $"https://github.com/Markio520/FileKite/releases/download/v8.0.0/{name}" };
+        var future = PublishedRelease.Parse(JsonSerializer.SerializeToElement(new { tag_name = "v8.0.0", assets = new[] { asset } }),
+            new Uri("https://github.com/Markio520/FileKite/releases"))!;
+        foreach (var language in new[] { InterfaceLanguage.SimplifiedChinese, InterfaceLanguage.TraditionalChinese, InterfaceLanguage.English })
+        {
+            await Preferences.UpdateAsync(s => s with { Language = language, AllowInAppUpdates = true, AutoDownloadUpdates = false });
+            var prompt = Check(true, future);
+            await Until(() => Popup() is not null, "The in-app update prompt did not appear.");
+            var installable = Popup()!;
+            await Until(() => Elements(installable).OfType<Button>().Any(b => Equals(b.Content, InterfaceText.Get("立即更新", "Update now"))),
+                "Missing localized install button for a compatible release.");
+            Require(Elements(installable).OfType<HyperlinkButton>().Any(b => b.NavigateUri == future.Page),
+                "A compatible release must retain its manual link.");
+            installable.Hide();
+            await prompt;
+        }
+        var runCore = typeof(MainApp).GetMethod("RunStartupUpdateCoreAsync", InstancePrivate)!;
+        var stagedFile = Path.Combine(Path.GetTempPath(), "FileKite-silent-probe-" + Guid.NewGuid().ToString("N") + ".zip");
+        File.WriteAllText(stagedFile, "staged");
+        try
+        {
+            await Preferences.UpdateAsync(s => s with { Language = InterfaceLanguage.SimplifiedChinese, AllowInAppUpdates = true, AutoDownloadUpdates = true });
+            bool backgroundStaged = false;
+            var silentPrompt = (Task)runCore.Invoke(this,
+                [root, "1.1.0", (Func<bool>)(() => true),
+                (Func<Task<PublishedRelease?>>)(() => Task.FromResult<PublishedRelease?>(future)),
+                (Func<Uri, Task>)(page => { visited = page; return Task.CompletedTask; }),
+                (Func<PublishedRelease, CancellationToken, Task<DownloadedRelease>>)((_, _) =>
+                {
+                    backgroundStaged = true;
+                    return Task.FromResult(new DownloadedRelease(stagedFile, new string('a', 64)));
+                })])!;
+            await Until(() => Popup() is not null, "Silent pre-download did not open the ready-to-install prompt.");
+            var readyDialog = Popup()!;
+            Require(backgroundStaged, "Silent background download delegate was not invoked.");
+            await Until(() => Elements(readyDialog).OfType<Button>().Any(b => Equals(b.Content, "安装并重启")),
+                "Pre-staged silent update dialog did not display the one-click install button.");
+            readyDialog.Hide();
+            await silentPrompt;
+        }
+        finally { File.Delete(stagedFile); }
+        await Preferences.UpdateAsync(s => s with { Language = InterfaceLanguage.English, AllowInAppUpdates = false });
+        var manual = Check(true, future);
+        await Until(() => Popup() is not null, "Missing manual fallback.");
+        var manualDialog = Popup()!;
+        await Until(() => Elements(manualDialog).OfType<Button>().Any(b => Equals(b.Content, "Update Now ↗")),
+            "Disabling in-app updates should retain the release-page action.");
+        manualDialog.Hide();
+        await manual;
+        // A confirmed update must wait for a file writer even when the regular busy-exit prompt is disabled.
+        await Preferences.UpdateAsync(s => s with { ConfirmBusyExit = false });
+        Copy.IsRunning = true;
+        try
+        {
+            var install = typeof(MainApp).GetMethod("InstallUpdateWhenIdleAsync", InstancePrivate)!;
+            var blocked = (Task<bool>)install.Invoke(this, [new DownloadedRelease("", "")])!;
+            Require(!await blocked && Copy.IsRunning, "An update interrupted a running copy task.");
+        }
+        finally { Copy.IsRunning = false; }
         evidence.Add(new { queries, offlineSilent = true, networkFailureSilent = true, laterRetainsPrompt = true,
-            skippedVersion = Preferences.Current.SkippedUpdateVersion, visited = visited!.AbsoluteUri, futureReleaseShown = true });
+            skippedVersion = Preferences.Current.SkippedUpdateVersion, visited = visited!.AbsoluteUri, futureReleaseShown = true,
+            localizedInstallActions = 3, manualFallback = true, busyUpdateBlocked = true });
     }
 
     private static async Task VerifyAndCaptureAnnouncement(ContentDialog dialog, string name)
     {
         var layout = (Grid)dialog.Content;
-        var footer = layout.Children.OfType<Border>().Single(item => Grid.GetRow(item) == 2);
+        var footer = layout.Children.OfType<Border>().Single(item => Grid.GetRow(item) == layout.RowDefinitions.Count - 1);
         Require(footer.Background is SolidColorBrush brush && brush.Color.A == 0 &&
             footer.BorderThickness == new Thickness(0, 1, 0, 0), "The update footer does not blend into the dialog.");
         await SavePng(Elements(dialog).OfType<Border>().Single(item => item.Name == "BackgroundElement"), name);

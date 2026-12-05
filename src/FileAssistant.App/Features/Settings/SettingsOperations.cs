@@ -31,7 +31,8 @@ internal static class SettingsOperations
     internal const string ReleasesUrl = RepositoryUrl + "/releases";
     internal const string IssuesUrl = RepositoryUrl + "/issues";
     private const string LatestReleaseApi = "https://api.github.com/repos/" + PublicRepository + "/releases/latest";
-    private static readonly Lazy<HttpClient> Updates = new(() => new() { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 1024 * 1024 });
+    private static readonly Lazy<HttpClient> Updates = new(() => new(new HttpClientHandler { AllowAutoRedirect = false })
+        { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 1024 * 1024 });
     private static readonly SemaphoreSlim portableGate = new(1, 1);
     private sealed record PortableDocument(int Version, AppSettings Settings, List<OutlineTemplate> Templates, IReadOnlyList<SavedSearch>? Searches = null);
     private sealed record ImportJournal(AppSettings Target, List<OutlineTemplate> OldTemplates, List<OutlineTemplate> NewTemplates,
@@ -191,7 +192,7 @@ internal static class SettingsOperations
             if (available is null)
                 return new(false, InterfaceText.Get("发布版本号无法识别，请前往 GitHub 发布页查看。", "Could not parse the release version. Check the GitHub releases page."), ReleasesUrl, Failed: true);
             return available.IsNewerThan(AppVersion)
-                ? new(true, InterfaceText.Get($"发现新版本 v{available.Version}，可点击右侧按钮前往下载。", $"Update v{available.Version} is available. Open the download page to update."), available.Page.AbsoluteUri) { Release = available }
+                ? new(true, InterfaceText.Get($"发现新版本 v{available.Version}。", $"Update v{available.Version} is available."), available.Page.AbsoluteUri) { Release = available }
                 : new(false, InterfaceText.Get($"当前 v{AppVersion} 已是最新版本。", $"You already have the latest release (v{AppVersion})."));
         }
         catch (OperationCanceledException) when (App.Stopping.IsCancellationRequested)

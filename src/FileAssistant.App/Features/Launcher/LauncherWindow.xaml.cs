@@ -17,6 +17,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
@@ -109,6 +110,7 @@ public sealed partial class LauncherWindow : Window
     private readonly LauncherSearch search;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<string, WriteableBitmap> icons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task<WriteableBitmap?>> iconLoads = new(StringComparer.OrdinalIgnoreCase);
     private readonly Task loaded;
     private Task<LauncherItem[]>? shortcuts;
     private CancellationTokenSource? query, retention;
@@ -116,10 +118,13 @@ public sealed partial class LauncherWindow : Window
     private LauncherRow? selected;
     private LauncherRow[] favorites = [], recentRows = [], currentRows = [];
     private ObservableCollection<LauncherRow> favoriteCollection = [];
+    private LauncherRow? draggedFavorite;
+    private SoftwareBitmap? emptyDragPreview;
+    private const string FavoriteDragFormat = "FileKite.PinnedReorder";
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer footerToastTimer;
     private int gridColumns = 8;
     private bool home;
-    private bool visible, previewing, released, picking, selecting, reorderingFavorites;
+    private bool visible, previewing, released, picking, selecting;
     private Flyout ScopeFlyout => (Flyout)FilterButton.Flyout;
     internal static string FilterLabel(LauncherFilter value) => value switch
     {
@@ -161,6 +166,8 @@ public sealed partial class LauncherWindow : Window
             };
             Surface.KeyboardAccelerators.Add(accelerator);
         }
+        Surface.AddHandler(UIElement.DragOverEvent, new DragEventHandler(DragPrograms), true);
+        Surface.AddHandler(UIElement.DropEvent, new DragEventHandler(DropPrograms), true);
         loaded = search.LoadAsync();
         App.Preferences.Changed += ThemeChanged;
         ((FrameworkElement)App.Window.Content).ActualThemeChanged += MainThemeChanged;
@@ -190,12 +197,7 @@ public sealed partial class LauncherWindow : Window
         FooterMoreLabel.Text = T("更多", "More");
         FilterName.Text = FilterLabel(filter);
         FilterButton.ItemsSource = Filters.Select(value => new SelectionOption((int)value, FilterLabel(value))).ToArray();
-        var color = App.Preferences.Current.AppIcon switch
-        {
-            "pine"=>0x409477, "charcoal"=>darkMark()?0xC4CDD1:0x424E57, "vermilion"=>0xC95946, "amber"=>0xBE903E, _=>darkMark()?0x679BED:0x285BA6
-        };
-        bool darkMark()=>Surface.RequestedTheme==ElementTheme.Dark;
-        Brand.Fill=new SolidColorBrush(Windows.UI.Color.FromArgb(255,(byte)(color>>16),(byte)(color>>8),(byte)color));
+        Settings.AppIconAssets.SetImage(Brand, App.Preferences.Current.AppIcon);
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         int dark = Surface.RequestedTheme == ElementTheme.Dark ? 1 : 0;
         _ = DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
@@ -206,10 +208,10 @@ public sealed partial class LauncherWindow : Window
 
     private async void Deactivated(object sender, Microsoft.UI.Xaml.WindowActivatedEventArgs e)
     {
-        if (!visible || picking || menuOpen || reorderingFavorites || e.WindowActivationState != WindowActivationState.Deactivated) return;
+        if (!visible || picking || menuOpen || draggedFavorite != null || e.WindowActivationState != WindowActivationState.Deactivated) return;
         // Allow a drag initiated in Explorer to reach the target before retiring it on focus loss.
         while (visible && !released && GetAsyncKeyState(1) < 0) await Task.Delay(100);
-        if (visible && !picking && !menuOpen && !reorderingFavorites && GetForegroundWindow() != WinRT.Interop.WindowNative.GetWindowHandle(this)) HideSearch();
+        if (visible && !picking && !menuOpen && draggedFavorite == null && GetForegroundWindow() != WinRT.Interop.WindowNative.GetWindowHandle(this)) HideSearch();
     }
 
     internal void ShowSearch()
@@ -244,7 +246,7 @@ public sealed partial class LauncherWindow : Window
     {
         if (!visible) return;
         visible = false;
-        reorderingFavorites = false;
+        EndFavoriteDrag();
         ClearFooterFeedback();
         if (ScopeFlyout.IsOpen) ScopeFlyout.Hide();
         CloseActions();
@@ -283,12 +285,13 @@ public sealed partial class LauncherWindow : Window
         if (released) return;
         released = true;
         visible = false;
-        reorderingFavorites = false;
+        EndFavoriteDrag();
         footerToastTimer.Stop();
         if (ScopeFlyout.IsOpen) ScopeFlyout.Hide();
         retention?.Cancel();
         query?.Cancel();
         lifetime.Cancel();
+        emptyDragPreview?.Dispose();
         App.Preferences.Changed -= ThemeChanged;
         ((FrameworkElement)App.Window.Content).ActualThemeChanged -= MainThemeChanged;
         Results.ItemsSource = null;
@@ -309,6 +312,7 @@ public sealed partial class LauncherWindow : Window
     private void QueryChanged(object sender, TextChangedEventArgs e) { if (visible) StartQuery(); }
     private void StartQuery()
     {
+        EndFavoriteDrag();
         query?.Cancel();
         CloseActions();
         ClearFooterFeedback();
@@ -437,13 +441,72 @@ public sealed partial class LauncherWindow : Window
 
     private void FavoritesGrid_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
     {
-        reorderingFavorites = true;
+        draggedFavorite = e.Items.FirstOrDefault() as LauncherRow;
+        if (draggedFavorite == null) { e.Cancel = true; return; }
+        e.Data.SetData(FavoriteDragFormat, "1");
+        e.Data.RequestedOperation = DataPackageOperation.Move;
     }
 
-    private async void FavoritesGrid_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    private void Favorite_DragStarting(UIElement sender, DragStartingEventArgs e)
     {
-        reorderingFavorites = false;
-        if (!home || favoriteCollection.Count == 0) return;
+        // Replace the native tile snapshot at the source, including before the first DragOver
+        // and while the pointer crosses an area that does not accept drops.
+        emptyDragPreview ??= new SoftwareBitmap(BitmapPixelFormat.Bgra8, 1, 1, BitmapAlphaMode.Premultiplied);
+        e.AllowedOperations = DataPackageOperation.Move;
+        e.DragUI.SetContentFromSoftwareBitmap(emptyDragPreview);
+    }
+
+    private void FavoritesGrid_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args) => EndFavoriteDrag();
+
+    private void EndFavoriteDrag()
+    {
+        draggedFavorite = null;
+        FavoriteInsertionLine.Visibility = Visibility.Collapsed;
+    }
+
+    private void Favorites_DragLeave(object sender, DragEventArgs e) => FavoriteInsertionLine.Visibility = Visibility.Collapsed;
+
+    // Use realized tile bounds so wrapped rows, scrolling and window resizing share the same drop geometry.
+    private int UpdateFavoriteInsertion(Windows.Foundation.Point point)
+    {
+        if (point.X < 0 || point.Y < 0 || point.X >= FavoritesGrid.ActualWidth || point.Y >= FavoritesGrid.ActualHeight ||
+            FavoritesGrid.ItemsPanelRoot is not ItemsWrapGrid wrap)
+        {
+            FavoriteInsertionLine.Visibility = Visibility.Collapsed;
+            return -1;
+        }
+        int slot = -1;
+        double lineX = 0, top = 0, bottom = 0;
+        for (int i = Math.Max(0, wrap.FirstVisibleIndex); i <= wrap.LastVisibleIndex; i++)
+        {
+            if (FavoritesGrid.ContainerFromIndex(i) is not GridViewItem tile) continue;
+            var bounds = tile.TransformToVisual(FavoriteDropHost).TransformBounds(new(0, 0, tile.ActualWidth, tile.ActualHeight));
+            if (point.Y < bounds.Top - tile.Margin.Top || point.Y >= bounds.Bottom + tile.Margin.Bottom) continue;
+            bool before = point.X < bounds.Left + bounds.Width / 2;
+            slot = before ? i : i + 1;
+            lineX = before ? bounds.Left - 2 : bounds.Right + 2;
+            top = Math.Max(0, bounds.Top + 5);
+            bottom = Math.Min(FavoritesGrid.ActualHeight, bounds.Bottom - 5);
+            if (before || point.X < bounds.Right + tile.Margin.Right) break;
+        }
+        if (slot >= 0 && bottom > top)
+        {
+            Canvas.SetLeft(FavoriteInsertionLine, Math.Clamp(lineX - 1.5, 0, Math.Max(0, FavoritesGrid.ActualWidth - 3)));
+            Canvas.SetTop(FavoriteInsertionLine, top);
+            FavoriteInsertionLine.Height = bottom - top;
+            FavoriteInsertionLine.Visibility = Visibility.Visible;
+            return slot;
+        }
+        FavoriteInsertionLine.Visibility = Visibility.Collapsed;
+        return -1;
+    }
+
+    private async Task MoveFavoriteAsync(LauncherRow row, int slot)
+    {
+        int from = favoriteCollection.IndexOf(row);
+        int to = slot > from ? slot - 1 : slot;
+        if (from < 0 || slot < 0 || to == from || to >= favoriteCollection.Count) return;
+        favoriteCollection.Move(from, to);
         var ordered = favoriteCollection.ToArray();
         for (int i = 0; i < ordered.Length; i++)
             ordered[i].UpdateSlot(i);
@@ -457,7 +520,7 @@ public sealed partial class LauncherWindow : Window
         }
         catch (Exception error)
         {
-            if (visible) Status.Text = error.Message;
+            if (visible) { StartQuery(); Status.Text = error.Message; }
         }
     }
 
@@ -639,25 +702,37 @@ public sealed partial class LauncherWindow : Window
     private void IconRowChanged(FrameworkElement sender, DataContextChangedEventArgs e) => SetIcon((Image)sender);
     private async void SetIcon(Image image)
     {
-        image.Source = null;
-        if (!visible || image.DataContext is not LauncherRow row || row.IsCalculator) return;
+        if (!visible || image.DataContext is not LauncherRow row || row.IsCalculator) { image.Source = null; return; }
         var path = row.Item.Path;
         try
         {
             if (!icons.TryGetValue(path, out var source))
             {
-                var data = await Task.Run(() => ShellFileIcon.Read(path), lifetime.Token);
-                if (data is null || !visible || !ReferenceEquals(image.DataContext, row)) return;
-                source = new(data.Width, data.Height);
-                using (var bytes = source.PixelBuffer.AsStream()) bytes.Write(data.Bgra);
-                source.Invalidate();
-                if (icons.Count >= 128) icons.Clear();
-                icons[path] = source;
+                image.Source = null;
+                if (!iconLoads.TryGetValue(path, out var pending)) iconLoads[path] = pending = ReadIconAsync(path);
+                try { source = await pending; }
+                finally
+                {
+                    if (iconLoads.TryGetValue(path, out var current) && current == pending) iconLoads.Remove(path);
+                }
+                if (source == null || !visible || !ReferenceEquals(image.DataContext, row)) return;
             }
             image.Source = source;
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is COMException or IOException) { App.LogWarning("Launcher.Icon", error); }
+    }
+
+    private async Task<WriteableBitmap?> ReadIconAsync(string path)
+    {
+        var data = await Task.Run(() => ShellFileIcon.Read(path), lifetime.Token);
+        if (data == null || !visible) return null;
+        var bitmap = new WriteableBitmap(data.Width, data.Height);
+        using (var bytes = bitmap.PixelBuffer.AsStream()) bytes.Write(data.Bgra);
+        bitmap.Invalidate();
+        if (icons.Count >= 128) icons.Clear();
+        icons[path] = bitmap;
+        return bitmap;
     }
 
     private void ConfigureScopeMenu()
@@ -715,11 +790,32 @@ public sealed partial class LauncherWindow : Window
     }
     private void DragPrograms(object sender, DragEventArgs e)
     {
+        if (draggedFavorite != null && e.DataView.Contains(FavoriteDragFormat))
+        {
+            int slot = UpdateFavoriteInsertion(e.GetPosition(FavoriteDropHost));
+            e.DragUIOverride.IsContentVisible = false;
+            e.DragUIOverride.IsCaptionVisible = false;
+            e.DragUIOverride.IsGlyphVisible = false;
+            e.AcceptedOperation = slot >= 0 ? DataPackageOperation.Move : DataPackageOperation.None;
+            e.Handled = true;
+            return;
+        }
         if (e.DataView.Contains(StandardDataFormats.StorageItems))
         { e.AcceptedOperation = DataPackageOperation.Copy; e.DragUIOverride.Caption = T("添加到常用收藏", "Add to pinned apps"); e.Handled = true; }
     }
     private async void DropPrograms(object sender, DragEventArgs e)
     {
+        if (draggedFavorite is { } row && e.DataView.Contains(FavoriteDragFormat))
+        {
+            int slot = UpdateFavoriteInsertion(e.GetPosition(FavoriteDropHost));
+            e.Handled = true;
+            e.AcceptedOperation = slot >= 0 ? DataPackageOperation.Move : DataPackageOperation.None;
+            FavoriteInsertionLine.Visibility = Visibility.Collapsed;
+            var pending = e.GetDeferral();
+            try { await MoveFavoriteAsync(row, slot); }
+            finally { pending.Complete(); }
+            return;
+        }
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var deferral = e.GetDeferral();
         try { e.Handled = true; await AddPrograms((await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().Select(f => f.Path)); }

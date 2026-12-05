@@ -1,5 +1,6 @@
-﻿using FileAssistant.Core.Features.SpaceAnalysis;
+using FileAssistant.Core.Features.SpaceAnalysis;
 using FileAssistant.Infrastructure.FileSystem;
+using FileAssistant.Infrastructure.FileSystem.Ntfs;
 
 namespace FileAssistant.Indexing.Windows;
 
@@ -21,6 +22,7 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
     public string Root => root;
     public IndexStore Store => store;
     public IndexInfo? Current => Volatile.Read(ref current);
+    public bool IsWriting => writer.CurrentCount == 0;
     public bool IsInitialized => Volatile.Read(ref initialized);
     private volatile bool searchNamesReady;
     public bool HasSearchNames => searchNamesReady;
@@ -69,11 +71,11 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
     }
 
     public async Task UpdateAsync(IStreamingSpaceScanner scanner, IProgress<SpaceScanProgress>? progress, CancellationToken token,
-        bool force = false, bool preferPrecision = false, bool background = false, bool refreshWithoutJournal = false)
+        bool force = false, bool preferPrecision = false, bool background = false, bool refreshWithoutJournal = false, Action? publish = null)
     {
         if (preferPrecision) lock (queueLock) backgroundScan?.Cancel();
         await writer.WaitAsync(token).ConfigureAwait(false);
-        using var backgroundToken = background && searchNamesReady ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+        using var backgroundToken = background && (searchNamesReady || publish != null && !initialized) ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
         var callerToken = token;
         if (backgroundToken is not null)
         {
@@ -108,7 +110,7 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             var oldGeneration = current?.Generation;
             if (rebuild)
             {
-                await BuildAsync(scanner, progress, head?.Tail, token).ConfigureAwait(false);
+                await BuildAsync(scanner, progress, head?.Tail, token, publish: current == null ? publish : null).ConfigureAwait(false);
                 identity = currentIdentity;
             }
 
@@ -136,8 +138,18 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
                         CatchUp(token);
                 }
             }
-            else if (!rebuild && pending.Paths.Length > 0)
-                current = store.ApplyChanges(current!, [], pending.Paths, null, excluded, files, token);
+            else
+            {
+                // The watcher is armed before the walk. Reconcile changes that arrived after
+                // their directory was enumerated, just as the journal catches up from its saved head.
+                if (rebuild) pending = Drain();
+                if (pending.Lost)
+                {
+                    lock (queueLock) overflow = true; // The next monitor pass retries a whole snapshot.
+                }
+                else if (pending.Paths.Length > 0)
+                    current = store.ApplyChanges(current!, [], pending.Paths, null, excluded, files, token);
+            }
             Volatile.Write(ref initialized, true);
             searchNamesReady = false;
             if (oldGeneration is not null && oldGeneration != current!.Generation)
@@ -147,6 +159,11 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             ex is OperationCanceledException or Microsoft.Data.Sqlite.SqliteException)
         {
             Volatile.Write(ref initialized, false);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException) when (token.IsCancellationRequested)
+        {
+            Volatile.Write(ref initialized, false);
+            throw new OperationCanceledException(token);
         }
         catch
         {
@@ -196,12 +213,52 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
         }
     }
 
-    private async Task BuildAsync(IStreamingSpaceScanner scanner, IProgress<SpaceScanProgress>? progress, JournalCursor? start, CancellationToken token, string? notice = null)
+    private async Task BuildAsync(IStreamingSpaceScanner scanner, IProgress<SpaceScanProgress>? progress, JournalCursor? start, CancellationToken token, string? notice = null, Action? publish = null)
     {
         progress?.Report(new(0, 0, 0, 0, TimeSpan.Zero, []) { Stage = "正在建立 " + root + " 的共享索引" });
-        current = await scanner.ScanToAsync(root, progress, token, (meta, count, rows) => store.ReplaceLive(notice is null ? meta : meta with { ScanNotice = notice }, count, rows, token, start, excludedDirectory: excluded)).ConfigureAwait(false);
+        IndexInfo Receive(SpaceScanMetadata meta, int count, IEnumerable<SpaceEntry> rows) =>
+            store.ReplaceLive(notice == null ? meta : meta with { ScanNotice = notice }, count, rows, token, start, excludedDirectory: excluded);
+        IndexInfo StreamDirectory(SpaceScanner ordinary, string path, string fallbackNotice)
+        {
+            using var build = store.BeginColdBuild(token, () => { searchNamesReady = true; publish!(); });
+            if (build == null)
+                return ordinary.ScanTo(path, progress, token, (meta, count, rows) => Receive(meta with { ScanNotice = fallbackNotice }, count, rows));
+            var meta = ordinary.ScanToIndex(path, progress, token, FrequentDirectories(path), build.Observe, build.SetDirectoryTotals);
+            return build.Finish(meta with { ScanNotice = fallbackNotice }, start, excluded);
+        }
+        current = scanner switch
+        {
+            SpaceScanner directory when publish != null =>
+                await Task.Run(() => StreamDirectory(directory, root, notice ?? ""), token).ConfigureAwait(false),
+            FastSpaceScanner fast when publish != null =>
+                await fast.ScanToAsync(root, progress, token, Receive, (path, reason) =>
+                    StreamDirectory(new SpaceScanner(excluded), path, reason)).ConfigureAwait(false),
+            _ => await scanner.ScanToAsync(root, progress, token, Receive).ConfigureAwait(false)
+        };
         cursor = savedCursor = start;
         lastCheckpoint = Environment.TickCount64;
+    }
+
+    private static HashSet<string> FrequentDirectories(string root)
+    {
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string[] preferred = [
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+            // Also prioritize the conventional folders on a manually indexed profile or data drive.
+            Path.Join(root, "Desktop"), Path.Join(root, "Documents"), Path.Join(root, "Downloads")
+        ];
+        foreach (var target in preferred)
+        {
+            if (string.IsNullOrEmpty(target) || !IndexStore.Within(target, root)) continue;
+            for (string? dir = target; dir != null && !string.Equals(dir, root, StringComparison.OrdinalIgnoreCase);
+                dir = Path.GetDirectoryName(dir))
+                paths.Add(dir);
+        }
+        return paths;
     }
 
     private sealed class JournalUnavailableException(string message, Exception? cause = null) : IOException(message, cause);

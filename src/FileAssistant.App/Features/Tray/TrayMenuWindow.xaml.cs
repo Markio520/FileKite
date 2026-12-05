@@ -13,7 +13,6 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using VirtualKey = Windows.System.VirtualKey;
-using Windows.UI;
 using static FileAssistant.App.Features.Settings.InterfaceText;
 
 namespace FileAssistant.App.Features.Tray;
@@ -58,6 +57,7 @@ public sealed partial class TrayMenuWindow : Window
         {
             shown = true;
             App.Preferences.Changed += PreferencesChanged;
+            App.GlobalInputPauseChanged += RenderIndex;
             ((FrameworkElement)App.Window.Content).ActualThemeChanged += MainThemeChanged;
             App.Workspace.PropertyChanged += StagingChanged;
             if (lightDismiss != null) lightDismiss.Dismissed += OnLightDismiss;
@@ -112,6 +112,7 @@ public sealed partial class TrayMenuWindow : Window
         generation++;
         statusTimer.Stop();
         App.Preferences.Changed -= PreferencesChanged;
+        App.GlobalInputPauseChanged -= RenderIndex;
         ((FrameworkElement)App.Window.Content).ActualThemeChanged -= MainThemeChanged;
         App.Workspace.PropertyChanged -= StagingChanged;
         if (lightDismiss != null) lightDismiss.Dismissed -= OnLightDismiss;
@@ -160,14 +161,7 @@ public sealed partial class TrayMenuWindow : Window
             button.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Medium;
             AutomationProperties.SetItemStatus(button, active ? Get("已选择", "Selected") : "");
         }
-        var (baseColor, foldColor) = settings.AppIcon switch
-        {
-            "pine" => (0x205038, 0x709880), "charcoal" => (0x303840, 0xB84038),
-            "vermilion" => (0xB84030, 0xE06050), "amber" => (0x184098, 0xE7AB45),
-            _ => (0x005FB8, 0x3B82F6)
-        };
-        KiteBase.Fill = IconBrush(baseColor);
-        KiteFold.Fill = IconBrush(foldColor);
+        AppIconAssets.SetImage(BrandIcon, settings.AppIcon);
         RenderIndex();
     }
 
@@ -176,9 +170,6 @@ public sealed partial class TrayMenuWindow : Window
         label.Text = chord.Replace("Shift+", "⇧+", StringComparison.OrdinalIgnoreCase);
         AutomationProperties.SetAcceleratorKey(action, chord);
     }
-
-    private static SolidColorBrush IconBrush(int rgb) =>
-        new(Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     private Brush Brush(string name) =>
         (Brush)((ResourceDictionary)Surface.Resources.ThemeDictionaries[Surface.RequestedTheme.ToString()])[name];
@@ -215,6 +206,15 @@ public sealed partial class TrayMenuWindow : Window
 
     private void RenderIndex()
     {
+        if (App.CurrentFocusPause != FocusPauseReason.None)
+        {
+            IndexStatus.Text = Get("免打扰", "Paused");
+            StatusPill.Background = Brush("TrayBadge");
+            StatusDot.Fill = IndexStatus.Foreground = Brush("TraySecondary");
+            ToolTipService.SetToolTip(StatusPill, Get("全局快捷键与轮盘已暂停", "Global hotkeys and the wheel are paused"));
+            return;
+        }
+        ToolTipService.SetToolTip(StatusPill, null);
         bool ready = !indexState.Updating && indexState.Selected > 0 && indexState.Ready == indexState.Selected;
         IndexStatus.Text = indexState.Updating ? Get("索引中…", "Indexing…") :
             ready ? Get("索引就绪", "Index ready") : Get("未就绪", "Not ready");

@@ -172,6 +172,7 @@ public sealed partial class DuplicateView : UserControl
     }
 
     internal bool HasAnalysisResults => groups.Count > 0 || review.Length > 0 || operation is not null;
+    internal bool IsProcessing => operation is not null || recycling;
 
     internal async Task<bool> ReleaseAnalysisAsync()
     {

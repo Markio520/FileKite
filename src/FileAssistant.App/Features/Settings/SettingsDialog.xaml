@@ -58,8 +58,8 @@
             </ResourceDictionary>
         </ResourceDictionary.ThemeDictionaries>
         <Thickness x:Key="ExpanderContentPadding">16,14,16,14</Thickness>
-        <x:Double x:Key="ContentDialogMaxWidth">960</x:Double>
-        <x:Double x:Key="ContentDialogMaxHeight">720</x:Double>
+        <x:Double x:Key="ContentDialogMaxWidth">1140</x:Double>
+        <x:Double x:Key="ContentDialogMaxHeight">740</x:Double>
         <x:Double x:Key="ContentDialogMinWidth">0</x:Double>
         <x:Double x:Key="ContentDialogMinHeight">0</x:Double>
         <Thickness x:Key="ContentDialogPadding">0</Thickness>
@@ -106,8 +106,15 @@
             <Setter Property="Background" Value="{ThemeResource WorkspaceDiffAddedBackgroundBrush}" />
             <Setter Property="BorderBrush" Value="{ThemeResource WorkspaceSuccessBrush}" />
         </Style>
+        <Style x:Key="SettingStatusPillWarn" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource SystemFillColorCautionBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource SystemFillColorCautionBrush}" />
+        </Style>
         <Style x:Key="SettingStatusDotOk" TargetType="Border">
             <Setter Property="Background" Value="{ThemeResource WorkspaceSuccessBrush}" />
+        </Style>
+        <Style x:Key="SettingStatusDotWarn" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource SystemFillColorCautionBrush}" />
         </Style>
         <Style x:Key="SettingStatusDotMuted" TargetType="Border">
             <Setter Property="Background" Value="{ThemeResource WorkspaceSecondaryBrush}" />
@@ -519,6 +526,7 @@
                                HorizontalAlignment="Center" Margin="12,28" TextAlignment="Center" />
                 </Grid>
             </ScrollViewer>
+            <Border x:Name="WheelHost" Grid.RowSpan="2" Visibility="Collapsed" />
         </Grid>
         <Grid x:Name="ConfirmationLayer" Grid.ColumnSpan="2" Background="{ThemeResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed" Padding="16" CornerRadius="11" XYFocusKeyboardNavigation="Enabled">

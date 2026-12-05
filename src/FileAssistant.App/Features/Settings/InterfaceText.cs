@@ -32,6 +32,8 @@ public static class InterfaceText
             ? LocalTerms(new string(result)) : simplified;
     }
 
+    internal static InterfaceLanguage ResolvedLanguage(InterfaceLanguage language) => Resolve(language);
+
     private static InterfaceLanguage Resolve(InterfaceLanguage language)
     {
         if (language != InterfaceLanguage.System) return language;
@@ -43,7 +45,7 @@ public static class InterfaceText
     }
 
     private static string LocalTerms(string traditional) => traditional
-        .Replace("文件夾", "資料夾").Replace("文件", "檔案").Replace("常規", "一般").Replace("設置", "設定")
+        .Replace("文件夾", "資料夾").Replace("文件", "檔案").Replace("常規", "一般").Replace("設置", "設定").Replace("復制", "複製")
         .Replace("快捷鍵", "快速鍵").Replace("熱鍵", "快速鍵").Replace("批處理", "批次處理").Replace("搜索", "搜尋")
         .Replace("存儲", "儲存").Replace("數據", "資料").Replace("界面", "介面").Replace("系統托盤", "系統匣").Replace("托盤", "系統匣")
         .Replace("圖標", "圖示").Replace("任務欄", "工作列").Replace("快捷方式", "捷徑")

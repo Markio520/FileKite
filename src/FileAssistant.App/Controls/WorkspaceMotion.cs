@@ -395,6 +395,50 @@ internal static class WorkspaceMotion
         catch (Exception) { }
     }
 
+    public static void PlayWheelPageTurn(UIElement? ring, UIElement? hub, int direction, int durationMs = 260)
+    {
+        if (!Enabled || ring is not FrameworkElement ringFe || !ringFe.IsLoaded) return;
+        try
+        {
+            var ringVisual = ElementCompositionPreview.GetElementVisual(ringFe);
+            UpdateCenterPoint(ringFe, ringVisual);
+            var compositor = ringVisual.Compositor;
+            var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.30f, 1f));
+
+            var rot = compositor.CreateScalarKeyFrameAnimation();
+            rot.InsertKeyFrame(0f, direction >= 0 ? -22f : 22f);
+            rot.InsertKeyFrame(1f, 0f, ease);
+            rot.Duration = TimeSpan.FromMilliseconds(durationMs);
+
+            var scale = compositor.CreateVector3KeyFrameAnimation();
+            scale.InsertKeyFrame(0f, new Vector3(0.91f, 0.91f, 1f));
+            scale.InsertKeyFrame(1f, Vector3.One, ease);
+            scale.Duration = TimeSpan.FromMilliseconds(durationMs);
+
+            var fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0f, 0.22f);
+            fade.InsertKeyFrame(1f, 1f, ease);
+            fade.Duration = TimeSpan.FromMilliseconds((int)(durationMs * 0.78));
+
+            ringVisual.StartAnimation("RotationAngleInDegrees", rot);
+            ringVisual.StartAnimation("Scale", scale);
+            ringVisual.StartAnimation("Opacity", fade);
+
+            if (hub is FrameworkElement hubFe && hubFe.IsLoaded)
+            {
+                var hubVisual = ElementCompositionPreview.GetElementVisual(hubFe);
+                UpdateCenterPoint(hubFe, hubVisual);
+                var pulse = compositor.CreateVector3KeyFrameAnimation();
+                pulse.InsertKeyFrame(0f, Vector3.One);
+                pulse.InsertKeyFrame(0.32f, new Vector3(0.955f, 0.955f, 1f), ease);
+                pulse.InsertKeyFrame(1f, Vector3.One, ease);
+                pulse.Duration = TimeSpan.FromMilliseconds(210);
+                hubVisual.StartAnimation("Scale", pulse);
+            }
+        }
+        catch (Exception) { }
+    }
+
     public static void PlayHorizontalShake(UIElement? element, int durationMs = 340)
     {
         if (!Enabled || element is not FrameworkElement fe || !fe.IsLoaded) return;

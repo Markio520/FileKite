@@ -58,6 +58,7 @@ public sealed record SearchPage(IReadOnlyList<SearchFile> Items, long Total, str
 {
     public string? IndexGeneration { get; init; }
     public bool IsPartialIndex { get; init; }
+    public long IndexedItems { get; init; }
     public bool HasMore(int loaded) => loaded < Total;
 }
 

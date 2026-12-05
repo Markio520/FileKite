@@ -118,7 +118,7 @@ public sealed partial class IndexStore
                 INSERT INTO live_dirs(id,path,prefix_override,own_flags)
                     SELECT id,path,nullif(prefix COLLATE BINARY,rtrim(path,char(92))||char(92)),own_flags FROM previous_dirs;
                 DROP TABLE previous_dirs;
-                """ + LiveEntryIndexes);
+                """ + PhysicalFileIndex(wideIds: true) + LiveEntryIndexes);
             CreateLiveMaintenance(db, tx, verified);
         }
         else Run(db, tx, OfflineNameIndex);

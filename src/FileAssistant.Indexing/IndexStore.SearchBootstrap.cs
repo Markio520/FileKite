@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Enumeration;
 using System.Text;
 using System.Text.Json;
@@ -32,7 +33,7 @@ public sealed partial class IndexStore
         {
             var previous = CheckVersion(db, tx) == 0 ? null : ReadInfo(db, tx);
             if (previous is { Method: not NameIndexMethod }) return false;
-            Run(db, tx, ResetSnapshot + DirectorySchema);
+            Run(db, tx, BootstrapSchema);
             // Never replace an already complete name snapshot with a smaller interim one.
             bool preview = firstPageAvailable is not null && (previous is null || previous.IsBuildingNames);
             var lookup = new BootstrapLookup(root, Guid.NewGuid().ToString("N"));
@@ -94,6 +95,18 @@ public sealed partial class IndexStore
             VALUES(?,?,?,?,0,0,0,?,0,?,0,?,-1,0,17,?)
             """);
         using var directory = Prepare("INSERT INTO live_dirs(id,path) VALUES(?,?)");
+        using var keyPage = Prepare("INSERT INTO bootstrap_pages VALUES(?,?)");
+        var keys = new ArrayBufferWriter<byte>(32768);
+        int pageStart = 1;
+        void PublishKeys(int nextId)
+        {
+            if (keys.WrittenCount == 0) return;
+            Check(raw.sqlite3_bind_int(keyPage, 1, pageStart));
+            Check(raw.sqlite3_bind_blob(keyPage, 2, keys.WrittenSpan));
+            Next(keyPage);
+            keys.ResetWrittenCount();
+            pageStart = nextId;
+        }
         using var updateTime = Prepare("UPDATE entries SET modified=? WHERE id=?");
         // OS directory enumeration and SQLite writes can overlap. Only this thread owns the transaction.
         bool previewRequested = publishFirstPage is not null;
@@ -122,6 +135,7 @@ public sealed partial class IndexStore
             // Only split the transaction when a subsequent record actually exists.
             if (id == FirstPageRows && publishFirstPage is not null)
             {
+                PublishKeys(id);
                 publishFirstPage(id - directoryCount, directoryCount);
                 publishFirstPage = null;
             }
@@ -156,9 +170,12 @@ public sealed partial class IndexStore
                 Check(raw.sqlite3_bind_text(directory, 2, location));
                 Next(directory);
             }
+            if (id != 0) AddBootstrapKey(keys, row.Name);
+            if (id - pageStart + 1 >= NamesPerPage) PublishKeys(id + 1);
             lookup.Observe(id, row.DirectoryId, row.Name, row.ParentPath!, row.Attributes);
             id++;
         }
+        PublishKeys(id);
         var (files, folders, issues) = first.Completion.GetAwaiter().GetResult();
         if (second is not null)
         {

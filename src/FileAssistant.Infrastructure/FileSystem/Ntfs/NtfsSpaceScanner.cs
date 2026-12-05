@@ -88,11 +88,6 @@ public sealed class NtfsSpaceScanner
                 }
             if (record.MissingAttributeAllocation) Issue($"记录 {record.Reference & numberMask} 的附加流占用未能核实。");
             record.FinalizeLinks();
-            if (!record.DataCompressed && record.Length >= 0 &&
-                (record.Attributes & (FileAttributes.Compressed | FileAttributes.SparseFile)) != 0)
-                record.Allocation = record.Length;
-            if (record.Length >= 0 && (record.Attributes & FileAttributes.Compressed) != 0)
-                record.Allocation = Math.Min(record.Allocation, record.Length);
         }
         SpaceStamp Stamp(NtfsRecord r) => new(new(volume.Serial, r.Reference, 0), r.Modified, r.Changed, r.Attributes, r.Links);
         static SpaceEntryFlags Flags(SpaceStamp stamp, bool system)
@@ -166,7 +161,7 @@ public sealed class NtfsSpaceScanner
                 if (!parents.TryGetValue(alias.Parent, out var parent)) { Issue($"{alias.Name} 缺少有效父目录。"); continue; }
                 var system = parent.System || (record.Reference & numberMask) < 16;
                 var flags = Flags(stamp, system);
-                long length = record.Length, allocated = record.Allocation;
+                long length = record.Length, allocated = record.WindowsAllocation;
                 if (system && length < 0 && allocated < 0) length = allocated = 0;
                 if (length < 0 || allocated < 0) { flags |= SpaceEntryFlags.Partial; Issue($"{alias.Name} 的扩展属性未完整读取。"); }
                 var charged = seen ? 0 : Math.Max(0, allocated);

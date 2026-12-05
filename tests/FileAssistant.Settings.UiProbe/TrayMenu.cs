@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using FileAssistant.App.Controls;
 using FileAssistant.App.Features.Settings;
 using FileAssistant.App.Features.Tray;
 using FileAssistant.App.Features.Workspace;
@@ -9,8 +10,11 @@ using FileAssistant.Infrastructure.Windows;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
+using Windows.Storage.Streams;
 using MainApp = FileAssistant.App.App;
 
 namespace FileAssistant.Settings.UiProbe;
@@ -110,8 +114,30 @@ internal sealed partial class Probe
             Require(menu.AppWindow.IsVisible, "Appearance closed the tray menu.");
             await Settle(root);
         }
+        async Task CheckTrayIcons()
+        {
+            var icon = Element<Image>("BrandIcon");
+            var hashes = new HashSet<string>();
+            foreach (var choice in AppIconCatalog.Choices)
+            {
+                await Preferences.UpdateAsync(s => s with { AppIcon = choice.Id });
+                await Until(() => icon.Source is BitmapImage bitmap && bitmap.PixelWidth > 0 &&
+                    bitmap.UriSource.AbsolutePath == $"/Assets/AppIcons/{choice.Id}.png", "Tray menu did not load " + choice.Id);
+                Require(icon.Stretch == Stretch.Uniform, "Tray logo can crop the selected artwork.");
+                var image = new RenderTargetBitmap();
+                await image.RenderAsync(icon);
+                var pixels = ReadPixels(await image.GetPixelsAsync());
+                Require(pixels.Any(v => v != 0) && hashes.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pixels))),
+                    $"Tray menu did not draw a distinct {choice.Id} logo in {root.ActualTheme}.");
+            }
+            evidence.Add(new { trayLogoTheme = root.ActualTheme.ToString(), distinctRenderedIcons = hashes.Count });
+            await Preferences.UpdateAsync(s => s with { AppIcon = AppIconCatalog.Default });
+            await Settle(root);
+        }
+        await CheckTrayIcons();
         await SavePng(root, "tray-light", minimumWidth: 210, minimumHeight: 290, nativeClientWindow: hwnd);
         await Switch("DarkMode", AppearanceMode.Dark, ElementTheme.Dark);
+        await CheckTrayIcons();
         await SavePng(root, "tray-dark", minimumWidth: 210, minimumHeight: 290, nativeClientWindow: hwnd);
         var bg = new Windows.UI.ViewManagement.UISettings().GetColorValue(Windows.UI.ViewManagement.UIColorType.Background);
         await Switch("SystemMode", AppearanceMode.System, bg.R + bg.G + bg.B > 382 ? ElementTheme.Light : ElementTheme.Dark);
@@ -139,8 +165,6 @@ internal sealed partial class Probe
             wash.Background is SolidColorBrush fill && fill.Color.ToString() == "#17C63B32" && wash.Opacity == 1,
             $"Incorrect exit hover: {hot.Foreground} / {glyph.Stroke} / {wash.Background} / {wash.Opacity}");
         VisualStateManager.GoToState(quit, "Normal", false);
-        await Preferences.UpdateAsync(s => s with { AppIcon = "pine" });
-        await Until(() => ((SolidColorBrush)Element<Microsoft.UI.Xaml.Shapes.Path>("KiteBase").Fill).Color.ToString() == "#FF205038", "Tray mark did not track the selected app icon.");
         await Preferences.UpdateAsync(s => s with { Shortcuts = s.Shortcuts.With(ShortcutAction.ToggleWindow, "Ctrl+Alt+F9") });
         await Until(() => Element<TextBlock>("OpenKeys").Text == "Ctrl+Alt+F9", "A changed shortcut did not reach the open menu.");
 
@@ -178,11 +202,55 @@ internal sealed partial class Probe
         Window.AppWindow.Hide();
         InvokeButton(Element<Button>("OpenAction"));
         await Until(() => !menu.AppWindow.IsVisible && Window.AppWindow.IsVisible, "Open main window action failed.");
+        await CheckHorizontalDivider(workspace);
         evidence.Add(new { shellCallback = true, requestedX = requested!.Value.X, requestedY = requested.Value.Y, displays = displays.Count,
             nativeScale = root.XamlRoot.RasterizationScale, geometryScales = "100/125/150/175/200%", stagingCount = 3,
             index = "not ready → indexing → ready", liveThemes = "light/dark/system", esc = true, outsideClickActivation = true, hover = true, hoverWithoutEscTipMs = 1800 });
         await CheckTrayScale(menu, root);
         await Reopen(); // The probe exits through the actual menu action after saving its report.
+    }
+
+    private static byte[] ReadPixels(Windows.Storage.Streams.IBuffer buffer)
+    {
+        using var reader = DataReader.FromBuffer(buffer);
+        var pixels = new byte[checked((int)reader.UnconsumedBufferLength)];
+        reader.ReadBytes(pixels);
+        return pixels;
+    }
+
+    private static async Task CheckHorizontalDivider(WorkspacePage workspace)
+    {
+        var handle = Elements(workspace).OfType<ResizeHandle>().First(h => h.ResizeDirection == Orientation.Vertical && h.ActualWidth > 100);
+        var thumb = (Thumb)handle.Content;
+        foreach (var mode in new[] { AppearanceMode.Light, AppearanceMode.Dark })
+        {
+            await Preferences.UpdateAsync(s => s with { Mode = mode });
+            await Until(() => handle.ActualTheme == (mode == AppearanceMode.Light ? ElementTheme.Light : ElementTheme.Dark), "Workspace divider theme is stale.");
+            foreach (string state in new[] { "Normal", "PointerOver", "Pressed", "Focused" })
+            {
+                Require(VisualStateManager.GoToState(thumb, "Unfocused", false) && VisualStateManager.GoToState(thumb, "Normal", false) &&
+                    VisualStateManager.GoToState(thumb, state, false), "Divider state unavailable: " + state);
+                await Settle(handle);
+                var image = new RenderTargetBitmap();
+                await image.RenderAsync(handle);
+                var pixels = ReadPixels(await image.GetPixelsAsync());
+                int width = image.PixelWidth, height = image.PixelHeight;
+                Require(width > 100 && height > 0, "The horizontal divider has no hit area.");
+                bool drawn = false;
+                for (int y = 0; y < height; y++)
+                {
+                    uint left = BitConverter.ToUInt32(pixels, 4 * (y * width + width / 4));
+                    for (int x = width / 4; x < 3 * width / 4; x++)
+                        Require(BitConverter.ToUInt32(pixels, 4 * (y * width + x)) == left, $"Uneven divider at {mode}/{state}, {x},{y}.");
+                    drawn |= left != 0;
+                }
+                Require(state == "Normal" || drawn, $"The active divider disappeared at {mode}/{state}.");
+                evidence.Add(new { dividerTheme = mode.ToString(), state, width, height, uniform = true });
+            }
+        }
+        VisualStateManager.GoToState(thumb, "Unfocused", false);
+        VisualStateManager.GoToState(thumb, "Normal", false);
+        await Preferences.UpdateAsync(s => s with { Mode = AppearanceMode.Light });
     }
 
     private static async Task CheckTrayScale(TrayMenuWindow menu, FrameworkElement root)

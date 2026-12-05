@@ -242,7 +242,7 @@ public sealed partial class WorkspacePage : Page
 
     internal void ShowStaging() => NavigateTo("workspace");
 
-    private void NavigateTo(string page)
+    internal void NavigateTo(string page)
     {
         if (SpaceHost is null) return;
         var prevPage = currentPage;
@@ -359,7 +359,9 @@ public sealed partial class WorkspacePage : Page
         Controls.WorkspaceLocalization.SetTip(TitlePinButton, label);
     }
 
-    private async void TitleMemoryRelease_Click(object sender, RoutedEventArgs e)
+    private async void TitleMemoryRelease_Click(object sender, RoutedEventArgs e) => await ReleaseWorkspaceMemoryAsync();
+
+    internal async Task ReleaseWorkspaceMemoryAsync()
     {
         if (releasingMemory) return;
         releasingMemory = true;

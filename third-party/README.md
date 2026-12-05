@@ -6,6 +6,10 @@
 
 ## 直接依赖
 
+纸鸢 MCP 侧边栏使用官方 @modelcontextprotocol/ext-apps 2.0.4。前端依赖与完整性校验值记录在[前端锁文件](../packaging/antigravity-plugin/ui/package-lock.json)，打包脚本将运行时依赖的原始许可内嵌在单文件 HTML 的 third-party-licenses 模板中。[MCP Apps SDK](https://github.com/modelcontextprotocol/ext-apps)
+
+FileKite 独立工作台使用 Microsoft.Web.WebView2 SDK 1.0.3719.77。随服务分发托管控制器和对应架构的 Loader，浏览器使用本机 Edge WebView2 Runtime。SDK 的许可与第三方声明随服务复制到 `Licenses`。[SDK 许可](index-lab/Microsoft.Web.WebView2-1.0.3719.77-LICENSE.txt) · [版权声明](index-lab/Microsoft.Web.WebView2-1.0.3719.77-NOTICE.txt)
+
 版本统一记录在 [Directory.Packages.props](../Directory.Packages.props)，传递依赖及内容校验值记录在各源码项目的 `packages.lock.json`。
 
 | 组件 | 版本 | 用途 | 许可来源 |

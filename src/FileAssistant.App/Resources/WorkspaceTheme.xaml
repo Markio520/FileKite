@@ -23,6 +23,7 @@
             <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#EAEBE3" />
             <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#E1E3D8" />
             <SolidColorBrush x:Key="ListViewItemForegroundPointerOver" Color="#252620" />
+            <SolidColorBrush x:Key="ListViewItemForeground" Color="#252620" />
             <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="#252620" />
             <SolidColorBrush x:Key="ListViewItemForegroundSelectedPointerOver" Color="#252620" />
             <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#DADCD1" />
@@ -35,6 +36,12 @@
             <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#DADCD1" />
             <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPressed" Color="#DADCD1" />
             <SolidColorBrush x:Key="ComboBoxItemForegroundSelected" Color="#252620" />
+            <SolidColorBrush x:Key="ComboBoxItemForeground" Color="#252620" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundPointerOver" Color="#252620" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundPressed" Color="#252620" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPointerOver" Color="#252620" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPressed" Color="#252620" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedUnfocused" Color="#252620" />
 
             <SolidColorBrush x:Key="SelectionIndicatorBrush" Color="#292E25" />
             <SolidColorBrush x:Key="WorkspaceMarqueeFillBrush" Color="#292E25" Opacity="0.15" />
@@ -123,6 +130,7 @@
             <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#262A33" />
             <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="#2E333E" />
             <SolidColorBrush x:Key="ListViewItemForegroundPointerOver" Color="#F2F3F6" />
+            <SolidColorBrush x:Key="ListViewItemForeground" Color="#F2F3F6" />
             <SolidColorBrush x:Key="ListViewItemForegroundSelected" Color="#F2F3F6" />
             <SolidColorBrush x:Key="ListViewItemForegroundSelectedPointerOver" Color="#F2F3F6" />
             <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#3E4350" />
@@ -135,6 +143,12 @@
             <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#3E4350" />
             <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPressed" Color="#3E4350" />
             <SolidColorBrush x:Key="ComboBoxItemForegroundSelected" Color="#F2F3F6" />
+            <SolidColorBrush x:Key="ComboBoxItemForeground" Color="#F2F3F6" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundPointerOver" Color="#F2F3F6" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundPressed" Color="#F2F3F6" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPointerOver" Color="#F2F3F6" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPressed" Color="#F2F3F6" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedUnfocused" Color="#F2F3F6" />
 
             <SolidColorBrush x:Key="SelectionIndicatorBrush" Color="#C24B44" />
             <SolidColorBrush x:Key="WorkspaceMarqueeFillBrush" Color="#C24B44" Opacity="0.15" />
@@ -203,6 +217,20 @@
             <SolidColorBrush x:Key="ExpanderChevronForegroundPressed" Color="#F2F3F6" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
+            <SolidColorBrush x:Key="ListViewItemForeground" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForeground" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundPointerOver" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundPressed" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPointerOver" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedPressed" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelectedUnfocused" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemForegroundSelected" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundPressed" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPressed" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedUnfocused" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="WorkspaceMarqueeFillBrush" Color="{ThemeResource SystemColorHighlightColor}" Opacity="0.18" />
             <SolidColorBrush x:Key="OpSoftBrush" Color="{ThemeResource OpFieldColor}" />
             <SolidColorBrush x:Key="OpSoftHoverBrush" Color="{ThemeResource OpFieldHoverColor}" />

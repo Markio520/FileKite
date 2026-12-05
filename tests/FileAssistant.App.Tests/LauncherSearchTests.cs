@@ -58,6 +58,30 @@ public sealed class LauncherSearchTests
         finally { directory.Delete(true); }
     }
 
+    [Fact]
+    public async Task HomeResolvesOnlyVisibleRecentAndPinnedItems()
+    {
+        var directory = Directory.CreateTempSubdirectory("FileKite-Recent-");
+        try
+        {
+            var paths = Enumerable.Range(0, 256).Select(i => Path.Join(directory.FullName, $"{i}.exe")).ToArray();
+            var store = new Store();
+            var now = DateTimeOffset.UtcNow;
+            // The newest history entry is missing. One recent and one older entry are pinned.
+            var history = paths.Select((p, i) => new LauncherUse(p, Pinned: i is 0 or 254, Count: 1, Last: now.AddMinutes(i)));
+            await store.WriteAsync(System.Text.Json.JsonSerializer.Serialize(history));
+            foreach (string path in paths[..^1]) File.WriteAllText(path, "");
+            int reads = 0;
+            var search = new LauncherSearch(new Index(), store, f => { reads++; return new(f); });
+            await search.LoadAsync();
+            var home = await search.HomeAsync(default);
+            Assert.Equal(new[] { paths[0], paths[254] }, home.Favorites.Select(i => i.Path));
+            Assert.Equal(paths.Reverse().Skip(1).Take(12), home.Recent.Select(i => i.Path));
+            Assert.Equal(13, reads);
+        }
+        finally { directory.Delete(true); }
+    }
+
     private sealed class Store : ISettingsStore
     {
         private string? json;

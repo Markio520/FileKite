@@ -1,4 +1,4 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using FileAssistant.Core.Features.Search;
 using FileAssistant.Core.Features.SpaceAnalysis;
@@ -7,9 +7,13 @@ using Microsoft.Data.Sqlite;
 namespace FileAssistant.Indexing;
 
 /// <summary>Each online volume contributes one ordered cursor. Memory depends on the volume and page counts.</summary>
-public static class IndexedFileSearch
+public static partial class IndexedFileSearch
 {
     public static SearchPage Query(IEnumerable<IndexStore> stores, SearchRequest request, CancellationToken token, string? notice = null)
+        => Query(stores, request, token, notice, null);
+
+    public static SearchPage Query(IEnumerable<IndexStore> stores, SearchRequest request, CancellationToken token, string? notice,
+        IReadOnlyList<string>? unavailablePaths)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(request.Offset);
         ArgumentOutOfRangeException.ThrowIfNegative(request.PageSize);
@@ -18,13 +22,30 @@ public static class IndexedFileSearch
         var readers = new List<SearchCursor>();
         try
         {
-            long total = 0;
-            var heap = new PriorityQueue<SearchCursor?, SearchFile>(new FileOrder(request));
+            var order = new FileOrder(request);
+            bool seek = sources.Length > 1 && request.Offset >= 4096 && request.PageSize <= 512 &&
+                request.Sort == SearchSort.Name && !request.Descending && request.Scope != SearchScope.Folder;
             foreach (var store in sources)
             {
                 token.ThrowIfCancellationRequested();
-                var c = new SearchCursor(store, expression, request, sources.Length == 1 ? request.Offset : 0, token);
-                readers.Add(c);
+                readers.Add(new(store, expression, request, sources.Length == 1 ? request.Offset : 0, token, unavailablePaths, seek));
+            }
+            if (seek && readers.All(reader => reader.CanSeek))
+                return Describe(ReadRankedPage(readers, request, order, token), readers.Sum(CountWithRoot));
+
+            long total = 0;
+            var heap = new PriorityQueue<SearchCursor?, SearchFile>(order);
+            for (int i = 0; i < readers.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var c = readers[i];
+                if (c.CanSeek)
+                {
+                    // A mixed set can contain a legacy reader without rank access.
+                    var ordinary = new SearchCursor(sources[i], expression, request, 0, token, unavailablePaths);
+                    c.Dispose();
+                    readers[i] = c = ordinary;
+                }
                 total += c.Total;
                 if (c.RootItem is { } root)
                 {
@@ -56,14 +77,7 @@ public static class IndexedFileSearch
                     heap.Enqueue(c, c.Current);
             }
 
-            var generation = string.Join("/", readers.Select(r => r.Generation));
-            var label = request.Scope == SearchScope.Folder ? "目录 · 自建共享索引" : $"自建索引 · {sources.Length} 个位置";
-            bool partial = readers.Any(reader => reader.IsBuildingNames);
-            if (partial) label += " · " + IndexStore.PartialNameNotice;
-            return new(page, total, label + (string.IsNullOrEmpty(notice) ? "" : " · " + notice), readers.Sum(r => r.AccessErrors))
-            {
-                IndexGeneration = generation, IsPartialIndex = partial
-            };
+            return Describe(page, total);
         }
         catch (SqliteException) when (token.IsCancellationRequested)
         {
@@ -73,6 +87,18 @@ public static class IndexedFileSearch
         {
             foreach (var c in readers)
                 c.Dispose();
+        }
+
+        SearchPage Describe(IReadOnlyList<SearchFile> page, long total)
+        {
+            var label = request.Scope == SearchScope.Folder ? "目录 · 自建共享索引" : $"自建索引 · {sources.Length} 个位置";
+            bool partial = readers.Any(reader => reader.IsBuildingNames);
+            if (partial) label += " · " + IndexStore.PartialNameNotice;
+            return new(page, total, label + (string.IsNullOrEmpty(notice) ? "" : " · " + notice), readers.Sum(r => r.AccessErrors))
+            {
+                IndexGeneration = string.Join("/", readers.Select(r => r.Generation)), IsPartialIndex = partial,
+                IndexedItems = readers.Sum(r => r.IndexedItems)
+            };
         }
     }
 
@@ -107,14 +133,19 @@ public static class IndexedFileSearch
         private readonly bool namesOnly;
         private SqliteDataReader? reader;
         private IEnumerator<SearchFile>? fastRows;
+        private Func<int, int, IReadOnlyList<SearchFile>>? findRanks;
+        public bool CanSeek => findRanks != null;
+        public IReadOnlyList<SearchFile> ReadRanks(long offset, int count) => offset >= Total ? [] : findRanks!(checked((int)offset), count);
         public SearchFile? RootItem { get; }
         public long Total { get; }
         public string Generation { get; }
         public int AccessErrors { get; }
         public bool IsBuildingNames { get; }
+        public long IndexedItems { get; }
         public SearchFile Current { get; private set; } = null!;
 
-        public SearchCursor(IndexStore store, CompiledSearch match, SearchRequest request, int offset, CancellationToken token)
+        public SearchCursor(IndexStore store, CompiledSearch match, SearchRequest request, int offset, CancellationToken token,
+            IReadOnlyList<string>? unavailablePaths, bool seek = false)
         {
             db = IndexStore.Open(store.DatabasePath, false);
             stop = IndexStore.InterruptOnCancel(db, token);
@@ -124,8 +155,11 @@ public static class IndexedFileSearch
                 var info = IndexStore.ReadInfo(db, tx) ?? throw new InvalidDataException("索引未完成。");
                 Generation = info.Generation;
                 IsBuildingNames = info.IsBuildingNames;
+                IndexedItems = (long)info.Files + info.Folders;
                 AccessErrors = info.IssueCounts.GetValueOrDefault(SpaceIssueKind.Access);
                 namesOnly = info.Method == IndexStore.NameIndexMethod;
+                bool liveDirectories = unavailablePaths == null || IndexStore.PrepareDirectoryLookup(db, tx, info.Root);
+                bool omitMissing = IndexStore.PrepareMissingRows(db, tx, info.Root, unavailablePaths);
                 var visibility = store.Visibility(db, tx, request, Generation, token);
                 if (visibility != null) db.CreateFunction<int, bool>("SEARCH_VISIBLE", visibility.Allows, isDeterministic: true);
                 bool rootVisible = visibility?.Allows(0) != false;
@@ -175,11 +209,21 @@ public static class IndexedFileSearch
                         && extensions[0].Length <= 8 && IndexStore.HasPackedNames(db, tx))
                         extension = extensions[0].ToUpperInvariant();
                 }
-                if (!folder.HasValue && request.Sort == SearchSort.Name && !request.Descending && (term != null || extension != null) &&
-                    take <= 4096 && (!namesOnly || (long)take + offset <= 4096))
+                long visibleTotal = (long)info.Files + info.Folders - (visibility?.Count ?? 0) - (rootVisible ? 1 : 0);
+                if (seek && liveDirectories && !omitMissing && !namesOnly && (term != null || extension != null) &&
+                    visibleTotal <= int.MaxValue && IndexStore.HasPackedNames(db, tx))
+                {
+                    bool pinyin = term != null && request.PinyinSearch && SearchPinyin.IsQuery(term);
+                    Total = term == "" ? visibleTotal : store.LiveNames(db, tx, term ?? "", 0, 0, token, visibility, pinyin,
+                        Generation, null, extension).Total;
+                    findRanks = (start, count) => store.LiveNames(db, tx, term ?? "", start, count, token, visibility, pinyin,
+                        Generation, checked((int)Total), extension).Rows;
+                    return;
+                }
+                if (liveDirectories && !omitMissing && !folder.HasValue && request.Sort == SearchSort.Name && !request.Descending && (term != null || extension != null) &&
+                    take <= 4096 && (!namesOnly || (long)take + offset <= 4096 || IndexStore.HasBootstrapPages(db, tx)))
                 {
                     var pinyin = term != null && request.PinyinSearch && SearchPinyin.IsQuery(term);
-                    long visibleTotal = (long)info.Files + info.Folders - (visibility?.Count ?? 0) - (rootVisible ? 1 : 0);
                     if (!namesOnly)
                     {
                         var fast = store.LiveNames(db, tx, term ?? "", offset, take, token, visibility, pinyin, Generation,
@@ -192,7 +236,7 @@ public static class IndexedFileSearch
                     var ids = term!.Length == 0 ? store.LookupFor(Generation)?.FirstPage(offset, take, Total, visibility) : null;
                     if (ids is null)
                     {
-                        ids = IndexStore.SelectBootstrapNames(db, tx, term, offset, take, visibility, pinyin, token, out int count);
+                        ids = IndexStore.SelectBootstrapNames(db, tx, term, offset, take, visibility, pinyin, token, out int count, checked((int)visibleTotal));
                         Total = count;
                     }
                     if (ids.Count == 0) return;
@@ -209,6 +253,7 @@ public static class IndexedFileSearch
                 query.Transaction = tx;
                 var filter = new SqlFilter(db, query, namesOnly, request, token);
                 var where = filter.Build(match);
+                if (omitMissing) where = "e.id NOT IN missing_rows AND " + where;
                 if (folder is { } folderId)
                 {
                     query.Parameters.AddWithValue("$folder", folderId);

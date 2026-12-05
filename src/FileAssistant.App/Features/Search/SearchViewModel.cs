@@ -183,6 +183,7 @@ public partial class SearchViewModel : ObservableObject
     [ObservableProperty] public partial string Status { get; set; } = "正在准备文件列表…";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(EmptyTitle), nameof(EmptyDescription))]
     public partial bool IsPartialIndex { get; set; }
+    [ObservableProperty] public partial long IndexedItems { get; set; }
     [ObservableProperty] public partial string Feedback { get; set; } = string.Empty;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanAdd))] public partial bool IsAddingToStaging { get; set; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(EmptyTitle), nameof(EmptyDescription))] public partial bool IsCancelled { get; set; }
@@ -438,6 +439,7 @@ public partial class SearchViewModel : ObservableObject
             resultGeneration = page.IndexGeneration;
             resultSource = SourceLabel(page);
             IsPartialIndex = page.IsPartialIndex;
+            IndexedItems = page.IndexedItems;
             Total = page.Total;
             completedRequest = request with { Offset = 0 };
             completedBatch = request.Scope == SearchScope.Batch ? batchFiles : null;
@@ -508,6 +510,7 @@ public partial class SearchViewModel : ObservableObject
                 Total = page.Total;
                 resultGeneration = page.IndexGeneration;
                 IsPartialIndex = page.IsPartialIndex;
+                IndexedItems = page.IndexedItems;
                 if (HasError) { HasError = false; Message = string.Empty; }
                 if (resultSource != source)
                 {

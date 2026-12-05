@@ -8,6 +8,19 @@ namespace FileAssistant.Infrastructure.Tests;
 
 public sealed class NtfsScanTests
 {
+    [Theory]
+    [InlineData(FileAttributes.SparseFile, 19464192, 19463948)]
+    [InlineData(FileAttributes.SparseFile, 131072, 131072)]
+    [InlineData(FileAttributes.SparseFile, -1, -1)]
+    [InlineData(FileAttributes.Compressed, 19464192, 19463948)]
+    [InlineData(FileAttributes.Normal, 19464192, 19464192)]
+    public void SpecialFileAllocationMatchesWindowsAtAnUnalignedEndOfFile(FileAttributes attributes, long allocation, long expected)
+    {
+        var record = new NtfsRecord { Attributes = attributes, Length = 19463948, Allocation = allocation,
+            DataCompressed = attributes != FileAttributes.Normal };
+        Assert.Equal(expected, record.WindowsAllocation);
+    }
+
     [Fact]
     public void SparseRecordTableRejectsStaleSequencesAndRemovesOnlyExactReferences()
     {

@@ -235,6 +235,7 @@ public sealed partial class MainWindow : Window
     private void WindowRoot_ActualThemeChanged(FrameworkElement sender, object args)
     {
         Resources.WorkspaceMaterials.Apply();
+        if (Application.Current is App app) app.ApplyWheelPreferences();
         UpdateCaptionColors();
     }
 

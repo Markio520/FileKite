@@ -12,7 +12,10 @@ internal static class WindowsFileLocks
     public static CleanupResponse Find(IEnumerable<string> targets, CancellationToken token, bool quick = false) =>
         Find(targets, token, [], quick);
 
-    private static CleanupResponse Find(IEnumerable<string> targets, CancellationToken token, CleanupLock[] expected, bool quick)
+    internal static CleanupResponse Inspect(IEnumerable<string> targets, CancellationToken token) =>
+        Find(targets, token, [], quick: true, inspectOnly: true);
+
+    private static CleanupResponse Find(IEnumerable<string> targets, CancellationToken token, CleanupLock[] expected, bool quick, bool inspectOnly = false)
     {
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var warnings = new List<string>();
@@ -55,7 +58,8 @@ internal static class WindowsFileLocks
         {
             try
             {
-                var root = CleanupPathPolicy.Check(path);
+                var root = inspectOnly ? CleanupPathPolicy.Normalize(path) : CleanupPathPolicy.Check(path);
+                if (inspectOnly) CleanupPathPolicy.CheckAncestors(root);
                 var attributes = File.GetAttributes(root);
                 Add(root, attributes);
                 if ((attributes & FileAttributes.Directory) == 0) CheckSharing(root, false);
@@ -63,7 +67,9 @@ internal static class WindowsFileLocks
             catch (Exception ex) when (ex is not OperationCanceledException) { NoteFailure(path, ex); }
         }
 
-        while (files.Count < 10_000 && visited < 100_000 && directories.TryPop(out var directory))
+        int maxFiles = inspectOnly ? 256 : 10_000;
+        int maxVisited = inspectOnly ? 4_000 : 100_000;
+        while (files.Count < maxFiles && visited < maxVisited && directories.TryPop(out var directory))
         {
             token.ThrowIfCancellationRequested();
             try
@@ -80,18 +86,19 @@ internal static class WindowsFileLocks
                 foreach (var child in new DirectoryInfo(directory).EnumerateFileSystemInfos())
                 {
                     Add(child.FullName, child.Attributes);
-                    if (files.Count >= 10_000 || visited >= 100_000) break;
+                    if (files.Count >= maxFiles || visited >= maxVisited) break;
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { NoteFailure(directory, ex); }
         }
-        if (files.Count >= 10_000 || visited >= 100_000)
-            warnings.Add("占用检查达到范围上限，请缩小范围后检查其余项目。");
+        bool hitLimit = files.Count >= maxFiles || visited >= maxVisited;
+        if (hitLimit)
+            warnings.Add(inspectOnly ? "目录较大，已采样检查部分文件的占用情况。" : "占用检查达到范围上限，请缩小范围后检查其余项目。");
 
         var paths = files.ToArray();
         CleanupLock[] owners = [];
         bool coveredAll = false;
-        if ((quick || expected.Length > 0) && paths.Length > 128)
+        if ((quick || expected.Length > 0) && paths.Length > (inspectOnly ? 48 : 128))
         {
             // Prioritize likely owners. A successful exclusive open cannot rule out
             // every mapping, so a negative result must cover the remaining files too.
@@ -102,10 +109,10 @@ internal static class WindowsFileLocks
                 if (extension.Equals(".dll", StringComparison.OrdinalIgnoreCase) || extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)) return true;
                 using var probe = CreateFileW(path, 1, 0, 0, 3, 0x02300000, 0);
                 return probe.IsInvalid;
-            }).ToArray();
+            }).Take(inspectOnly ? 48 : paths.Length).ToArray();
             owners = QueryOwners(candidates, directoryOwners.Values, token);
-            coveredAll = candidates.Length == paths.Length;
-            if (owners.Length > 0 && (quick || expected.All(item => owners.Any(owner => owner.ProcessId == item.ProcessId && owner.StartTime == item.StartTime && owner.CanClose))))
+            coveredAll = !hitLimit && candidates.Length == paths.Length;
+            if (inspectOnly || (owners.Length > 0 && (quick || expected.All(item => owners.Any(owner => owner.ProcessId == item.ProcessId && owner.StartTime == item.StartTime && owner.CanClose)))))
                 return new() { Locks = owners, Warnings = warnings.ToArray(), LockQueryPartial = !coveredAll };
         }
         if (!coveredAll) owners = QueryOwners(paths, directoryOwners.Values, token);
@@ -141,7 +148,9 @@ internal static class WindowsFileLocks
                 group.All(record => record.Type != 1000 && string.IsNullOrEmpty(record.ServiceName)) && executable.Length > 0 &&
                 !CleanupPathPolicy.Within(executable, Environment.GetFolderPath(Environment.SpecialFolder.Windows)) &&
                 !CleanupPathPolicy.Within(executable, FileAssistant.Core.BundledLayout.AppDirectory) && IsOrdinaryProcess(item.Process.Id);
-            return new CleanupLock(item.Process.Id, item.Process.StartTime, item.Name ?? item.Process.Id.ToString(), executable, canClose);
+            var displayName = string.IsNullOrWhiteSpace(item.Name) ? Path.GetFileName(executable) : item.Name.Trim();
+            if (string.IsNullOrEmpty(displayName)) displayName = item.Process.Id.ToString();
+            return new CleanupLock(item.Process.Id, item.Process.StartTime, displayName, executable, canClose);
         }).ToArray();
     }
 

@@ -220,6 +220,10 @@
                                     <TextBlock x:Name="VisibleResultCount" Grid.Column="2" Typography.NumeralAlignment="Tabular" Style="{StaticResource WorkspaceCaptionStyle}" VerticalAlignment="Center" Margin="8,0,0,0" />
                                 </Grid>
 
+                                <TextBlock Grid.Row="1" Margin="12,4" Style="{StaticResource WorkspaceCaptionStyle}"
+                                    Visibility="{x:Bind ViewModel.IsPartialIndex, Mode=OneWay}" TextWrapping="Wrap">
+                                    <Run controls:WorkspaceLocalization.Text="后台索引进行中 · 已索引条目数 " /><Run Text="{x:Bind ViewModel.IndexedItems, Mode=OneWay}" />
+                                </TextBlock>
                                 <ProgressBar Grid.Row="2" IsIndeterminate="True" Height="2" Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
 
                                 <Grid Grid.Row="3">

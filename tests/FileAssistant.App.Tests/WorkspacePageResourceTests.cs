@@ -552,8 +552,10 @@ public sealed class WorkspacePageResourceTests
         var buildProps = File.ReadAllText(Path.Combine(dir!.FullName, "Directory.Build.props"));
         var appxManifest = File.ReadAllText(Path.Combine(appRoot, "Package.appxmanifest"));
         var settingsOpsCs = File.ReadAllText(Path.Combine(appRoot, "Features/Settings/SettingsOperations.cs"));
+        var appUpdatesCs = File.ReadAllText(Path.Combine(appRoot, "App.Updates.cs"));
         var version = Version.Parse(System.Xml.Linq.XDocument.Parse(buildProps).Descendants("Version").Single().Value);
         Assert.True(version.Build >= 0);
+        Assert.Contains($"new Version({version.Major}, {version.Minor}, {version.Build})", appUpdatesCs);
         Assert.Contains("<Authors>Markio</Authors>", buildProps);
         var identity = System.Xml.Linq.XDocument.Parse(appxManifest).Descendants().Single(e => e.Name.LocalName == "Identity");
         Assert.Equal(version.ToString(3) + ".0", identity.Attribute("Version")?.Value);
@@ -578,7 +580,8 @@ public sealed class WorkspacePageResourceTests
         Assert.Contains("T(\"核对待处理清单\"", spaceActionsCs);
         Assert.Contains("T(\"新建子文件夹…\"", namingMenuCs);
         Assert.Contains("EnglishExpandedRailWidth", workspaceNavCs);
-        Assert.Contains("CanReorderItems=\"True\"", launcherXaml);
+        Assert.Contains("CanDragItems=\"True\"", launcherXaml);
+        Assert.Contains("x:Name=\"FavoriteInsertionLine\"", launcherXaml);
         Assert.Contains("x:Name=\"FooterToast\"", launcherXaml);
         Assert.DoesNotContain("Title=\"纸鸢 · FileKite\"", mainWindowXaml);
         Assert.Contains("DwmSetWindowAttribute", trayDropCs);

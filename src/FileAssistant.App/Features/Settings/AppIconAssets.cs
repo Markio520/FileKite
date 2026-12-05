@@ -7,6 +7,7 @@ namespace FileAssistant.App.Features.Settings;
 internal static class AppIconAssets
 {
     internal static string Ico(string id) => Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcons", AppIconCatalog.Normalize(id) + ".ico");
+    internal static string Png(string id) => Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcons", AppIconCatalog.Normalize(id) + ".png");
 
     internal static void SetImage(Image image, string id)
     {

@@ -37,6 +37,7 @@ public sealed partial class IndexStore
         private readonly int[] ids = new int[NamesPerPage];
         private readonly Dictionary<int, ulong> grams = [];
         private readonly Dictionary<long, ulong[]> tokenBits = [];
+        private readonly Stack<ulong[]> spareMasks = new();
         private readonly Dictionary<long, ArrayBufferWriter<byte>> tokenBlock = [];
         private readonly int[] lastBigram = new int[36 * 36];
         private int indexedGroups;
@@ -142,10 +143,17 @@ public sealed partial class IndexStore
             foreach (var (term, bits) in tokenBits)
             {
                 var bytes = MemoryMarshal.AsBytes(bits.AsSpan());
-                if (bytes.IndexOfAnyExcept((byte)0) < 0) continue;
-                ref var block = ref CollectionsMarshal.GetValueRefOrAddDefault(tokenBlock, term, out _);
-                block ??= new ArrayBufferWriter<byte>(64);
-                AddTokenMask(block, page & (PagesPerTokenBlock - 1), bytes);
+                if (bytes.IndexOfAnyExcept((byte)0) >= 0)
+                {
+                    ref var block = ref CollectionsMarshal.GetValueRefOrAddDefault(tokenBlock, term, out _);
+                    block ??= new ArrayBufferWriter<byte>(64);
+                    AddTokenMask(block, page & (PagesPerTokenBlock - 1), bytes);
+                }
+                if (spareMasks.Count < 256)
+                {
+                    bytes.Clear();
+                    spareMasks.Push(bits);
+                }
             }
             tokenBits.Clear();
             page++;
@@ -212,7 +220,7 @@ public sealed partial class IndexStore
         private ulong[] Bits(long term)
         {
             ref var bits = ref CollectionsMarshal.GetValueRefOrAddDefault(tokenBits, term, out _);
-            return bits ??= new ulong[NamesPerPage / 64];
+            return bits ??= spareMasks.TryPop(out var spare) ? spare : new ulong[NamesPerPage / 64];
         }
 
         private void AddRange(long term, int start, int end)
@@ -300,8 +308,9 @@ public sealed partial class IndexStore
     // common; store either the raw mask or just the byte positions that differ.
     private static void AddTokenMask(ArrayBufferWriter<byte> block, int page, ReadOnlySpan<byte> bytes)
     {
-        byte fill = bytes.Count((byte)255) > bytes.Count((byte)0) ? (byte)255 : (byte)0;
-        int exceptions = bytes.Length - bytes.Count(fill);
+        int zeros = bytes.Count((byte)0), ones = bytes.Count((byte)255);
+        byte fill = ones > zeros ? (byte)255 : (byte)0;
+        int exceptions = bytes.Length - Math.Max(zeros, ones);
         var output = block.GetSpan(67);
         output[0] = (byte)page;
         if (exceptions >= 55)

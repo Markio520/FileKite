@@ -9,6 +9,34 @@ namespace FileAssistant.IndexBench;
 
 internal static class StartupAcceptance
 {
+    public static async Task MeasureKeywordAsync(string cache, string root, string keyword, bool useAppDefaults)
+    {
+        if (Directory.Exists(cache) && Directory.EnumerateFileSystemEntries(cache).Any())
+            throw new ArgumentException("Cold measurement requires an empty cache.");
+        root = Path.GetFullPath(root);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(12));
+        var preferences = new AppSettings();
+        var timer = Stopwatch.StartNew();
+        await using var engine = new SharedIndexEngine(cache, "", () => [root], interval: TimeSpan.FromHours(1),
+            settings: useAppDefaults ? () => preferences : null);
+        var request = new SearchRequest { Text = keyword, AllowPartialIndex = true };
+        var page = await engine.SearchAsync(request, [], null, timeout.Token);
+        while (page.Total == 0 && page.IsPartialIndex)
+        {
+            await Task.Delay(25, timeout.Token);
+            page = await engine.SearchAsync(request, [], null, timeout.Token);
+        }
+        if (page.Items.Count == 0) throw new InvalidDataException("Expected keyword was not found.");
+        var firstMatchMs = timer.ElapsedMilliseconds;
+        await engine.EnsureReadyAsync(null, timeout.Token);
+        var readyMs = timer.ElapsedMilliseconds;
+        var info = new IndexCatalog(cache).List().Single();
+        var complete = await engine.SearchAsync(request with { AllowPartialIndex = false }, [], null, timeout.Token);
+        Console.WriteLine(JsonSerializer.Serialize(new { firstMatchMs, readyMs, info.Files, info.Folders, matches = complete.Total,
+            pinyin = useAppDefaults ? preferences.PinyinSearch : request.PinyinSearch,
+            exclusions = useAppDefaults ? preferences.ExcludedDirectories.Length : request.ExcludedDirectories.Count }));
+    }
+
     public static async Task RunAsync(string[] args)
     {
         bool replay = args[0] is "engine-replay" or "journal-range";

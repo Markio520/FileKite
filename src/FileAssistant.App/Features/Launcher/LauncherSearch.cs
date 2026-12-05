@@ -51,18 +51,29 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
         return Task.Run(() =>
         {
             var favorites = new List<LauncherItem>();
-            var recent = new List<(LauncherItem Item, DateTimeOffset Last)>();
-            foreach (var entry in saved)
+            var pinned = new Dictionary<string, LauncherItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in saved.Where(v => v.Pinned && ProgramExtensions.Contains(Path.GetExtension(v.Path), StringComparer.OrdinalIgnoreCase)))
             {
                 token.ThrowIfCancellationRequested();
-                bool folder = Directory.Exists(entry.Path);
-                if (!folder && !File.Exists(entry.Path)) continue;
-                var item = resolve(new(entry.Path, folder, null, null));
-                if (entry.Pinned && !folder && ProgramExtensions.Contains(Path.GetExtension(entry.Path), StringComparer.OrdinalIgnoreCase))
-                    favorites.Add(item);
-                if (entry.Count > 0) recent.Add((item, entry.Last));
+                if (!File.Exists(entry.Path)) continue;
+                var item = resolve(new(entry.Path, false, null, null));
+                favorites.Add(item);
+                pinned[entry.Path] = item;
             }
-            return (favorites.ToArray(), recent.OrderByDescending(x => x.Last).Take(12).Select(x => x.Item).ToArray());
+            var recent = new List<LauncherItem>(12);
+            foreach (var entry in saved.Where(v => v.Count > 0).OrderByDescending(v => v.Last))
+            {
+                token.ThrowIfCancellationRequested();
+                if (!pinned.TryGetValue(entry.Path, out var item))
+                {
+                    bool folder = Directory.Exists(entry.Path);
+                    if (!folder && !File.Exists(entry.Path)) continue;
+                    item = resolve(new(entry.Path, folder, null, null));
+                }
+                recent.Add(item);
+                if (recent.Count == 12) break;
+            }
+            return (favorites.ToArray(), recent.ToArray());
         }, token);
     }
 
@@ -84,6 +95,7 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
         try
         {
             var next = LauncherCatalog.ReorderPinned(history, orderedPinnedPaths);
+            if (next.SequenceEqual(history)) return;
             await store.WriteAsync(JsonSerializer.Serialize(next));
             history = next;
         }

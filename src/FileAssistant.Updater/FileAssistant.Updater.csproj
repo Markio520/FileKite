@@ -1,0 +1,31 @@
+<Project DefaultTargets="Build">
+  <!-- This single-file tool uses Windows' built-in .NET Framework so every file of
+       FileKite's private .NET runtime can be replaced while the updater is running. -->
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
+    <BaseOutputPath Condition="'$(BaseOutputPath)' == ''">bin/</BaseOutputPath>
+    <TargetDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseOutputPath)', '$(Platform)', '$(Configuration)'))</TargetDir>
+    <TargetPath>$(TargetDir)FileAssistant.Updater.exe</TargetPath>
+    <FrameworkDir>$(SystemRoot)/Microsoft.NET/Framework/v4.0.30319</FrameworkDir>
+    <DotnetHost Condition="'$(DOTNET_HOST_PATH)' != ''">$(DOTNET_HOST_PATH)</DotnetHost>
+    <DotnetHost Condition="'$(DotnetHost)' == ''">$(MSBuildToolsPath)/../../dotnet.exe</DotnetHost>
+    <RestoreProjectStyle>None</RestoreProjectStyle>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;../FileAssistant.Infrastructure/Updates/UpdatePackage.cs;../FileAssistant.Infrastructure/Updates/PortableUpdate.cs" />
+    <FrameworkAssembly Include="$(FrameworkDir)/mscorlib.dll;$(FrameworkDir)/System.dll;$(FrameworkDir)/System.Core.dll;$(FrameworkDir)/System.IO.Compression.dll" />
+    <OutputFile Include="$(TargetPath)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" TargetPath="FileAssistant.Updater.exe" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
+  <Target Name="Build" Inputs="@(Compile);$(MSBuildProjectFullPath)" Outputs="$(TargetPath)" Returns="@(OutputFile)">
+    <MakeDir Directories="$(TargetDir)" />
+    <Exec Command="&quot;$(DotnetHost)&quot; &quot;$(MSBuildToolsPath)/Roslyn/bincore/csc.dll&quot; /nologo /noconfig /nostdlib+ /nullable:enable /langversion:latest /define:NETFRAMEWORK /deterministic /optimize+ /target:winexe /platform:anycpu /out:&quot;$(TargetPath)&quot; @(FrameworkAssembly->'/reference:&quot;%(FullPath)&quot;', ' ') @(Compile->'&quot;%(FullPath)&quot;', ' ')" />
+  </Target>
+  <Target Name="GetTargetPath" Returns="@(OutputFile)" />
+  <Target Name="GetTargetPathWithTargetPlatformMoniker" Returns="@(OutputFile)" />
+  <Target Name="GetCopyToOutputDirectoryItems" Returns="@(OutputFile)" />
+  <Target Name="GetCopyToPublishDirectoryItems" Returns="@(OutputFile)" />
+  <Target Name="Clean"><Delete Files="$(TargetPath)" /></Target>
+  <Target Name="Rebuild" DependsOnTargets="Clean;Build" />
+  <Target Name="VSTest" />
+</Project>

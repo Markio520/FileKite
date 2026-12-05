@@ -56,6 +56,17 @@ public sealed partial class WorkspacePage
     }
 
     internal Task StopDuplicatesAsync() => duplicatePanel?.StopAsync() ?? Task.CompletedTask;
+    internal bool IsProcessingDuplicates => duplicatePanel?.IsProcessing == true;
+
+    internal string[] SelectedWheelPaths()
+    {
+        var input = currentPage switch
+        {
+            "workspace" => App.Workspace, "organize" => App.CopyInput, "convert" => App.Conversion.Input,
+            "naming" => App.Naming.Input, _ => null
+        };
+        return input?.SelectedEntries.Select(f => f.FullPath).ToArray() ?? [];
+    }
     internal void RestoreDuplicatesAfterFailedClose() => duplicatePanel?.SetVisible(currentPage == "duplicates");
 
     internal void OpenGlobalSearch()

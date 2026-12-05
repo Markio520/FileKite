@@ -1,4 +1,4 @@
-﻿using FileAssistant.Core.Abstractions;
+using FileAssistant.Core.Abstractions;
 using FileAssistant.Core.Features.Search;
 using FileAssistant.Core.Features.SpaceAnalysis;
 using FileAssistant.Core.Settings;
@@ -23,7 +23,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
     private readonly HashSet<string> manualRoots = new(StringComparer.OrdinalIgnoreCase);
     private readonly TimeSpan interval;
     private readonly SpaceScanner ordinary;
-    private readonly IStreamingSpaceScanner explicitScanner;
+    private readonly FastSpaceScanner explicitScanner;
     private int refreshFolder;
     private readonly IndexCatalog catalog;
     private readonly CancellationTokenSource lifetime = new();
@@ -116,7 +116,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
             if (notify is not null)
                 ProgressChanged += notify;
             globalRequested = true;
-            bootstrap = initialization ??= Task.Run(() => RefreshVolumesAsync(shutdown));
+            bootstrap = initialization ??= RefreshVolumesAsync(shutdown);
             ready = allowPartial && !bootstrap.IsCompleted ? Task.WhenAny(bootstrap, firstVolume.Task).Unwrap() : bootstrap;
             initialProgress = lastProgress;
         }
@@ -296,6 +296,14 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         await update.WaitAsync(token).ConfigureAwait(false);
     }
 
+    public bool IsUpdating
+    {
+        get { lock (sync) return UpdatingLocked(); }
+    }
+
+    private bool UpdatingLocked() => lastProgress != null || initialization is { IsCompleted: false } || volumeRun != null ||
+        spaceUpdates.Values.Any(task => !task.IsCompleted) || locations.Values.Any(scope => scope.IsWriting);
+
     public (long Items, int Ready, int Selected, bool Updating) GetStatus()
     {
         // Read only published metadata. Opening settings in on-demand mode never starts a scan.
@@ -308,17 +316,19 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         lock (sync)
             return (known.Sum(info => (long)info.Files + info.Folders),
                 known.Count(info => !info.IsBuildingNames && selected.Contains(info.Root) && readyVolumes.Contains(info.Root)), selected.Count,
-                lastProgress != null || initialization is { IsCompleted: false } || volumeRun != null);
+                UpdatingLocked());
     }
 
-    private async Task RefreshVolumesAsync(CancellationToken token, bool rebuild = false, bool explicitRequest = false)
+    private async Task RefreshVolumesAsync(CancellationToken token, bool rebuild = false, bool explicitRequest = false, bool fast = false)
     {
         using var run = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown);
         await volumeGate.WaitAsync(run.Token).ConfigureAwait(false);
         try
         {
             lock (sync) volumeRun = run;
-            await RefreshVolumesCoreAsync(run.Token, rebuild).ConfigureAwait(false);
+            // Register the cancellable pass before dispatching disk work. A fast-build
+            // request arriving immediately after warm-up can now preempt that pass.
+            await Task.Run(() => RefreshVolumesCoreAsync(run.Token, rebuild, fast), run.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!explicitRequest && !token.IsCancellationRequested && !shutdown.IsCancellationRequested && run.IsCancellationRequested)
         {
@@ -331,7 +341,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         }
     }
 
-    private async Task RefreshVolumesCoreAsync(CancellationToken token, bool rebuild)
+    private async Task RefreshVolumesCoreAsync(CancellationToken token, bool rebuild, bool fast)
     {
         if (discoverSaved && !discovered)
         {
@@ -364,17 +374,16 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
 
         if (previous.Length != 0 && !previous.SequenceEqual(active, StringComparer.OrdinalIgnoreCase))
             Changed?.Invoke(string.Empty);
-        // Publish names in priority order. Starting two name walks on partitions of one SSD
-        // delayed both the first page and the system-drive result on a cold database.
-        var systemDrive = Path.GetPathRoot(Environment.SystemDirectory);
+        // Independent fixed volumes may enumerate concurrently. In particular a large data
+        // volume must not keep Desktop, Documents and the Start menu waiting on the system disk.
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var ordered = active.OrderByDescending(p => File.Exists(catalog.ForRoot(p).DatabasePath))
-            .ThenBy(p => string.Equals(Path.GetPathRoot(p), systemDrive, StringComparison.OrdinalIgnoreCase)).ToArray();
+            .ThenByDescending(p => IndexStore.Within(profile, p)).ToArray();
         var workers = new ParallelOptions { CancellationToken = token,
-            MaxDegreeOfParallelism = ordered.Length > 1 && ordered.All(IsFixedDriveRoot) ? 2 : 1 };
-        var awaitingSpace = new List<(TrackedLocation Scope, IProgress<SpaceScanProgress> Progress)>();
-        foreach (var path in ordered)
+            MaxDegreeOfParallelism = !fast && ordered.Length > 1 && ordered.All(IsFixedDriveRoot) ? 2 : 1 };
+        var fastScanner = fast ? explicitScanner.ForVolumeBatch() : null;
+        await Parallel.ForEachAsync(ordered, workers, async (path, run) =>
         {
-            token.ThrowIfCancellationRequested();
             var scope = Location(path);
             var progress = new InlineProgress<SpaceScanProgress>(p =>
             {
@@ -388,48 +397,18 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
 
                 cb?.Invoke(value);
             });
-            bool published = false;
-            bool needFirstPage, previewPublished = false;
-            lock (sync) needFirstPage = readyVolumes.Count == 0;
-            try
+            if (rebuild || fast)
             {
-                published = await scope.PublishSearchNamesAsync(token, needFirstPage ? () =>
-                {
-                    previewPublished = true;
-                    MarkAvailable(scope);
-                } : null).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (!token.IsCancellationRequested &&
-                ex is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
-                    or Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException)
-            {
-                // The normal scanner can still recover or provide a per-volume error.
-            }
-            if (published)
-            {
-                MarkAvailable(scope, previewPublished);
-                awaitingSpace.Add((scope, progress));
-            }
-            else await FinishVolumeAsync(scope, progress, token).ConfigureAwait(false);
-        }
-
-        // The exact scans and SQLite snapshots for different local volumes are independent.
-        await Parallel.ForEachAsync(awaitingSpace, workers, (item, run) =>
-            new ValueTask(FinishVolumeAsync(item.Scope, item.Progress, run))).ConfigureAwait(false);
-
-        lock (sync)
-            lastProgress = null;
-        StartMonitor();
-
-        async Task FinishVolumeAsync(TrackedLocation scope, IProgress<SpaceScanProgress> progress, CancellationToken run)
-        {
-            if (rebuild)
-            {
-                await scope.UpdateAsync(ordinary, progress, run, force: true).ConfigureAwait(false);
+                bool accelerate = fastScanner is { PermissionDeclined: false } && FastSpaceScanner.IsNtfsRoot(path);
+                await scope.UpdateAsync(accelerate ? fastScanner! : ordinary, progress, run, force: true, preferPrecision: accelerate,
+                    publish: () => MarkAvailable(scope, changed: true)).ConfigureAwait(false);
                 MarkAvailable(scope, changed: true);
             }
-            else await UpdateSafeAsync(scope, progress, run).ConfigureAwait(false);
-        }
+            else await UpdateSafeAsync(scope, progress, run, stream: true).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+
+        lock (sync) lastProgress = null;
+        StartMonitor();
     }
 
     private static bool IsFixedDriveRoot(string path)
@@ -454,14 +433,15 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         if (changed) Changed?.Invoke(scope.Root);
     }
 
-    private async Task UpdateSafeAsync(TrackedLocation scope, IProgress<SpaceScanProgress>? progress, CancellationToken token)
+    private async Task UpdateSafeAsync(TrackedLocation scope, IProgress<SpaceScanProgress>? progress, CancellationToken token, bool stream = false)
     {
         try
         {
-            var hadNames = scope.HasSearchNames;
-            await scope.UpdateAsync(ordinary, progress, token, background: true).ConfigureAwait(false);
+            bool wasInitialized = scope.IsInitialized;
+            await scope.UpdateAsync(ordinary, progress, token, background: true,
+                publish: stream ? () => MarkAvailable(scope, changed: true) : null).ConfigureAwait(false);
             if (!scope.IsInitialized) return;
-            MarkAvailable(scope, hadNames);
+            MarkAvailable(scope, !wasInitialized);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -469,6 +449,17 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         }
         catch (Exception ex)
         {
+            if (stream && !scope.HasSearchNames && ex is IOException && Directory.Exists(scope.Root))
+            {
+                try
+                {
+                    if (await scope.PublishSearchNamesAsync(token).ConfigureAwait(false)) MarkAvailable(scope);
+                }
+                catch (Exception fallback) when (fallback is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+                {
+                    // Keep the original scan failure in the per-volume notice.
+                }
+            }
             bool first;
             lock (sync)
             {

@@ -1,6 +1,7 @@
 using FileAssistant.Core.Features.Search;
 using Microsoft.Data.Sqlite;
 using System.Text;
+using System.Text.Json;
 
 namespace FileAssistant.Indexing;
 
@@ -119,8 +120,11 @@ public sealed partial class IndexStore
     // Name-only snapshots have no global name-order index. Count in the same pass as
     // selecting the page, and only fetch a directory path if a name can enter that page.
     internal static List<int> SelectBootstrapNames(SqliteConnection db, SqliteTransaction tx, string term, int offset,
-        int take, SearchVisibility? visibility, bool pinyin, CancellationToken token, out int total)
+        int take, SearchVisibility? visibility, bool pinyin, CancellationToken token, out int total, int visibleTotal)
     {
+        if (HasBootstrapPages(db, tx))
+            return SelectStreamingNames(db, tx, term, offset, take, visibility, pinyin, token, out total, visibleTotal);
+        // Compatibility for name-only snapshots produced before streaming pages existed.
         using var query = Command(db, tx, "SELECT id,name,parent FROM entries WHERE id>0");
         if (term.Length != 0)
         {
@@ -179,6 +183,71 @@ public sealed partial class IndexStore
         var ids = new int[Math.Max(0, best.Count - offset)];
         for (int i = ids.Length - 1; i >= 0; i--) ids[i] = best.Dequeue();
         return [.. ids];
+    }
+
+    private static List<int> SelectStreamingNames(SqliteConnection db, SqliteTransaction tx, string term, int offset,
+        int take, SearchVisibility? visibility, bool pinyin, CancellationToken token, out int total, int visibleTotal)
+    {
+        if (term.Length == 0)
+        {
+            total = visibleTotal;
+            return OrderedIds("entries e INDEXED BY live_name_order CROSS JOIN live_dirs d ON d.id=e.parent" +
+                (visibility == null ? "" : " WHERE SEARCH_VISIBLE(e.id)"), null);
+        }
+        using var pages = Command(db, tx, "SELECT first,keys FROM bootstrap_pages ORDER BY first");
+        var needle = Encoding.UTF8.GetBytes(term.ToUpperInvariant());
+        var hits = new SearchVisibility("", true, []);
+        const int sparseLimit = 4096;
+        var sparse = new List<int>();
+        if (!term.Contains('\0'))
+        {
+            using var rows = pages.ExecuteReader();
+            while (rows.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                int id = rows.GetInt32(0);
+                var names = SQLitePCL.raw.sqlite3_column_blob(rows.Handle, 1);
+                if (names.IndexOf(needle) < 0 && !(pinyin && names.IndexOfAnyInRange((byte)0xe3, (byte)0xf3) >= 0)) continue;
+                while (!names.IsEmpty)
+                {
+                    int end = names.IndexOf((byte)0);
+                    if (end < 0) throw IncompleteNames();
+                    var name = names[..end];
+                    if (visibility?.Allows(id) != false && (name.IndexOf(needle) >= 0 ||
+                        pinyin && name.IndexOfAnyInRange((byte)0xe3, (byte)0xf3) >= 0 && SearchPinyin.Matches(Encoding.UTF8.GetString(name), term)))
+                    {
+                        hits.Exclude(id);
+                        if (sparse.Count < sparseLimit) sparse.Add(id);
+                    }
+                    names = names[(end + 1)..];
+                    id++;
+                }
+            }
+        }
+        total = hits.Count;
+        if (total <= offset || take == 0) return [];
+        bool few = total <= sparseLimit;
+        string source;
+        if (few)
+            source = "json_each($ids) i CROSS JOIN entries e ON e.id=i.value JOIN live_dirs d ON d.id=e.parent";
+        else
+        {
+            hits.Freeze();
+            db.CreateFunction<int, bool>("BOOTSTRAP_HIT", id => !hits.Allows(id), isDeterministic: true);
+            source = "entries e INDEXED BY live_name_order CROSS JOIN live_dirs d ON d.id=e.parent WHERE BOOTSTRAP_HIT(e.id)";
+        }
+        return OrderedIds(source, few ? sparse : null);
+
+        List<int> OrderedIds(string from, List<int>? candidates)
+        {
+            using var select = Command(db, tx, "SELECT e.id FROM " + from +
+                " ORDER BY e.name COLLATE WINORD,(d.prefix||e.name) COLLATE WINORD,(d.prefix||e.name) COLLATE BINARY LIMIT $p0 OFFSET $p1", take, offset);
+            if (candidates != null) select.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(candidates));
+            using var result = select.ExecuteReader();
+            var ids = new List<int>(Math.Min(take, 512));
+            while (result.Read()) ids.Add(result.GetInt32(0));
+            return ids;
+        }
     }
 
     private static readonly IComparer<NameRank> HighestNameFirst = Comparer<NameRank>.Create((a, b) =>

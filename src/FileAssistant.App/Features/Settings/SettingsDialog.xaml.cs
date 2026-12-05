@@ -22,14 +22,17 @@ public sealed partial class SettingsDialog : ContentDialog
             "Choose your language, startup and closing behavior, and file list actions.", "\uE7F4"),
         new("appearance", "外观", "Appearance", "自定义窗口色彩模式、精选主题方案、导航结构与视觉密度。",
             "Customize color mode, theme palettes, navigation layout, and visual density.", "\uE706"),
-        new("shortcuts", "快捷键", "Shortcuts", "管理全局唤起热键、托盘拖入行为与工作区内部快捷键。",
-            "Manage system-wide shortcuts, tray drop behavior, and keyboard shortcuts in the workspace.", "\uE765"),
+        new("shortcuts", "快捷键", "Shortcuts", "管理全局唤起热键、快捷轮盘触发键、托盘拖入行为与工作区内部快捷键。",
+            "Manage system-wide shortcuts, the quick wheel trigger, tray drop behavior, and workspace shortcuts.", "\uE765"),
+        new("wheel", "快捷轮盘", "Quick wheel", "编辑轮盘页面、样式与动作。", "Edit wheel pages, styles, and actions.", "\uE7C1"),
         new("batch", "批处理", "Batch Rules", "设置格式转换、创建改名、复制整理与清理任务的默认参数与并发策略。",
             "Set defaults for conversion, naming, copying, and cleanup, including concurrency and safeguards.", "\uE9E9"),
         new("search", "搜索与索引", "Search & Index", "管理本机 NTFS 索引、监听盘符、排除目录与快速预览行为。",
             "Manage the local NTFS index, included volumes, excluded directories, and Quick Look.", "\uE721"),
         new("engines", "引擎管理", "Engines", "查看与维护本机离线图像、音视频、PDF、Office 及软件卸载引擎。",
             "Check and manage the local image, media, PDF, Office, and uninstall engines.", "\uE81E"),
+        new("ai", "AI 插件", "AI & MCP", "在智能体侧边栏或独立小窗使用纸鸢的空间、搜索、暂存、批处理与清理工作台。",
+            "Use FileKite in an agent sidebar or companion window to browse, search, stage, process, and clean up files.", "\uE99A"),
         new("storage", "存储与数据", "Storage & Data", "查看缓存与索引的空间占用，清理临时数据，迁移配置或重置偏好。",
             "Review storage usage, clear temporary data, transfer settings, or restore defaults.", "\uEDA2"),
         new("about", "关于", "About", "应用版本、运行环境、更新检查、隐私与第三方组件许可。",
@@ -56,6 +59,8 @@ public sealed partial class SettingsDialog : ContentDialog
     private bool opened;
     private double? customWidth;
     private double? customHeight;
+    private bool ShowingWheel => activePage.Id == "wheel" && query.Length == 0;
+    private WheelEditorView? wheelEditor;
     private string query = "";
     private int saveSequence;
     private TaskCompletionSource<bool>? confirmation;
@@ -67,7 +72,7 @@ public sealed partial class SettingsDialog : ContentDialog
         XamlRoot = owner.XamlRoot;
         themeRoot = (FrameworkElement)App.Window.Content;
         RequestedTheme = themeRoot.ActualTheme;
-        activePage = Pages.FirstOrDefault(p => p.Id == initialPage) ?? Pages[selectEngines ? 5 : 1];
+        activePage = Pages.FirstOrDefault(p => p.Id == initialPage) ?? Pages.First(p => p.Id == (selectEngines ? "engines" : "appearance"));
         badgeTimer.Tick += (_, _) => { badgeTimer.Stop(); SaveBadgeHost.Visibility = Visibility.Collapsed; };
         indexTimer.Tick += (_, _) => RefreshIndexStatus();
         DialogDismiss.Attach(this);
@@ -76,8 +81,8 @@ public sealed partial class SettingsDialog : ContentDialog
             DialogLayout,
             minWidth: 520,
             minHeight: 380,
-            onResized: (w, h) => { customWidth = w; customHeight = h; Resize(); },
-            onReset: () => { customWidth = null; customHeight = null; Resize(); });
+            onResized: (w, h) => { (customWidth, customHeight) = (w, h); Resize(); },
+            onReset: () => { customWidth = customHeight = null; Resize(); });
         Opened += Dialog_Opened;
         Closed += Dialog_Closed;
         Closing += Dialog_Closing;
@@ -105,6 +110,7 @@ public sealed partial class SettingsDialog : ContentDialog
     private async void Dialog_Closing(ContentDialog sender, ContentDialogClosingEventArgs args)
     {
         if (confirmation is not null) { args.Cancel = true; FinishConfirmation(false); }
+        else if (wheelEditor?.IsRecording == true) { args.Cancel = true; wheelEditor.StopRecording(); }
         else if (IsRecordingShortcut) { args.Cancel = true; EndRecording(); }
         else if (!pendingQualitySave.IsCompleted)
         {
@@ -118,6 +124,8 @@ public sealed partial class SettingsDialog : ContentDialog
     {
         opened = false;
         IsOpen = false;
+        wheelEditor?.StopRecording();
+        WheelHost.Child = wheelEditor = null;
         EndRecording();
         FinishConfirmation(false);
         indexTimer.Stop();
@@ -127,6 +135,11 @@ public sealed partial class SettingsDialog : ContentDialog
         App.EngineSettings.AvailabilityChanged -= EngineAvailabilityChanged;
         themeRoot.ActualThemeChanged -= ThemeChanged;
         XamlRoot.Changed -= RootChanged;
+        ClearPageReferences();
+        sections.Clear();
+        builtPages.Clear();
+        settingBindings.Clear();
+        SectionsHost.Children.Clear();
     }
 
     private void ThemeChanged(FrameworkElement sender, object args)
@@ -249,11 +262,32 @@ public sealed partial class SettingsDialog : ContentDialog
         }
         finally { changingSearch = false; }
     }
-    private void CompactFind_Click(object sender, RoutedEventArgs e) => CompactSearch.Focus(FocusState.Keyboard);
+    private void CompactFind_Click(object sender, RoutedEventArgs e)
+    {
+        if (ShowingWheel) Navigate("general");
+        CompactSearch.Focus(FocusState.Keyboard);
+    }
 
     private void ShowPage()
     {
         var searching = query.Length > 0;
+        Resize();
+        WheelHost.Visibility = Visible(ShowingWheel);
+        HeadingArea.Visibility = PageScroll.Visibility = Visible(!ShowingWheel);
+        if (ShowingWheel)
+        {
+            if (wheelEditor == null)
+            {
+                wheelEditor = new WheelEditorView(edit => Save(s => s with { Wheel = edit(s.Wheel) }), Hide);
+                WheelHost.Child = wheelEditor;
+            }
+            wheelEditor.RefreshSettings();
+        }
+        else if (wheelEditor != null)
+        {
+            wheelEditor.StopRecording();
+            WheelHost.Child = wheelEditor = null;
+        }
         foreach (var page in searching ? Pages : [activePage]) EnsurePage(page);
         var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         int count = 0;
@@ -285,9 +319,14 @@ public sealed partial class SettingsDialog : ContentDialog
             case "general": BuildGeneral(); break;
             case "appearance": BuildAppearance(); break;
             case "shortcuts": BuildShortcuts(); break;
+            case "wheel":
+                AddSection("快捷轮盘", "Quick wheel", "轮盘 场景 多页 样式 动作 wheel radial pages styles actions", cards =>
+                    cards.Children.Add(ActionButton(T("编辑快捷轮盘", "Edit quick wheel"), () => { Navigate("wheel"); return Task.CompletedTask; })));
+                break;
             case "batch": BuildBatch(); break;
             case "search": BuildSearch(); break;
             case "engines": BuildEngines(); break;
+            case "ai": BuildAiPlugin(); break;
             case "storage": BuildStorage(); break;
             case "about": BuildAbout(); break;
         }
@@ -359,6 +398,8 @@ public sealed partial class SettingsDialog : ContentDialog
         shown = App.Preferences.Current;
         if (previous.Language != shown.Language)
         {
+            wheelEditor?.StopRecording();
+            WheelHost.Child = wheelEditor = null;
             EndRecording();
             ClearPageReferences();
             sections.Clear();
@@ -370,7 +411,11 @@ public sealed partial class SettingsDialog : ContentDialog
             Resize();
             ShowPage();
         }
-        else Rebind();
+        else
+        {
+            Rebind();
+            if (!ReferenceEquals(previous.Wheel, shown.Wheel) || previous.AppIcon != shown.AppIcon) wheelEditor?.RefreshSettings();
+        }
         if (previous.AppIcon != shown.AppIcon) AppIconAssets.SetImage(RailBrandIcon, shown.AppIcon);
         if (previous.FfmpegPath != shown.FfmpegPath || previous.OfficePath != shown.OfficePath)
         {
@@ -403,6 +448,8 @@ public sealed partial class SettingsDialog : ContentDialog
         engineRows.Clear();
         engineFeedback = null;
         storageUpdate = null;
+        wheelTriggerDropDown = null;
+        wheelTriggerRecordButton = null;
     }
 
     private async Task Save(Func<AppSettings, AppSettings> update)
@@ -484,6 +531,7 @@ public sealed partial class SettingsDialog : ContentDialog
             }
             return;
         }
+        if (wheelEditor?.IsRecording == true) { wheelEditor.RecordKey(args); return; }
         if (IsRecordingShortcut) { HandleShortcutKey(args); return; }
         if (args.Key == VirtualKey.Escape && query.Length > 0 && (SettingsSearch.FocusState != FocusState.Unfocused || CompactSearch.FocusState != FocusState.Unfocused))
         { args.Handled = true; SetSearchText(""); ShowPage(); }

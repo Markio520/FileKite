@@ -72,6 +72,11 @@
     <ProjectReference Include="..\FileAssistant.Infrastructure\FileAssistant.Infrastructure.csproj" />
     <ProjectReference Include="..\FileAssistant.SpaceScan\FileAssistant.SpaceScan.csproj" />
     <ProjectReference Include="..\FileAssistant.CleanupHost\FileAssistant.CleanupHost.csproj" />
+    <ProjectReference Include="..\FileAssistant.McpServer\FileAssistant.McpServer.csproj" />
+    <ProjectReference Include="..\FileAssistant.Updater\FileAssistant.Updater.csproj"
+        ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" OutputItemType="Content"
+        CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="FileAssistant.Updater.exe"
+        GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile;PublishTrimmed" />
   </ItemGroup>
 
   <!--
@@ -101,8 +106,16 @@
     <PublishTrimmed Condition="'$(Configuration)' == 'Debug'">False</PublishTrimmed>
     <!-- BCU discovers its scanners and resource accessors through reflection. Preserve the helper's dependency graph. -->
     <PublishTrimmed Condition="'$(Configuration)' != 'Debug'">False</PublishTrimmed>
+    <SatelliteResourceLanguages>zh-CN;zh-TW;zh-Hans;zh-Hant;en-US;en</SatelliteResourceLanguages>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
-    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
   </ItemGroup>
+  <Target Name="PruneUnusedLocaleFolders" AfterTargets="Build;Publish" Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$keep = @('zh-cn','zh-tw','zh-hans','zh-hant','en','en-us','en-gb','assets','controls','engines','features','licenses','microsoft.ui.xaml','resources','workbench'); foreach ($root in @('$(TargetDir)','$(PublishDir)')) { if ([string]::IsNullOrWhiteSpace($root) -or !(Test-Path $root)) { continue }; Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+){0,2}$' -and ($keep -notcontains $_.Name.ToLowerInvariant()) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Get-ChildItem -LiteralPath $root -Filter '*.pdb' -File | Remove-Item -Force -ErrorAction SilentlyContinue }&quot;" />
+  </Target>
 </Project>
