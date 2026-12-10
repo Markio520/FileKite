@@ -7,15 +7,19 @@ internal delegate Task<string> FfmpegCommand(string executable, IEnumerable<stri
 
 internal sealed class FfmpegConverter(string executable, string? probePath = null, FfmpegCommand? command = null)
 {
-    private readonly FfmpegCommand run = command ?? ((file, args, timeout, token, failure) => LocalEngineProcess.RunAsync(file, args, timeout, token, failure));
     private readonly SemaphoreSlim probeGate = new(1, 1);
     private readonly Dictionary<string, bool> hardware = new(StringComparer.Ordinal);
     private HashSet<string>? installedEncoders;
 
+    private Task<string> RunAsync(string file, IEnumerable<string> args, TimeSpan timeout, CancellationToken token,
+        string failure, bool captureOutput = true) => command is null
+        ? LocalEngineProcess.RunAsync(file, args, timeout, token, failure, captureOutput: captureOutput)
+        : command(file, args, timeout, token, failure);
+
     internal async Task<IReadOnlyList<string>> CheckAsync(string path, ConversionRequest request, CancellationToken token)
     {
         var probe = probePath ?? Path.Combine(Path.GetDirectoryName(executable)!, "ffprobe.exe");
-        var json = await run(probe,
+        var json = await RunAsync(probe,
             ["-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=codec_type,codec_name,channels:stream_tags=language,title:stream_disposition=attached_pic", "-of", "json", path],
             TimeSpan.FromSeconds(30), token, "无法读取音视频文件，文件可能损坏或格式不支持。");
         using var document = JsonDocument.Parse(json);
@@ -96,7 +100,7 @@ internal sealed class FfmpegConverter(string executable, string? probePath = nul
 
     private async Task EncodeAsync(List<string> arguments, string output, CancellationToken token)
     {
-        await run(executable, arguments, TimeSpan.FromHours(24), token, "音视频转换失败，文件可能损坏或所选编码不支持此输入。");
+        await RunAsync(executable, arguments, TimeSpan.FromHours(24), token, "音视频转换失败，文件可能损坏或所选编码不支持此输入。", captureOutput: false);
         if (!File.Exists(output) || new FileInfo(output).Length == 0) throw new FileProcessingException("音视频引擎没有生成有效输出。");
     }
 
@@ -107,7 +111,7 @@ internal sealed class FfmpegConverter(string executable, string? probePath = nul
         {
             if (installedEncoders is null)
             {
-                var list = await run(executable, ["-hide_banner", "-encoders"], TimeSpan.FromSeconds(15), token, "无法读取 FFmpeg 编码器列表。");
+                var list = await RunAsync(executable, ["-hide_banner", "-encoders"], TimeSpan.FromSeconds(15), token, "无法读取 FFmpeg 编码器列表。");
                 installedEncoders = list.Split('\n').Select(line => line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
                     .Where(parts => parts.Length >= 2 && parts[0].Length == 6 && parts[0][0] == 'V')
                     .Select(parts => parts[1]).ToHashSet(StringComparer.Ordinal);
@@ -123,9 +127,9 @@ internal sealed class FfmpegConverter(string executable, string? probePath = nul
                         try
                         {
                             // A compiled encoder can still lack a driver, compatible GPU or a usable session.
-                            await run(executable, ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:size=128x128:rate=1",
+                            await RunAsync(executable, ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=black:size=128x128:rate=1",
                                 "-frames:v", "1", "-pix_fmt", "yuv420p", "-c:v", candidate, "-f", "null", "-"],
-                                TimeSpan.FromSeconds(6), token, "硬件编码器不可用。");
+                                TimeSpan.FromSeconds(6), token, "硬件编码器不可用。", captureOutput: false);
                             ready = true;
                         }
                         catch (FileProcessingException) { ready = false; }

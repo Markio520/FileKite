@@ -32,12 +32,12 @@ internal static class MemoryReclaimer
 
     public static double GetWorkingSetMb() => GetWorkingSetBytes() / (1024d * 1024d);
 
-    public static async Task TrimAsync(bool compactLoh = true)
+    public static async Task TrimAsync(bool compactLoh = true, bool trimWorkingSet = true, CancellationToken token = default)
     {
-        if (!await trimGate.WaitAsync(0).ConfigureAwait(false)) return;
+        if (!await trimGate.WaitAsync(0, token).ConfigureAwait(false)) return;
         try
         {
-            await Task.Run(() => TrimCore(compactLoh)).ConfigureAwait(false);
+            await Task.Run(() => TrimCore(compactLoh, trimWorkingSet, token), token).ConfigureAwait(false);
         }
         finally
         {
@@ -52,28 +52,30 @@ internal static class MemoryReclaimer
     public static async Task TrimSettledAsync(
         Func<bool> shouldStillTrim,
         CancellationToken cancellationToken,
-        bool compactLoh = true,
-        params int[] delaysMs)
+        int delayMs)
     {
         try
         {
-            foreach (var delay in delaysMs)
-            {
-                if (delay > 0)
-                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
-                if (cancellationToken.IsCancellationRequested || !shouldStillTrim())
-                    return;
-                await TrimAsync(compactLoh).ConfigureAwait(false);
-            }
+            // The caller's visibility check can read dispatcher-affine windows.
+            await Task.Delay(delayMs, cancellationToken);
+            if (!cancellationToken.IsCancellationRequested && shouldStillTrim())
+                await TrimAsync(token: cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
-    public static void TrimCore(bool compactLoh = true)
+    private static void TrimCore(bool compactLoh, bool trimWorkingSet, CancellationToken token)
     {
         try { App.Index?.ReleaseIdleMemory(); }
         catch (Exception error) { App.LogWarning("MemoryReclaimer.Index", error); }
 
+        try { FileAssistant.Indexing.LocalSearchFiles.ClearDocumentTextCache(); }
+        catch (Exception error) { App.LogWarning("MemoryReclaimer.DocCache", error); }
+
+        try { FileAssistant.Core.Features.Search.SearchPinyin.ClearCache(); }
+        catch (Exception error) { App.LogWarning("MemoryReclaimer.PinyinCache", error); }
+
+        if (token.IsCancellationRequested) return;
         try
         {
             if (compactLoh)
@@ -86,9 +88,13 @@ internal static class MemoryReclaimer
         }
         catch (Exception error) { App.LogWarning("MemoryReclaimer.GC", error); }
 
+        if (!trimWorkingSet || token.IsCancellationRequested) return;
+
         try
         {
-            _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), (nint)(-1), (nint)(-1), 0);
+            _ = HeapCompact(GetProcessHeap(), 0);
+            if (!token.IsCancellationRequested)
+                _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), (nint)(-1), (nint)(-1), 0);
         }
         catch (Exception error) { App.LogWarning("MemoryReclaimer.WorkingSet", error); }
     }
@@ -113,6 +119,12 @@ internal static class MemoryReclaimer
 
     [DllImport("kernel32.dll")]
     private static extern nint GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GetProcessHeap();
+
+    [DllImport("kernel32.dll")]
+    private static extern nuint HeapCompact(nint heap, uint flags);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetProcessWorkingSetSizeEx(nint process, nint minWorkingSetSize, nint maxWorkingSetSize, uint flags);

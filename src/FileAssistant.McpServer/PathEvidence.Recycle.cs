@@ -81,7 +81,7 @@ public sealed partial class PathEvidence
                 if (ProtectionReason(path) is { } reason) throw new ProtectedPathException(reason);
                 using var handle = SpaceFileMetadata.Open(path);
                 var metadata = SpaceFileMetadata.Read(handle);
-                if (TargetRestriction(path, DuplicatePathPolicy.ResolveLocalPath(handle), metadata) is { } restricted)
+                if (TargetRestriction(path, Win32FileOperations.ResolveLocalPath(handle), metadata) is { } restricted)
                     throw new ProtectedPathException(restricted);
                 WindowsSpaceRecycler.CheckLocation(path);
                 if (reviewed.Keys.Any(parent => CleanupPathPolicy.Within(path, parent)))
@@ -167,21 +167,13 @@ public sealed partial class PathEvidence
         return expiry;
     }
 
-    private static CleanupResult[] RunInSta(CleanupPlan plan, CancellationToken token)
-    {
-        var completion = new TaskCompletionSource<CleanupResult[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var worker = new Thread(() =>
-        {
-            try { completion.SetResult(new FileCleanupEngine().Run(plan, CleanupMethod.Recycle, null, token)); }
-            catch (Exception error) { completion.SetException(error); }
-        }) { IsBackground = true, Name = "FileKite MCP Recycle Bin" };
-        worker.SetApartmentState(ApartmentState.STA);
-        worker.Start();
-        return completion.Task.GetAwaiter().GetResult();
-    }
+    private static CleanupResult[] RunInSta(CleanupPlan plan, CancellationToken token) =>
+        ShellRecycleOperation.RunOnStaAsync(
+            () => new FileCleanupEngine().Run(plan, CleanupMethod.Recycle, null, token),
+            "FileKite MCP Recycle Bin").GetAwaiter().GetResult();
 
-    private static readonly HashSet<string> ManagedNames = new(StringComparer.OrdinalIgnoreCase)
-        { "$Recycle.Bin", "WindowsApps", "System Volume Information" };
+    private static System.Collections.Frozen.FrozenSet<string> ManagedNames =>
+        FileAssistant.Core.Paths.SystemPathCatalog.VolumeManagedSegmentNames;
 
     private sealed class Allocation
     {

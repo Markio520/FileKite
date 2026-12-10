@@ -69,11 +69,6 @@
           "SQLitePCLRaw.core": "2.1.13"
         }
       },
-      "Microsoft.Web.WebView2": {
-        "type": "Transitive",
-        "resolved": "1.0.3719.77",
-        "contentHash": "t+ucyKw5NTwMjsUrDF6R9Lk40lpcKQD1/HgyGFxl49tdA4h9dKlsj6FYGEmDRpFNfnTpENuTypMcdbrlkqBdDA=="
-      },
       "Microsoft.Win32.SystemEvents": {
         "type": "Transitive",
         "resolved": "10.0.14",
@@ -215,6 +210,15 @@
           "FileAssistant.Core": "[1.0.0, )"
         }
       },
+      "FileKite.McpServer": {
+        "type": "Project",
+        "dependencies": {
+          "FileAssistant.Core": "[1.0.0, )",
+          "FileAssistant.Indexing": "[1.0.0, )",
+          "FileAssistant.Indexing.Windows": "[1.0.0, )",
+          "FileAssistant.Infrastructure": "[1.0.0, )"
+        }
+      },
       "Magick.NET-Q16-x64": {
         "type": "CentralTransitive",
         "requested": "[15.0.0, )",
@@ -234,6 +238,12 @@
           "SQLitePCLRaw.bundle_e_sqlite3": "2.1.13",
           "SQLitePCLRaw.core": "2.1.13"
         }
+      },
+      "Microsoft.Web.WebView2": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.3719.77, )",
+        "resolved": "1.0.3719.77",
+        "contentHash": "t+ucyKw5NTwMjsUrDF6R9Lk40lpcKQD1/HgyGFxl49tdA4h9dKlsj6FYGEmDRpFNfnTpENuTypMcdbrlkqBdDA=="
       },
       "PDFiumCore": {
         "type": "CentralTransitive",
@@ -314,11 +324,6 @@
         "resolved": "157.0.8100",
         "contentHash": "OeimMc5Zn7XFuiczK1/C88Xfe3Ney4fxIxnhKfO44TVIvMhNqEbkbrRYaFGS5SMveaw3uDG0lewgV9qICZjpAQ=="
       },
-      "Microsoft.Web.WebView2": {
-        "type": "Transitive",
-        "resolved": "1.0.3719.77",
-        "contentHash": "t+ucyKw5NTwMjsUrDF6R9Lk40lpcKQD1/HgyGFxl49tdA4h9dKlsj6FYGEmDRpFNfnTpENuTypMcdbrlkqBdDA=="
-      },
       "Microsoft.Win32.SystemEvents": {
         "type": "Transitive",
         "resolved": "10.0.14",
@@ -351,6 +356,12 @@
         "dependencies": {
           "Magick.NET.Core": "15.0.0"
         }
+      },
+      "Microsoft.Web.WebView2": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.3719.77, )",
+        "resolved": "1.0.3719.77",
+        "contentHash": "t+ucyKw5NTwMjsUrDF6R9Lk40lpcKQD1/HgyGFxl49tdA4h9dKlsj6FYGEmDRpFNfnTpENuTypMcdbrlkqBdDA=="
       },
       "System.Diagnostics.PerformanceCounter": {
         "type": "CentralTransitive",

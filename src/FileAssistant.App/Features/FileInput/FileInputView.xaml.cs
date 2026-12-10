@@ -261,14 +261,29 @@ public sealed partial class FileInputView : UserControl
         choosing = true;
         try
         {
-            var content = new StackPanel { Spacing = 12 };
-            foreach (var message in new[] { ViewModel.InputFeedback, ViewModel.PersistenceMessage, ViewModel.UndoMessage }.Where(message => !string.IsNullOrWhiteSpace(message)))
-                content.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-            if (ViewModel.HasImportDetails)
-                content.Children.Add(new ListView { ItemsSource = ViewModel.ImportReport.Items, SelectionMode = ListViewSelectionMode.None,
-                    MaxHeight = 300, ItemTemplate = (DataTemplate)Resources["ImportResultTemplate"] });
-            await DialogDismiss.Attach(new ContentDialog { Title = "操作明细", XamlRoot = XamlRoot, RequestedTheme = ActualTheme, CloseButtonText = "关闭",
-                Content = new ScrollViewer { Content = content, MaxHeight = 420, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } }).ShowAsync();
+            var messages = new[] { ViewModel.InputFeedback, ViewModel.PersistenceMessage, ViewModel.UndoMessage }
+                .Where(message => !string.IsNullOrWhiteSpace(message))
+                .ToArray();
+            UIElement? customBody = ViewModel.HasImportDetails
+                ? new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Background = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceCardBrush"),
+                    BorderBrush = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceBorderBrush"),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(6),
+                    Child = new ListView
+                    {
+                        ItemsSource = ViewModel.ImportReport.Items,
+                        SelectionMode = ListViewSelectionMode.None,
+                        MaxHeight = 280,
+                        ItemTemplate = (DataTemplate)Resources["ImportResultTemplate"]
+                    }
+                }
+                : null;
+            await BentoDialog.ShowDetailsAsync(this, Settings.InterfaceText.Get("操作明细", "Operation details"),
+                messages.Length > 0 ? string.Join("\n", messages) : null,
+                entries: null, glyph: "\uE8FD", customBody: customBody);
         }
         catch (Exception) { ViewModel.InputFeedback = "暂时无法打开明细，请关闭其他弹窗后重试。"; }
         finally { choosing = false; }
@@ -307,9 +322,18 @@ public sealed partial class FileInputView : UserControl
             if (App.Preferences.Current.ConfirmNonemptyGroup && items.Any(item => item.FolderId is { } id && ViewModel.FolderHasContents(id)))
             {
                 var count = ViewModel.ExportItems(items).Files.Count;
-                var dialog = FileCollectionDialogs.Dialog(this, "从列表移除文件夹及内容？",
-                    new TextBlock { Text = $"将移出所选文件夹及其中 {count:N0} 项。原文件和其他功能中的列表保留，可撤销本次操作。", TextWrapping = TextWrapping.Wrap }, "从列表移除");
-                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                var confirmed = await BentoDialog.ConfirmAsync(this, new BentoConfirmOptions
+                {
+                    Title = Settings.InterfaceText.Get("从列表移除文件夹及内容？", "Remove folders and contents from list?"),
+                    Subtitle = Settings.InterfaceText.Get(
+                        $"将移出所选文件夹及其中 {count:N0} 项。原文件和其他功能中的列表保留，可撤销本次操作。",
+                        $"Removes selected folders and {count:N0} items from this list. Disk files remain untouched and you can undo."),
+                    Glyph = "\uE74D",
+                    Danger = false,
+                    Badges = [new BentoDialogBadge(Settings.InterfaceText.Get($"涉及 {count:N0} 项", $"{count:N0} items"))],
+                    PrimaryText = Settings.InterfaceText.Get("从列表移除", "Remove from list")
+                });
+                if (!confirmed) return;
             }
             ViewModel.RemoveFromList(items);
         }

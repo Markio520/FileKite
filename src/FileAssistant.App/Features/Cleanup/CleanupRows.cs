@@ -24,6 +24,11 @@ public sealed record ResidueRow(CleanupResidue Item)
 }
 public sealed record CleanupLockRow(CleanupLock Item)
 {
+    public string ProcessName => Item.Name;
     public string Name => $"{Item.Name} · PID {Item.ProcessId}";
+    public string PidText => $"PID {Item.ProcessId}";
+    public string ExecutablePath => Item.ExecutablePath;
+    public string FallbackGlyph => Item.CanClose ? "\uE756" : "\uE713";
+    public Microsoft.UI.Xaml.Visibility ProtectedVisibility => Item.CanClose ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
     public string Detail => Item.CanClose ? Item.ExecutablePath : "受保护或无法确认身份，请自行处理。";
 }

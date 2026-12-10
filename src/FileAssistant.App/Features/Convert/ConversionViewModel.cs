@@ -17,7 +17,7 @@ public partial class ConversionViewModel : ObservableObject
     private readonly OutputsViewModel outputs;
     private readonly ProcessingJobsViewModel jobs;
     private CancellationTokenSource? cancellation;
-    private string inputIdentity = string.Empty;
+    private int inputIdentity;
     private int optionsRevision;
     private OutputLocation defaultLocation = OutputLocation.Fixed;
     private AppSettings? savedDefaults;
@@ -58,17 +58,18 @@ public partial class ConversionViewModel : ObservableObject
         if (hardwareChanged) Invalidate();
     }
     private HashSet<string> availableEngines = [];
+    private bool capabilitiesProbed;
     public WorkspaceViewModel Input { get; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasFormats), nameof(CanSelectFormat), nameof(CanBuildPlan), nameof(CanRun), nameof(FormatButtonContent))]
     [NotifyCanExecuteChangedFor(nameof(BuildPlanCommand), nameof(RunCommand))]
     public partial IReadOnlyList<SelectionOption> Formats { get; set; } = [];
-    public ConversionViewModel(IFileProcessingService service, WorkspaceViewModel input, OutputsViewModel outputs, ProcessingJobsViewModel jobs)
+    public ConversionViewModel(IFileProcessingService service, WorkspaceViewModel input, OutputsViewModel outputs, ProcessingJobsViewModel jobs, bool deferCapabilityProbe = false)
     {
         this.service = service; Input = input; this.outputs = outputs; this.jobs = jobs;
         hadInputs = input.SearchEntries.Count > 0;
         input.PropertyChanged += InputChanged;
         input.VisibleFilesRefreshed += (_, _) => UpdateFilePreviews();
-        RefreshCapabilities();
+        if (!deferCapabilityProbe) RefreshCapabilities();
     }
     // A stable ConversionTarget value, never the position in the filtered menu.
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanBuildPlan), nameof(CanRun), nameof(ShowQuality), nameof(ShowPdfDpi), nameof(ConversionNote))]
@@ -145,7 +146,7 @@ public partial class ConversionViewModel : ObservableObject
     public event EventHandler? PlanInvalidated;
     private int lastTask;
     private IReadOnlyList<SearchFile> ConversionEntries => Input.EffectiveEntries;
-    public string InputIdentity => $"{Input.CurrentFolderId:N}:{Input.CollectionRevision}:" + string.Join('\0', ConversionEntries.Select(file => file.FullPath));
+    private int InputIdentity => Input.EffectiveInputRevision;
     private void InputChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (args.PropertyName == nameof(WorkspaceViewModel.CollectionRevision))
@@ -181,6 +182,14 @@ public partial class ConversionViewModel : ObservableObject
         inputIdentity = identity;
         Invalidate();
         var entries = ConversionEntries;
+        if (!capabilitiesProbed && entries.Count > 0)
+        {
+            capabilitiesProbed = true;
+            var probed = new HashSet<string>(StringComparer.Ordinal);
+            if (service.IsEngineAvailable("ffmpeg")) probed.Add("ffmpeg");
+            if (service.IsEngineAvailable("libreoffice")) probed.Add("libreoffice");
+            availableEngines = probed;
+        }
         IReadOnlyList<ConversionTarget> targets = entries.Any(file => file.IsFolder) ? [] : ConversionCapabilities.GetCommonTargets(entries.Select(file => file.FullPath), (ConversionMode)ModeValue);
         var requiredEngine = entries.Any(file => ConversionCapabilities.IsOffice(file.FullPath)) ? "libreoffice"
             : entries.Any(file => ConversionCapabilities.IsAudio(file.FullPath) || ConversionCapabilities.IsVideo(file.FullPath)) ? "ffmpeg" : null;
@@ -215,6 +224,7 @@ public partial class ConversionViewModel : ObservableObject
     }
     public void RefreshCapabilities()
     {
+        capabilitiesProbed = true;
         var current = new HashSet<string>(StringComparer.Ordinal);
         if (service.IsEngineAvailable("ffmpeg")) current.Add("ffmpeg");
         if (service.IsEngineAvailable("libreoffice")) current.Add("libreoffice");

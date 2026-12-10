@@ -164,6 +164,7 @@ public sealed partial class NamingCreationPreviewView
         {
             rows.RemoveAt(idx);
             OutlineRowsHost.Children.RemoveAt(idx);
+            RecycleRowVisual(item);
             if (ReferenceEquals(activeRow, item)) activeRow = rows[Math.Max(0, idx - 1)];
         }
         RefreshAllRowAppearances();

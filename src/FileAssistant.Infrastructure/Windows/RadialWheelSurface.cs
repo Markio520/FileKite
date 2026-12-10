@@ -120,35 +120,33 @@ internal sealed unsafe class RadialWheelSurface : IDisposable
         }
     }
 
-    private static (double Inner, double Outer) Radii(WheelStyle style) => style switch
+    private static (double Inner, double Outer) Radii(WheelStyle style)
     {
-        WheelStyle.Disc => (48, 152),
-        WheelStyle.Cards => (50, 156),
-        WheelStyle.Minimal => (52, 154),
-        _ => (54, 160)
-    };
+        var (inner, outer, _) = RadialWheelSettings.GetStyleDimensions(style);
+        return (inner, outer);
+    }
 
     private (double X, double Y) Local(Point p) => ((p.X - topLeft.X) / scale - 180, (p.Y - topLeft.Y) / scale - 180);
 
     public bool InCenter(Point p, WheelStyle style)
     {
-        var(x, y) = Local(p);
-        double r = Radii(style).Inner - 5;
-        return x * x + y * y <= r * r;
+        var (x, y) = Local(p);
+        return RadialWheelSettings.HitTest(x, y, style, 8, 1).Hub;
+    }
+
+    public int HitHubPage(Point p, WheelStyle style, int pageCount)
+    {
+        var (x, y) = Local(p);
+        return RadialWheelSettings.HitTest(x, y, style, 8, pageCount).HubPage;
     }
 
     public int Hit(Point p, WheelStyle style, int count)
     {
-        var(x, y) = Local(p);
-        var(inner, outer) = Radii(style);
-        double r = Math.Sqrt(x * x + y * y);
-        if (r <= inner || r > outer + 5)
-            return -1;
-        return Slot(Math.Atan2(x, -y), count);
+        var (x, y) = Local(p);
+        return RadialWheelSettings.HitTest(x, y, style, count, 1).Slot;
     }
 
-    private static int Slot(double angle, int count) =>
-        ((int)Math.Floor(angle * count / Math.Tau + .5) + count) % count;
+    private static int Slot(double angle, int count) => RadialWheelSettings.SlotFromAngle(angle, count);
 
     private readonly record struct Palette(
         uint Fill, uint Empty, uint Stroke, uint Divider, uint Hub, uint HubStroke,
@@ -209,7 +207,7 @@ internal sealed unsafe class RadialWheelSurface : IDisposable
         configuredBrandPath = brandIconPath;
     }
 
-    public void Paint(RadialWheelSettings settings, int page, int hover, bool dark, InterfaceLanguage language, Func<WheelAction, string> label)
+    public void Paint(RadialWheelSettings settings, int page, int hover, bool dark, InterfaceLanguage language, Func<WheelAction, string> label, int hoverHubPage = -1)
     {
         textFace = language switch
         {
@@ -231,7 +229,7 @@ internal sealed unsafe class RadialWheelSurface : IDisposable
             displayedSlots = slots;
         }
 
-        DrawShapes(style, count, slots, hover, page, settings.Pages.Length, colors, dark, m, ringScale, ringOpacity);
+        DrawShapes(style, count, slots, hover, page, settings.Pages.Length, hoverHubPage, colors, dark, m, ringScale, ringOpacity);
         var (inner, outer) = Radii(style);
         bool cards = style == WheelStyle.Cards;
         string Lang(string simplified, string traditional, string english) => language switch
@@ -273,6 +271,11 @@ internal sealed unsafe class RadialWheelSurface : IDisposable
             Text(label(selected), 180, 173, 12.5, 80, colors.AccentText);
             Text(selected.Id == "wheel-next" ? Lang("松手翻页", "放開翻頁", "Release to turn") :
                 Lang("松手执行", "放開執行", "Release to run"), 180, 191, 10.5, 82, colors.Muted);
+        }
+        else if (hoverHubPage >= 0 && hoverHubPage != page && settings.Pages.Length > 1)
+        {
+            Text(Lang($"第 {hoverHubPage + 1} 页", $"第 {hoverHubPage + 1} 頁", $"Page {hoverHubPage + 1}"), 180, 173, 12.5, 80, colors.AccentText);
+            Text(Lang("点击跳转", "點擊跳轉", "Click to jump"), 180, 191, 10.5, 82, colors.Muted);
         }
         else
         {
@@ -348,7 +351,7 @@ internal sealed unsafe class RadialWheelSurface : IDisposable
         return Math.Clamp(0.5 + (halfThick - dist) * scale, 0, 1);
     }
 
-    private void DrawShapes(WheelStyle style, int count, WheelAction?[] slots, int hover, int page, int pageCount, Palette p, bool dark,
+    private void DrawShapes(WheelStyle style, int count, WheelAction?[] slots, int hover, int page, int pageCount, int hoverHubPage, Palette p, bool dark,
         WheelMotion m, double ringScale, double ringOpacity)
     {
         var (inner, outer) = Radii(style);
@@ -423,8 +426,11 @@ internal sealed unsafe class RadialWheelSurface : IDisposable
                             double gapRad = Math.Min(16.0 * Math.PI / 180.0, arcStep * 0.22);
                             double arcHalf = (arcStep - gapRad) * 0.5;
                             bool isCur = seg == page;
-                            double cov = ArcPillCoverage(r, rel, progR, arcHalf, isCur ? 1.2 : 0.72, scale);
-                            if (cov > 0) pix = Over(pix, isCur ? p.RimArc : p.Stroke, cov);
+                            bool isArcHover = !isCur && seg == hoverHubPage;
+                            double halfThick = isCur ? 1.2 : isArcHover ? 1.45 : 0.72;
+                            uint arcColor = isCur ? p.RimArc : isArcHover ? Palette.LerpArgb(p.Stroke, p.RimArc, 0.85) : p.Stroke;
+                            double cov = ArcPillCoverage(r, rel, progR, arcHalf, halfThick, scale);
+                            if (cov > 0) pix = Over(pix, arcColor, cov);
                         }
                     }
                     *target++ = pix;

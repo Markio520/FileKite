@@ -45,8 +45,24 @@ public sealed partial class MainWindow : Window
         ApplyAppIcon(App.Preferences.Current.AppIcon);
 
         SetWorkspaceSize(compact: false);
-        RootFrame.Navigate(typeof(WorkspacePage));
+        Activated += LoadWorkspaceOnActivation;
         UpdateCaptionColors();
+    }
+
+    private void LoadWorkspaceOnActivation(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState != WindowActivationState.Deactivated) LoadWorkspace();
+    }
+
+    internal WorkspacePage LoadWorkspace()
+    {
+        if (WorkspacePage is not { } page)
+        {
+            RootFrame.Navigate(typeof(WorkspacePage));
+            page = (WorkspacePage)RootFrame.Content;
+        }
+        Activated -= LoadWorkspaceOnActivation;
+        return page;
     }
 
     public void SetWorkspaceSize(bool compact)
@@ -232,8 +248,11 @@ public sealed partial class MainWindow : Window
         return light ? ColorHelper.FromArgb(255, 0xEE, 0xEE, 0xE8) : ColorHelper.FromArgb(255, 0x16, 0x18, 0x1D);
     }
 
+    private bool applyingAppearance;
+
     private void WindowRoot_ActualThemeChanged(FrameworkElement sender, object args)
     {
+        if (applyingAppearance) return;
         Resources.WorkspaceMaterials.Apply();
         if (Application.Current is App app) app.ApplyWheelPreferences();
         UpdateCaptionColors();
@@ -247,13 +266,20 @@ public sealed partial class MainWindow : Window
     private void ApplyAppearance()
     {
         var style = App.Appearance.Style;
-        Resources.WorkspaceMaterials.Apply();
-        WindowRoot.RequestedTheme = style switch
+        applyingAppearance = true;
+        try
         {
-            WorkspaceAppearance.System => ElementTheme.Default,
-            WorkspaceAppearance.Light => ElementTheme.Light,
-            _ => ElementTheme.Dark
-        };
+            WindowRoot.RequestedTheme = style switch
+            {
+                WorkspaceAppearance.System => ElementTheme.Default,
+                WorkspaceAppearance.Light => ElementTheme.Light,
+                _ => ElementTheme.Dark
+            };
+        }
+        finally
+        {
+            applyingAppearance = false;
+        }
         Resources.WorkspaceMaterials.Apply();
         SystemBackdrop = App.Preferences.Current.Mica ? new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt } : null;
         UpdateCaptionColors();

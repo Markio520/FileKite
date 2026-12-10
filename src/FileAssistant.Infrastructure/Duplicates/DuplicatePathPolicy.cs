@@ -1,9 +1,9 @@
-using System.Runtime.InteropServices;
-using System.Security;
+using System.Collections.Frozen;
 using System.Text.RegularExpressions;
+using FileAssistant.Core.Paths;
 using FileAssistant.Infrastructure.Cleanup;
 using FileAssistant.Infrastructure.FileSystem;
-using Microsoft.Win32;
+using FileAssistant.Infrastructure.Windows;
 using Microsoft.Win32.SafeHandles;
 
 namespace FileAssistant.Infrastructure.Duplicates;
@@ -11,21 +11,8 @@ namespace FileAssistant.Infrastructure.Duplicates;
 /// <summary>Locations where identical bytes can still belong to independent Windows or application installs.</summary>
 public sealed class DuplicatePathPolicy
 {
-    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall";
-
-    private static readonly HashSet<string> VolumeDirectories = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Windows", "Windows.old", "Program Files", "Program Files (x86)", "ProgramData",
-        "Recovery", "Boot", "EFI", "$WinREAgent", "$WINDOWS.~BT", "$WINDOWS.~WS", "$GetCurrent", "PerfLogs",
-        "$SysReset", "Config.Msi", "MSOCache"
-    };
-
-    private static readonly HashSet<string> ManagedDirectories = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "$Recycle.Bin", "System Volume Information", "WindowsApps", "WpSystem", "XboxGames",
-        ".git", ".svn", ".hg", "node_modules", "site-packages", ".venv", ".nuget", ".gradle",
-        "steamapps", ".vs", ".dotnet", ".rustup", ".cargo", ".m2"
-    };
+    private static FrozenSet<string> VolumeDirectories => SystemPathCatalog.VolumeSystemDirectories;
+    private static FrozenSet<string> ManagedDirectories => SystemPathCatalog.DuplicateManagedSegmentNames;
 
     private static readonly string[] StandardLocations =
     [
@@ -58,30 +45,12 @@ public sealed class DuplicatePathPolicy
     public static DuplicatePathPolicy Capture()
     {
         var locations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
-        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+        foreach (var app in InstalledAppsSnapshot.ReadCached())
         {
-            try
-            {
-                using var root = RegistryKey.OpenBaseKey(hive, view);
-                using var uninstall = root.OpenSubKey(UninstallKey);
-                if (uninstall is null) continue;
-                foreach (var key in uninstall.GetSubKeyNames())
-                {
-                    try
-                    {
-                        using var app = uninstall.OpenSubKey(key);
-                        if (app is null) continue;
-                        var path = RegisteredLocation(app.GetValue("InstallLocation") as string,
-                            app.GetValue("DisplayIcon") as string, app.GetValue("UninstallString") as string);
-                        if (path is null || !locations.Add(path)) continue;
-                        if (TryResolveLocalPath(path) is { } resolved && IsDedicatedFolder(resolved))
-                            locations.Add(resolved);
-                    }
-                    catch (Exception error) when (error is IOException or SecurityException or UnauthorizedAccessException) { }
-                }
-            }
-            catch (Exception error) when (error is IOException or SecurityException or UnauthorizedAccessException) { }
+            var path = RegisteredLocation(app.InstallLocation, app.DisplayIcon, app.UninstallString);
+            if (path is null || !locations.Add(path)) continue;
+            if (TryResolveLocalPath(path) is { } resolved && IsDedicatedFolder(resolved))
+                locations.Add(resolved);
         }
         return new(locations);
     }
@@ -199,24 +168,7 @@ public sealed class DuplicatePathPolicy
     }
 
     // Recognize the actual directory even when the supplied path uses a DOS alias.
-    internal static string? ResolveLocalPath(SafeFileHandle file)
-    {
-        Span<char> resolved = stackalloc char[512];
-        var length = GetFinalPathNameByHandleW(file, ref MemoryMarshal.GetReference(resolved), (uint)resolved.Length, 0);
-        if (length >= resolved.Length)
-        {
-            resolved = new char[checked((int)length)];
-            length = GetFinalPathNameByHandleW(file, ref MemoryMarshal.GetReference(resolved), (uint)resolved.Length, 0);
-        }
-        return length >= 7 && length < resolved.Length && resolved[..4].SequenceEqual(@"\\?\") &&
-            char.IsAsciiLetter(resolved[4]) && resolved[5] == ':' && resolved[6] == Path.DirectorySeparatorChar
-            ? resolved[4..(int)length].ToString() : null;
-    }
+    internal static string? ResolveLocalPath(SafeFileHandle file) => Win32FileOperations.ResolveLocalPath(file);
 
-    private static bool Within(string path, string root) =>
-        path.Equals(root, StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, ref char path, uint capacity, uint flags);
+    private static bool Within(string path, string root) => WindowsPathSyntax.IsSameOrUnder(path, root);
 }

@@ -61,9 +61,6 @@ internal sealed record WorkbenchProfile(string ProfileDirectory, string DefaultP
             ? value : null;
     }
 
-    private static string? ReadPalette(JsonElement settings)
-    {
-        var palette = ReadString(settings, "palette")?.ToLowerInvariant();
-        return palette is "charcoal" or "ocean" or "forest" or "espresso" or "sand" or "frost" or "linen" or "studio" ? palette : null;
-    }
+    private static string? ReadPalette(JsonElement settings) =>
+        WorkspacePalettes.NormalizeOrNull(ReadString(settings, "palette"));
 }

@@ -8,12 +8,22 @@ namespace FileAssistant.Infrastructure.Engines.Images;
 
 internal static class MagickImageEngine
 {
+    static MagickImageEngine()
+    {
+        // Cap ImageMagick native pixel-cache reservations so previewing large photos never spikes resident RAM.
+        ResourceLimits.Memory = 256UL * 1024 * 1024;
+        ResourceLimits.MaxMemoryRequest = 128UL * 1024 * 1024;
+        ResourceLimits.Area = 128UL * 1024 * 1024;
+        ResourceLimits.Thread = (ulong)Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+    }
+
     private static MagickFormat Format(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".jpg" or ".jpeg" => MagickFormat.Jpeg, ".png" => MagickFormat.Png,
         ".webp" => MagickFormat.WebP, ".bmp" => MagickFormat.Bmp, ".gif" => MagickFormat.Gif,
         ".tif" or ".tiff" => MagickFormat.Tiff, ".ico" => MagickFormat.Ico,
         ".avif" => MagickFormat.Avif, ".heic" or ".heif" => MagickFormat.Heic, ".svg" => MagickFormat.Svg,
+        ".psd" => MagickFormat.Psd, ".psb" => MagickFormat.Psb, ".ai" => MagickFormat.Ai,
         _ => throw new FileProcessingException("此图片格式尚未接入。")
     };
 
@@ -143,9 +153,9 @@ internal static class MagickImageEngine
         if (edge > 0) image.Resize(new MagickGeometry((uint)edge, (uint)edge) { Greater = true });
     }
 
-    internal static byte[] Preview(string path, int maximumEdge)
+    internal static byte[] Preview(string path, int maximumEdge, CancellationToken token = default)
     {
-        using var image = Read(path, previewEdge: maximumEdge);
+        using var image = Read(path, frame: 0, previewEdge: maximumEdge, token: token);
         image.Resize(new MagickGeometry((uint)maximumEdge, (uint)maximumEdge) { Greater = true });
         return image.ToByteArray(MagickFormat.Png);
     }

@@ -177,8 +177,8 @@ internal static class WorkspaceMaterials
                 foreach (var token in tokens) colors[token] = value;
                 foreach (var key in keys)
                 {
-                    if (brushes.TryGetValue(key, out var themeBrush) && themeBrush is SolidColorBrush b) b.Color = value;
-                    if (surfaces.TryGetValue(key, out var material) && material is SolidColorBrush surface) surface.Color = value;
+                    UpdateBrush(brushes, key, value);
+                    UpdateBrush(surfaces, key, value);
                 }
             }
         }
@@ -195,8 +195,8 @@ internal static class WorkspaceMaterials
 
             void SyncItemBrush(string key, Color color)
             {
-                if (brushes.TryGetValue(key, out var tb) && tb is SolidColorBrush sb) sb.Color = color;
-                if (xamlDict is not null && xamlDict.TryGetValue(key, out var xb) && xb is SolidColorBrush xsb)
+                UpdateBrush(brushes, key, color);
+                if (xamlDict is not null && xamlDict.TryGetValue(key, out var xb) && xb is SolidColorBrush xsb && xsb.Color != color)
                 {
                     try { xsb.Color = color; } catch { }
                 }
@@ -257,6 +257,17 @@ internal static class WorkspaceMaterials
             {
                 SyncItemBrush(secKey, activeSecondary);
             }
+        }
+    }
+
+    private static void UpdateBrush(ResourceDictionary dictionary, string key, Color color)
+    {
+        if (!dictionary.TryGetValue(key, out var entry) || entry is not SolidColorBrush brush || brush.Color == color) return;
+        try { brush.Color = color; }
+        catch (UnauthorizedAccessException)
+        {
+            // WinUI can make a shared brush read-only after rendering it in a popup.
+            dictionary[key] = new SolidColorBrush(color);
         }
     }
 

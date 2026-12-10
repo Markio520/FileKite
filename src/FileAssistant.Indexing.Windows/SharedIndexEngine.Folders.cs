@@ -59,13 +59,13 @@ public sealed partial class SharedIndexEngine
             if (tracked) StartMonitor();
             try
             {
-                return IndexedFileSearch.Query([scope.Store], request, token);
+                return IndexedFileSearch.Query([scope.Store], request, token, null, null, progress);
             }
             catch (DirectoryNotFoundException) when (!string.Equals(scope.Root, root, StringComparison.OrdinalIgnoreCase))
             {
                 // A newly created directory may precede the next journal tick.
                 await scope.UpdateAsync(ordinary, notice, token).ConfigureAwait(false);
-                return IndexedFileSearch.Query([scope.Store], request, token);
+                return IndexedFileSearch.Query([scope.Store], request, token, null, null, progress);
             }
         }, token).ConfigureAwait(false);
     }

@@ -52,7 +52,6 @@ public sealed partial class WorkspacePage : Page
     private readonly DispatcherQueueTimer taskDoneResetTimer;
     private readonly DispatcherQueueTimer taskHoverOpenTimer;
     private readonly DispatcherQueueTimer taskHoverCloseTimer;
-    private readonly DispatcherQueueTimer idleMemoryTrimTimer;
     private bool isPointerOverTaskTrigger;
     private bool isPointerOverTaskFlyout;
     private bool releasingMemory;
@@ -125,11 +124,6 @@ public sealed partial class WorkspacePage : Page
             ViewModel.IsQueueExpanded = false;
         };
 
-        idleMemoryTrimTimer = DispatcherQueue.CreateTimer();
-        idleMemoryTrimTimer.Interval = TimeSpan.FromMilliseconds(1600);
-        idleMemoryTrimTimer.IsRepeating = false;
-        idleMemoryTrimTimer.Tick += (_, _) => _ = Bootstrap.MemoryReclaimer.TrimAsync(compactLoh: true);
-
         foreach (var trigger in new UIElement[] { LeftTasksButton, TopTasksButton })
         {
             trigger.PointerEntered += (_, _) =>
@@ -190,7 +184,6 @@ public sealed partial class WorkspacePage : Page
             taskDoneResetTimer.Stop();
             taskHoverOpenTimer.Stop();
             taskHoverCloseTimer.Stop();
-            idleMemoryTrimTimer.Stop();
             ViewModel.PropertyChanged -= QueueStateChanged;
             Outputs.PropertyChanged -= OutputsChanged;
             Jobs.PropertyChanged -= JobsChanged;
@@ -242,6 +235,24 @@ public sealed partial class WorkspacePage : Page
 
     internal void ShowStaging() => NavigateTo("workspace");
 
+    internal void PauseSearchForTray() => SearchPanel?.Deactivate();
+
+    internal void ResumeSearchFromTray()
+    {
+        if (currentPage == "search") SearchPanel?.Activate(focusQuery: false);
+    }
+
+    internal async Task WaitUntilLoadedAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (IsLoaded) return;
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnLoaded(object sender, RoutedEventArgs args) => ready.TrySetResult();
+        Loaded += OnLoaded;
+        try { await ready.Task.WaitAsync(token); }
+        finally { Loaded -= OnLoaded; }
+    }
+
     internal void NavigateTo(string page)
     {
         if (SpaceHost is null) return;
@@ -250,11 +261,6 @@ public sealed partial class WorkspacePage : Page
         var nextIndex = Array.IndexOf(PageOrder, page);
         var changed = !string.Equals(currentPage, page, StringComparison.Ordinal);
         currentPage = page;
-        if (changed && prevPage is "duplicates" or "space" or "search" or "cleanup")
-        {
-            idleMemoryTrimTimer.Stop();
-            idleMemoryTrimTimer.Start();
-        }
         if (changed && initialModuleApplied) _ = App.SavePreferenceAsync(s => s with { LastModule = page });
 
         foreach (var button in AllNavigationButtons)
@@ -365,7 +371,6 @@ public sealed partial class WorkspacePage : Page
     {
         if (releasingMemory) return;
         releasingMemory = true;
-        idleMemoryTrimTimer.Stop();
         try
         {
             WorkspaceMotion.PlayPopBounce(TitleMemoryReleaseIcon, 1.24f);

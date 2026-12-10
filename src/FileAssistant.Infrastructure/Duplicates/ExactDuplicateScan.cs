@@ -1,7 +1,9 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using FileAssistant.Core.Features.Duplicates;
 using FileAssistant.Core.Features.SpaceAnalysis;
@@ -27,7 +29,46 @@ internal sealed partial class ExactDuplicateScan(string? exactCachePath)
     // expensive revisions so thousands of cheap probes cannot evict them on the next sweep.
     private readonly PriorityQueue<Revision,long> large = new();
     private readonly Dictionary<string,bool> localNtfs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string,bool> seekPenaltyByRoot = new(StringComparer.OrdinalIgnoreCase);
     private int capacity = CacheCapacity;
+
+    private bool HasSeekPenalty(string? root)
+    {
+        if (root is not { Length: 3 } || !char.IsAsciiLetter(root[0]) || root[1] != ':') return false;
+        lock (cache)
+        {
+            if (seekPenaltyByRoot.TryGetValue(root, out var cached)) return cached;
+            bool rotational = QueryVolumeSeekPenalty(root[..2]);
+            seekPenaltyByRoot[root] = rotational;
+            return rotational;
+        }
+    }
+
+    private static bool QueryVolumeSeekPenalty(string driveDevice)
+    {
+        try
+        {
+            using var handle = CreateVolumeHandle(@"\\.\" + driveDevice, 0, FileShare.ReadWrite | FileShare.Delete, 0, 3, 0, 0);
+            if (handle.IsInvalid) return false;
+            Span<byte> query = stackalloc byte[12];
+            BinaryPrimitives.WriteInt32LittleEndian(query, 7); // StorageDeviceSeekPenaltyProperty
+            Span<byte> descriptor = stackalloc byte[12];
+            if (!QueryStorageProperty(handle, 0x002D1400, ref MemoryMarshal.GetReference(query), query.Length,
+                ref MemoryMarshal.GetReference(descriptor), descriptor.Length, out int returned, 0) || returned < 9)
+                return false;
+            return descriptor[8] != 0;
+        }
+        catch { return false; }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateVolumeHandle(
+        string name, uint access, FileShare share, nint security, uint creation, uint flags, nint template);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "DeviceIoControl", SetLastError = true)]
+    private static extern bool QueryStorageProperty(
+        Microsoft.Win32.SafeHandles.SafeFileHandle device, uint ioctl, ref byte inBuf, int inSize,
+        ref byte outBuf, int outSize, out int returned, nint overlapped);
 
     internal void TrimDriveCache()
     {
@@ -115,14 +156,23 @@ internal sealed partial class ExactDuplicateScan(string? exactCachePath)
         int opens = 0, journalReads = 0, zeroSequences = 0, unavailableSequences = 0;
         long metadataTicks = 0, journalTicks = 0, sampleTicks = 0, fullTicks = 0, fullBytes = 0;
         long lastReport = -200;
-        var parallel = new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = token };
+        bool rotational = HasSeekPenalty(root ?? (count > 0 ? Path.GetPathRoot(files[0].Path) : null));
+        int probeDegree = rotational ? 1 : adaptiveReads ? Math.Clamp(Environment.ProcessorCount / 2, 2, 4) : 2;
+        int fullDegree = rotational ? 1 : 2;
+        var probeParallel = new ParallelOptions { MaxDegreeOfParallelism = probeDegree, CancellationToken = token };
+        var parallel = new ParallelOptions { MaxDegreeOfParallelism = fullDegree, CancellationToken = token };
         progress?.Report(new("精确查重",0,count));
         int largeFiles = root is not null
             ? Array.FindIndex(files, 0, count, item => item.Size >= 4L * 1024 * 1024) : 0;
         if (largeFiles < 0) largeFiles = count;
         if (largeFiles > 0)
-            Parallel.ForEach(Buckets(0, largeFiles), parallel, bucket => CheckBucket(bucket, parallelMembers: false));
-        foreach (var bucket in Buckets(largeFiles, count)) CheckBucket(bucket, parallelMembers: true);
+        {
+            if (rotational)
+                foreach (var bucket in Buckets(0, largeFiles)) CheckBucket(bucket, parallelMembers: false);
+            else
+                Parallel.ForEach(Buckets(0, largeFiles), probeParallel, bucket => CheckBucket(bucket, parallelMembers: false));
+        }
+        foreach (var bucket in Buckets(largeFiles, count)) CheckBucket(bucket, parallelMembers: !rotational);
         token.ThrowIfCancellationRequested();
         archiveStart = Stopwatch.GetTimestamp();
         if (archive is not null && !archive.Commit(token))
@@ -157,8 +207,8 @@ internal sealed partial class ExactDuplicateScan(string? exactCachePath)
                 var pass = bucket[0].Size <= 2 * Probe ? Pass.Full : Pass.Quick;
                 // Keep a small bucket's verified handles between passes. FileShare.Read freezes
                 // their file revisions and avoids walking the same parent directories again.
-                var handles = pass == Pass.Quick && bucket.Count < 8 && bucket[0].Size < 4L * 1024 * 1024
-                    ? new Dictionary<string, (FileStream Stream, DuplicateFile File, Revision Revision)>(bucket.Count, StringComparer.Ordinal)
+                var handles = pass == Pass.Quick && bucket.Count <= 16
+                    ? new ConcurrentDictionary<string, (FileStream Stream, DuplicateFile File, Revision Revision)>(fullDegree, bucket.Count, StringComparer.Ordinal)
                     : null;
                 try { Verify(bucket, pass, handles, parallelMembers); }
                 finally
@@ -184,7 +234,7 @@ internal sealed partial class ExactDuplicateScan(string? exactCachePath)
         }
 
         void Verify(IReadOnlyList<DuplicateFile> members, Pass pass,
-            Dictionary<string, (FileStream Stream, DuplicateFile File, Revision Revision)>? handles, bool parallelMembers)
+            ConcurrentDictionary<string, (FileStream Stream, DuplicateFile File, Revision Revision)>? handles, bool parallelMembers)
         {
             long bytesDone=0;
             long length=members[0].Size;
@@ -256,11 +306,7 @@ internal sealed partial class ExactDuplicateScan(string? exactCachePath)
                                 else if (revision.Usn == 0) Interlocked.Increment(ref zeroSequences);
                             }
                             opened = (handle, verified, revision);
-                            if (handles is not null)
-                            {
-                                handles.Add(member.Path, opened);
-                                release = null;
-                            }
+                            if (handles?.TryAdd(member.Path, opened) == true) release = null;
                         }
                         ReadVerified(opened.Stream, opened.File, opened.Revision, activeArchive, local);
                     }

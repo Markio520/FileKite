@@ -4,7 +4,7 @@
         <controls:OperationPanel.Body>
             <ContentControl IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" HorizontalContentAlignment="Stretch">
                 <StackPanel Spacing="6">
-                    <Button x:Name="SettingsBack" Command="{x:Bind ViewModel.BackToSettingsCommand}" Visibility="{x:Bind ViewModel.ShowPanelBack, Mode=OneWay}" HorizontalAlignment="Left" controls:WorkspaceLocalization.Name="返回主设置">
+                    <Button x:Name="SettingsBack" Style="{StaticResource WorkspaceToolbarButtonStyle}" Command="{x:Bind ViewModel.BackToSettingsCommand}" Visibility="{x:Bind ViewModel.ShowPanelBack, Mode=OneWay}" HorizontalAlignment="Left" controls:WorkspaceLocalization.Name="返回主设置">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE72B;" FontSize="12" />
                             <TextBlock controls:WorkspaceLocalization.Text="返回主设置" />
@@ -566,8 +566,8 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Button controls:WorkspaceLocalization.Content="撤销所选操作" Command="{x:Bind ViewModel.RestoreCommand}" HorizontalAlignment="Stretch" FontSize="12" Padding="10,4" />
-                                    <Button Grid.Column="1" controls:WorkspaceLocalization.Content="刷新" Command="{x:Bind ViewModel.RefreshRecoveriesCommand}" FontSize="12" Padding="10,4" />
+                                    <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="撤销所选操作" Command="{x:Bind ViewModel.RestoreCommand}" HorizontalAlignment="Stretch" FontSize="12" Padding="10,4" />
+                                    <Button Grid.Column="1" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="刷新" Command="{x:Bind ViewModel.RefreshRecoveriesCommand}" FontSize="12" Padding="10,4" />
                                 </Grid>
                             </StackPanel>
                         </StackPanel>
@@ -578,22 +578,22 @@
                         <StackPanel Spacing="7">
                             <controls:BatchResultHeader Summary="{x:Bind ViewModel.Summary, Mode=OneWay}" />
                             <TextBlock controls:WorkspaceLocalization.Text="逐项结果显示在中央。创建文件夹时，可点击左侧目录查看其内部结果。" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
-                            <Button controls:WorkspaceLocalization.Content="撤销本次" Command="{x:Bind ViewModel.UndoLastCommand}" IsEnabled="{x:Bind ViewModel.CanUndoLast, Mode=OneWay}" HorizontalAlignment="Stretch" />
-                            <Border Style="{StaticResource WorkspaceSubtleCardStyle}" Padding="10" Visibility="{x:Bind ViewModel.HasOutputs, Mode=OneWay}">
-                                <StackPanel Spacing="8">
-                                    <TextBlock controls:WorkspaceLocalization.Text="继续处理本次产物" Style="{StaticResource WorkspaceCaptionStyle}" FontWeight="SemiBold" />
-                                    <Grid ColumnSpacing="6">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button controls:WorkspaceLocalization.Content="用新文件去转换" Click="HandoffToConversion_Click" FontSize="12" Padding="8,5" HorizontalAlignment="Stretch" controls:WorkspaceLocalization.Tip="将本次改名/创建后的项目送入格式转换" />
-                                        <Button Grid.Column="1" controls:WorkspaceLocalization.Content="用新文件去整理" Click="HandoffToCopy_Click" FontSize="12" Padding="8,5" HorizontalAlignment="Stretch" controls:WorkspaceLocalization.Tip="将本次改名/创建后的项目送入复制与整理" />
-                                    </Grid>
-                                    <Button controls:WorkspaceLocalization.Content="新文件加入暂存区" Click="HandoffToStaging_Click" FontSize="12" Padding="10,5" HorizontalAlignment="Stretch" controls:WorkspaceLocalization.Tip="将本次改名/创建后的项目加入暂存区" />
-                                    <Button controls:WorkspaceLocalization.Content="查看本次输出" Command="{x:Bind ViewModel.ShowOutputsCommand}" FontSize="12" Padding="10,5" HorizontalAlignment="Stretch" />
-                                </StackPanel>
-                            </Border>
+                            <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="撤销本次" Command="{x:Bind ViewModel.UndoLastCommand}" IsEnabled="{x:Bind ViewModel.CanUndoLast, Mode=OneWay}" HorizontalAlignment="Stretch" />
+                            <controls:BatchOutputHandoffCard
+                                Visibility="{x:Bind ViewModel.HasOutputs, Mode=OneWay}"
+                                PrimaryGlyph="&#xE8AB;"
+                                PrimaryText="格式转换"
+                                PrimaryName="用新文件去转换"
+                                PrimaryTip="将本次改名/创建后的项目送入格式转换"
+                                PrimaryClick="HandoffToConversion_Click"
+                                SecondaryGlyph="&#xE8C8;"
+                                SecondaryText="复制整理"
+                                SecondaryName="用新文件去整理"
+                                SecondaryTip="将本次改名/创建后的项目送入复制与整理"
+                                SecondaryClick="HandoffToCopy_Click"
+                                StageTip="将本次改名/创建后的项目加入暂存区"
+                                StageClick="HandoffToStaging_Click"
+                                ShowOutputsCommand="{x:Bind ViewModel.ShowOutputsCommand, Mode=OneWay}" />
                         </StackPanel>
                     </Border>
                     <controls:BatchProgressCard
@@ -612,8 +612,8 @@
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
-                        <Button controls:WorkspaceLocalization.Content="撤销所选操作" Command="{x:Bind ViewModel.RestoreCommand}" HorizontalAlignment="Stretch" />
-                        <Button controls:WorkspaceLocalization.Content="刷新记录" Command="{x:Bind ViewModel.RefreshRecoveriesCommand}" HorizontalAlignment="Stretch" />
+                        <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="撤销所选操作" Command="{x:Bind ViewModel.RestoreCommand}" HorizontalAlignment="Stretch" />
+                        <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="刷新记录" Command="{x:Bind ViewModel.RefreshRecoveriesCommand}" HorizontalAlignment="Stretch" />
                         <TextBlock Text="{x:Bind ViewModel.Feedback, Mode=OneWay}" TextWrapping="Wrap" FontSize="12" />
                     </StackPanel>
                 </StackPanel>
@@ -625,7 +625,7 @@
                     <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsImporting, Mode=OneWay}" controls:WorkspaceLocalization.Name="正在添加文件" />
                     <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsScanning, Mode=OneWay}" controls:WorkspaceLocalization.Name="正在检查名称" />
                     <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsSelectingTargets, Mode=OneWay}" controls:WorkspaceLocalization.Name="正在读取目标文件夹" />
-                    <Button controls:WorkspaceLocalization.Content="取消目录选择" Command="{x:Bind ViewModel.CancelTargetSelectionCommand}" Visibility="{x:Bind ViewModel.IsSelectingTargets, Mode=OneWay}" HorizontalAlignment="Right" />
+                    <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="取消目录选择" Command="{x:Bind ViewModel.CancelTargetSelectionCommand}" Visibility="{x:Bind ViewModel.IsSelectingTargets, Mode=OneWay}" HorizontalAlignment="Right" />
                     <StackPanel Spacing="2" Visibility="{x:Bind ViewModel.ShowMainSettings, Mode=OneWay}">
                         <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.NextStep, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasActionMessage, Mode=OneWay}" TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" ToolTipService.ToolTip="{x:Bind ViewModel.NextStep, Mode=OneWay}" AutomationProperties.LiveSetting="Polite" />
                         <Grid ColumnSpacing="5">
@@ -642,11 +642,11 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Button controls:WorkspaceLocalization.Content="继续设置" Command="{x:Bind ViewModel.ContinueEditingCommand}" HorizontalAlignment="Left" />
+                        <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="继续设置" Command="{x:Bind ViewModel.ContinueEditingCommand}" HorizontalAlignment="Left" />
                         <Button Grid.Column="1" controls:WorkspaceLocalization.Content="重试未完成项" Command="{x:Bind ViewModel.RetryCommand}" Visibility="{x:Bind ViewModel.CanRetry, Mode=OneWay}" Style="{StaticResource OpActionStyle}" />
                     </Grid>
-                    <Button controls:WorkspaceLocalization.Content="取消处理" Command="{x:Bind ViewModel.CancelCommand}" Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}" HorizontalAlignment="Right" />
-                    <Button controls:WorkspaceLocalization.Content="取消添加" Command="{x:Bind ViewModel.Input.CancelLoadingCommand}" Visibility="{x:Bind ViewModel.CanCancelImport, Mode=OneWay}" HorizontalAlignment="Right" />
+                    <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="取消处理" Command="{x:Bind ViewModel.CancelCommand}" Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}" HorizontalAlignment="Right" />
+                    <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="取消添加" Command="{x:Bind ViewModel.Input.CancelLoadingCommand}" Visibility="{x:Bind ViewModel.CanCancelImport, Mode=OneWay}" HorizontalAlignment="Right" />
                 </StackPanel>
             </Border>
         </controls:OperationPanel.Footer>

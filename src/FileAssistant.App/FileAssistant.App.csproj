@@ -28,8 +28,12 @@
     <ProjectReference Include="..\FileAssistant.Indexing.Windows\FileAssistant.Indexing.Windows.csproj" />
     <None Include="..\..\third-party\index-lab\*.txt" Link="Licenses\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(WindowsPackageType)' != 'None'">
     <Content Include="Assets\*.png;Assets\AppIcon.ico;Assets\AppIcons\*.ico;Assets\AppIcons\*.png"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(WindowsPackageType)' == 'None'">
+    <Content Include="Assets\AppIcon.ico;Assets\AppIcons\*.ico;Assets\AppIcons\*.png"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
@@ -98,11 +102,12 @@
       <_ProcessingEngineFile Include="$(ProcessingEngineCache)\**\*"
         Exclude="$(ProcessingEngineCache)\bin\ffplay.exe;$(ProcessingEngineCache)\doc\**;$(ProcessingEngineCache)\include\**;$(ProcessingEngineCache)\lib\**" />
       <Content Include="@(_ProcessingEngineFile)"
-        Link="Engines\ffmpeg\%(_ProcessingEngineFile.RecursiveDir)%(_ProcessingEngineFile.Filename)%(_ProcessingEngineFile.Extension)" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+        Link="Engines\ffmpeg\%(_ProcessingEngineFile.RecursiveDir)%(_ProcessingEngineFile.Filename)%(_ProcessingEngineFile.Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
   <PropertyGroup>
-    <PublishReadyToRun>false</PublishReadyToRun>
+    <PublishReadyToRun Condition="'$(Configuration)' != 'Release'">false</PublishReadyToRun>
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
     <PublishTrimmed Condition="'$(Configuration)' == 'Debug'">False</PublishTrimmed>
     <!-- BCU discovers its scanners and resource accessors through reflection. Preserve the helper's dependency graph. -->
     <PublishTrimmed Condition="'$(Configuration)' != 'Debug'">False</PublishTrimmed>
@@ -112,10 +117,13 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
   </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <PublishReadyToRunExclude Include="Magick.NET-Q16-x64.dll;Magick.NET-Q16-x86.dll;Magick.NET-Q16-arm64.dll;Magick.NET.Core.dll;FileAssistant.BcuCore.dll;UglyToad.PdfPig.dll;UglyToad.PdfPig.Core.dll;UglyToad.PdfPig.DocumentLayoutAnalysis.dll;UglyToad.PdfPig.Fonts.dll;UglyToad.PdfPig.Package.dll;UglyToad.PdfPig.Tokenization.dll;UglyToad.PdfPig.Tokens.dll" />
+  </ItemGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
   </ItemGroup>
   <Target Name="PruneUnusedLocaleFolders" AfterTargets="Build;Publish" Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$keep = @('zh-cn','zh-tw','zh-hans','zh-hant','en','en-us','en-gb','assets','controls','engines','features','licenses','microsoft.ui.xaml','resources','workbench'); foreach ($root in @('$(TargetDir)','$(PublishDir)')) { if ([string]::IsNullOrWhiteSpace($root) -or !(Test-Path $root)) { continue }; Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+){0,2}$' -and ($keep -notcontains $_.Name.ToLowerInvariant()) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Get-ChildItem -LiteralPath $root -Filter '*.pdb' -File | Remove-Item -Force -ErrorAction SilentlyContinue }&quot;" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$keep = @('zh-cn','zh-tw','zh-hans','zh-hant','en','en-us','assets','controls','engines','features','licenses','microsoft.ui.xaml','resources','workbench'); foreach ($root in @('$(TargetDir)','$(PublishDir)')) { if ([string]::IsNullOrWhiteSpace($root) -or !(Test-Path $root)) { continue }; Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+){0,2}$' -and ($keep -notcontains $_.Name.ToLowerInvariant()) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Extension -in '.pdb','.xml' } | Remove-Item -Force -ErrorAction SilentlyContinue }&quot;" />
   </Target>
 </Project>

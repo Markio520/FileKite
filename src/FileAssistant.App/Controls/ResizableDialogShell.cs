@@ -1,6 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+using FileAssistant.Infrastructure.Windows;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -24,20 +24,8 @@ public sealed class WindowResizeGrip : UserControl
     private readonly Microsoft.UI.Xaml.Shapes.Path glyph;
     private bool dragging;
     private uint activePointerId;
-    private PointInt32 startCursor;
+    private int startCursorX, startCursorY;
     private Windows.Graphics.SizeInt32 startWindowSize;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PointInt32 { public int X, Y; }
-
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 lpPoint);
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
-
-    private const uint SwpNoMove = 0x0002;
-    private const uint SwpNoZOrder = 0x0004;
-    private const uint SwpNoActivate = 0x0010;
 
     public WindowResizeGrip()
     {
@@ -103,7 +91,7 @@ public sealed class WindowResizeGrip : UserControl
     {
         if (App.Window?.AppWindow is not { } appWin) return;
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        if (!GetCursorPos(out startCursor)) return;
+        if (!NativeWindowChrome.TryGetCursorPoint(out startCursorX, out startCursorY)) return;
         dragging = true;
         activePointerId = e.Pointer.PointerId;
         startWindowSize = appWin.Size;
@@ -116,14 +104,14 @@ public sealed class WindowResizeGrip : UserControl
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (!dragging || e.Pointer.PointerId != activePointerId || App.Window is null) return;
-        if (!GetCursorPos(out var cur)) return;
+        if (!NativeWindowChrome.TryGetCursorPoint(out var curX, out var curY)) return;
         var hwnd = App.WindowHandle;
-        var scale = Math.Max(1.0, GetDpiForWindow(hwnd) / 96.0);
+        var scale = NativeWindowChrome.GetScaleForWindow(hwnd);
         var minW = (int)Math.Round(520 * scale);
         var minH = (int)Math.Round(390 * scale);
-        var nextW = Math.Max(minW, startWindowSize.Width + (cur.X - startCursor.X));
-        var nextH = Math.Max(minH, startWindowSize.Height + (cur.Y - startCursor.Y));
-        SetWindowPos(hwnd, 0, 0, 0, nextW, nextH, SwpNoMove | SwpNoZOrder | SwpNoActivate);
+        var nextW = Math.Max(minW, startWindowSize.Width + (curX - startCursorX));
+        var nextH = Math.Max(minH, startWindowSize.Height + (curY - startCursorY));
+        NativeWindowChrome.ResizeNoActivate(hwnd, nextW, nextH);
         e.Handled = true;
     }
 
@@ -180,6 +168,36 @@ public static class ResizableDialogShell
 
     internal static Brush ResolveBrush(ElementTheme theme, string key) =>
         Resources.WorkspaceMaterials.ThemeBrush(theme, key);
+
+    /// <summary>
+    /// Creates a zero-chrome frameless <see cref="ContentDialog"/> with standard padding/separator overrides.
+    /// </summary>
+    internal static ContentDialog CreateFramelessDialog(
+        XamlRoot xamlRoot,
+        ElementTheme theme,
+        UIElement content,
+        double cornerRadius = 14,
+        double minWidth = 360)
+    {
+        var dialog = new ContentDialog
+        {
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+            XamlRoot = xamlRoot,
+            RequestedTheme = theme,
+            Background = ResolveBrush(theme, "WorkspaceDialogBrush"),
+            Foreground = ResolveBrush(theme, "WorkspaceTextBrush"),
+            BorderBrush = ResolveBrush(theme, "WorkspaceBorderBrush"),
+            CornerRadius = new CornerRadius(cornerRadius),
+            Content = content
+        };
+        dialog.Resources["ContentDialogMinWidth"] = minWidth;
+        dialog.Resources["ContentDialogMinHeight"] = 0d;
+        dialog.Resources["ContentDialogPadding"] = new Thickness(0);
+        dialog.Resources["ContentDialogTitleMargin"] = new Thickness(0);
+        dialog.Resources["ContentDialogSeparatorThickness"] = new Thickness(0);
+        dialog.Resources["ContentDialogTopOverlay"] = new SolidColorBrush(Colors.Transparent);
+        return dialog;
+    }
 
     internal static Microsoft.UI.Xaml.Shapes.Path CreateGripGlyph()
     {

@@ -17,7 +17,7 @@ public sealed partial class SettingsDialog
         new(Color.FromArgb(alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     private TextBlock Label(string value, string style = "SettingLabel") => new() { Text = value, Style = LocalStyle(style) };
-    private static FontIcon Icon(string glyph, double size = 17) => new() { Glyph = glyph, FontSize = size };
+    private static FontIcon Icon(string glyph, double size = 16) => new() { Glyph = glyph, FontSize = size };
     private static StackPanel Horizontal(double gap, params UIElement[] elements)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = gap, VerticalAlignment = VerticalAlignment.Center };
@@ -38,17 +38,84 @@ public sealed partial class SettingsDialog
         ToolTipService.SetToolTip(control, name);
     }
 
-    private FrameworkElement Texts(string title, string? description = null, string? glyph = null)
+    private Border IconBadge(string glyph, double boxSize = 32, double iconSize = 15, Color? tintColor = null)
+    {
+        var icon = Icon(glyph, iconSize);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        if (tintColor is { } c)
+        {
+            bool light = ActualTheme == ElementTheme.Light;
+            icon.Foreground = new SolidColorBrush(c);
+            return new Border
+            {
+                Width = boxSize,
+                Height = boxSize,
+                CornerRadius = new(boxSize >= 36 ? 9 : 8),
+                BorderThickness = new(1),
+                Background = new SolidColorBrush(Color.FromArgb((byte)(light ? 24 : 36), c.R, c.G, c.B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb((byte)(light ? 52 : 70), c.R, c.G, c.B)),
+                VerticalAlignment = VerticalAlignment.Center,
+                UseLayoutRounding = true,
+                Child = icon
+            };
+        }
+        icon.Style = LocalStyle("SettingEngineIconGlyph");
+        return new Border
+        {
+            Width = boxSize,
+            Height = boxSize,
+            CornerRadius = new(boxSize >= 36 ? 9 : 8),
+            BorderThickness = new(1),
+            Style = LocalStyle("SettingIconBadge"),
+            VerticalAlignment = VerticalAlignment.Center,
+            UseLayoutRounding = true,
+            Child = icon
+        };
+    }
+
+    private Color ThemeBrushColor(string resourceKey, Color fallback)
+    {
+        string themeKey = ActualTheme == ElementTheme.Dark ? "Dark" : "Light";
+        if (TryFindThemeBrush(Application.Current.Resources, themeKey, resourceKey, out var themedColor))
+            return themedColor;
+        if (Application.Current.Resources.TryGetValue(resourceKey, out var value) && value is SolidColorBrush brush)
+            return brush.Color;
+        return fallback;
+    }
+
+    private static bool TryFindThemeBrush(ResourceDictionary dict, string themeKey, string resourceKey, out Color color)
+    {
+        if (dict.ThemeDictionaries.TryGetValue(themeKey, out var themeObj) && themeObj is ResourceDictionary themeDict &&
+            themeDict.TryGetValue(resourceKey, out var val) && val is SolidColorBrush b)
+        {
+            color = b.Color;
+            return true;
+        }
+        for (int i = dict.MergedDictionaries.Count - 1; i >= 0; i--)
+        {
+            if (TryFindThemeBrush(dict.MergedDictionaries[i], themeKey, resourceKey, out color))
+                return true;
+        }
+        color = default;
+        return false;
+    }
+
+    private Border TintedIconBadge(string glyph, string brushKey, double boxSize = 32, double iconSize = 15) =>
+        IconBadge(glyph, boxSize, iconSize, ThemeBrushColor(brushKey, Color.FromArgb(255, 0x28, 0x70, 0x46)));
+
+    private FrameworkElement Texts(string title, string? description = null, string? glyph = null, Color? badgeTint = null)
     {
         var stack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(Label(title));
         if (!string.IsNullOrEmpty(description)) stack.Children.Add(Label(description, "SettingCaption"));
         if (glyph is null) return stack;
-        return Leading(Icon(glyph), stack);
+        return Leading(IconBadge(glyph, 32, 14.5, badgeTint), stack);
     }
+
     private static Grid Leading(FrameworkElement leading, FrameworkElement inner)
     {
-        var grid = new Grid { ColumnSpacing = 13, VerticalAlignment = VerticalAlignment.Center };
+        var grid = new Grid { ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center };
         grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         grid.Children.Add(leading);
@@ -66,12 +133,110 @@ public sealed partial class SettingsDialog
         return panel;
     }
 
-    private Border Card(FrameworkElement content, double minHeight = 48) =>
+    private Border Card(FrameworkElement content, double minHeight = 52) =>
         new() { Style = LocalStyle("SettingCard"), Child = content, MinHeight = minHeight };
+
+    private Border Hairline(Thickness margin, double opacity = 0.65) =>
+        new() { Height = 1, Margin = margin, Opacity = opacity, Style = LocalStyle("SettingRule") };
+
+    private sealed class BentoGroupBuilder
+    {
+        private readonly SettingsDialog owner;
+        private readonly StackPanel stack = new();
+        private bool hasRows;
+
+        internal BentoGroupBuilder(SettingsDialog owner) => this.owner = owner;
+
+        internal (Border Row, Border? Divider) AddCustom(FrameworkElement content, double minHeight = 52, Thickness? padding = null, double dividerLeft = 60, Style? rowStyle = null)
+        {
+            Border? divider = null;
+            if (hasRows)
+            {
+                divider = owner.Hairline(new(dividerLeft, 0, dividerLeft == 0 ? 0 : 16, 0));
+                stack.Children.Add(divider);
+            }
+            hasRows = true;
+            var row = new Border
+            {
+                Padding = padding ?? new(16, 11, 16, 11),
+                MinHeight = minHeight,
+                Child = content
+            };
+            if (rowStyle is not null) row.Style = rowStyle;
+            stack.Children.Add(row);
+            return (row, divider);
+        }
+
+        internal Border AddSubheader(string title, string? rightBadge = null)
+        {
+            if (hasRows)
+                stack.Children.Add(owner.Hairline(new(0)));
+            var left = owner.Label(title, "SettingCaption");
+            left.FontSize = 11.5;
+            left.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            FrameworkElement child = left;
+            if (!string.IsNullOrEmpty(rightBadge))
+            {
+                var right = owner.Label(rightBadge, "SettingCaption");
+                right.FontSize = 11;
+                right.HorizontalAlignment = HorizontalAlignment.Right;
+                var grid = new Grid();
+                grid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+                Place(grid, left, 0);
+                Place(grid, right, 1);
+                child = grid;
+            }
+            var bar = new Border
+            {
+                Style = owner.LocalStyle("SettingSubheaderBar"),
+                BorderThickness = new(0, 0, 0, 1),
+                Child = child
+            };
+            stack.Children.Add(bar);
+            hasRows = false; // Subheader already renders its own bottom hairline
+            return bar;
+        }
+
+        internal Border? AddInlineElement(FrameworkElement element, double dividerLeft = 0)
+        {
+            Border? divider = null;
+            if (hasRows)
+            {
+                divider = owner.Hairline(new(dividerLeft, 0, dividerLeft == 0 ? 0 : 16, 0));
+                stack.Children.Add(divider);
+            }
+            hasRows = true;
+            stack.Children.Add(element);
+            return divider;
+        }
+
+        internal (Border Row, Border? Divider) Row(string title, FrameworkElement? control = null, string? desc = null, string? glyph = null, double minInline = 383, Color? badgeTint = null, string? badgeBrushKey = null) =>
+            AddCustom(Pair(owner.Texts(title, desc, glyph, badgeTint ?? (badgeBrushKey is not null ? owner.ThemeBrushColor(badgeBrushKey, Color.FromArgb(255, 0x2E, 0x7D, 0x63)) : null)), control, minInline), desc is null ? 50 : 58, dividerLeft: glyph is null ? 16 : 60);
+
+        internal (Border Row, Border? Divider) SwitchRow(string title, Func<AppSettings, bool> get, Func<AppSettings, bool, AppSettings> set,
+            string? desc = null, string? glyph = null, Color? badgeTint = null, string? badgeBrushKey = null) =>
+            Row(title, owner.Switch(title, get, set), desc, glyph, 210, badgeTint, badgeBrushKey);
+
+        internal (Border Row, Border? Divider) ChoiceRow<TValue>(string title, Func<AppSettings, TValue> get, Func<AppSettings, TValue, AppSettings> set,
+            (TValue Value, string Label)[] options, string? desc = null, string? glyph = null, Color? badgeTint = null, string? badgeBrushKey = null) =>
+            Row(title, owner.Select(title, get, v => owner.Save(s => set(s, v)), options), desc, glyph, badgeTint: badgeTint, badgeBrushKey: badgeBrushKey);
+
+        internal Border Build() => new() { Style = owner.LocalStyle("SettingGroupCard"), Child = stack };
+    }
+
+    private Border BentoGroup(Action<BentoGroupBuilder> build)
+    {
+        var builder = new BentoGroupBuilder(this);
+        build(builder);
+        return builder.Build();
+    }
+
     private void Row(StackPanel group, string title, FrameworkElement? control = null, string? desc = null, string? glyph = null, double minInline = 383)
     {
-        group.Children.Add(Card(Pair(Texts(title, desc, glyph), control, minInline), desc is null ? 48 : 56));
+        group.Children.Add(Card(Pair(Texts(title, desc, glyph), control, minInline), desc is null ? 50 : 58));
     }
+
     private Button ActionButton(string label, Func<Task> action, bool danger = false, Func<bool>? canExecute = null)
     {
         var button = new Button { Content = label, Style = LocalStyle(danger ? "SettingDangerButton" : "SettingButton") };
@@ -86,6 +251,7 @@ public sealed partial class SettingsDialog
         };
         return button;
     }
+
     private ToggleSwitch Switch(string title, Func<AppSettings, bool> get, Func<AppSettings, bool, AppSettings> set)
     {
         var item = new ToggleSwitch
@@ -103,6 +269,7 @@ public sealed partial class SettingsDialog
         };
         return item;
     }
+
     private void SwitchRow(StackPanel cards, string title, Func<AppSettings, bool> get, Func<AppSettings, bool, AppSettings> set,
         string? desc = null, string? glyph = null) =>
         Row(cards, title, Switch(title, get, set), desc, glyph, 210);
@@ -127,6 +294,7 @@ public sealed partial class SettingsDialog
         };
         return control;
     }
+
     private void ChoiceRow<TValue>(StackPanel cards, string title, Func<AppSettings, TValue> get, Func<AppSettings, TValue, AppSettings> set,
         (TValue Value, string Label)[] options, string? desc = null, string? glyph = null) =>
         Row(cards, title, Select(title, get, v => Save(s => set(s, v)), options), desc, glyph);
@@ -157,15 +325,41 @@ public sealed partial class SettingsDialog
         }
         return new Border
         {
-            Style = LocalStyle("SettingInset"), CornerRadius = new(7), Padding = new(3), BorderThickness = new(1), Child = group
+            Style = LocalStyle("SettingInset"), CornerRadius = new(9), Padding = new(3), BorderThickness = new(1), Child = group
         };
     }
 
-    private Expander Disclosure(string title, FrameworkElement header, FrameworkElement contents, bool expanded)
+    private Expander Disclosure(string title, FrameworkElement header, FrameworkElement contents, bool expanded, bool inline = false, bool flushContent = false)
     {
-        var headerHost = new Border { Padding = new(0, 4, 4, 4), HorizontalAlignment = HorizontalAlignment.Stretch, Child = header };
-        var contentHost = new Border { Padding = new(0, 2, 0, 2), HorizontalAlignment = HorizontalAlignment.Stretch, Child = contents };
-        var panel = new Expander { Style = LocalStyle("SettingExpander"), Header = headerHost, Content = contentHost, IsExpanded = expanded };
+        var headerHost = new Border { Padding = new(0, 2, 0, 2), HorizontalAlignment = HorizontalAlignment.Stretch, Child = header };
+        FrameworkElement body = contents;
+        if (flushContent)
+        {
+            var flushStack = new StackPanel();
+            flushStack.Children.Add(Hairline(new(0)));
+            flushStack.Children.Add(contents);
+            body = flushStack;
+        }
+        var contentHost = new Border { Padding = flushContent ? new(0) : new(0, 2, 0, 2), HorizontalAlignment = HorizontalAlignment.Stretch, Child = body };
+        var panel = new Expander
+        {
+            Style = LocalStyle(inline ? "SettingInlineExpander" : "SettingExpander"),
+            Header = headerHost,
+            Content = contentHost,
+            IsExpanded = expanded
+        };
+        if (inline)
+        {
+            panel.Resources["ExpanderHeaderBorderThickness"] = new Thickness(0);
+            panel.Resources["ExpanderContentBorderThickness"] = new Thickness(0);
+            panel.Resources["ExpanderHeaderBackground"] = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+            panel.Resources["ExpanderContentBackground"] = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+        }
+        if (flushContent)
+        {
+            panel.Padding = new Thickness(0);
+            panel.Resources["ExpanderContentPadding"] = new Thickness(0);
+        }
         AutomationProperties.SetName(panel, title);
         return panel;
     }
@@ -241,8 +435,6 @@ internal sealed partial class SettingsFlowPanel : Panel
     private Size Layout(double width, bool arrange)
     {
         var scale = XamlRoot?.RasterizationScale ?? 1;
-        // Plan the same pixel-aligned gaps WinUI will actually arrange. Several
-        // fractional gaps can otherwise push the last chip beyond the card edge.
         var gap = UseLayoutRounding ? Math.Round(Gap * scale, MidpointRounding.AwayFromZero) / scale : Gap;
         if (UseLayoutRounding && double.IsFinite(width)) width = Math.Floor(width * scale + .0001) / scale;
         var tolerance = UseLayoutRounding ? .49 / scale : .5;

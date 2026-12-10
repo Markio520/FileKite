@@ -1,13 +1,17 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Xaml;
 
 namespace FileAssistant.App.Features.FileInput;
 
 public partial class FileInputColumnWidths : ObservableObject
 {
     private bool resized;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(MinimumTableWidth))] public partial double Name { get; set; } = 300;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(MinimumTableWidth))] public partial double Type { get; set; } = 100;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(MinimumTableWidth))] public partial double Size { get; set; } = 80;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(MinimumTableWidth), nameof(NameGridLength))] public partial double Name { get; set; } = 300;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(MinimumTableWidth), nameof(TypeGridLength))] public partial double Type { get; set; } = 100;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(MinimumTableWidth), nameof(SizeGridLength))] public partial double Size { get; set; } = 80;
+    public GridLength NameGridLength => new(Name);
+    public GridLength TypeGridLength => new(Type);
+    public GridLength SizeGridLength => new(Size);
     // Cell spacing, insets and vertical scrollbar.
     public double MinimumTableWidth => Name + Type + Size + 76;
 

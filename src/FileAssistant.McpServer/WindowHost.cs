@@ -6,7 +6,7 @@ namespace FileAssistant.McpServer;
 internal interface IWorkbenchWindow : IDisposable
 {
     bool IsOpen { get; }
-    Task ShowAsync(object initial, CancellationToken token = default);
+    Task ShowAsync(object initial, Action opening, CancellationToken token = default);
 }
 
 internal sealed class WindowHost(Func<string, JsonElement, CancellationToken, Task<object>> callTool,
@@ -22,7 +22,7 @@ internal sealed class WindowHost(Func<string, JsonElement, CancellationToken, Ta
     });
     public bool IsOpen { get { lock (gate) return current != null; } }
 
-    public async Task ShowAsync(object initial, CancellationToken token = default)
+    public async Task ShowAsync(object initial, Action opening, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
         var data = JsonSerializer.SerializeToElement(initial, McpSession.Json);
@@ -31,11 +31,12 @@ internal sealed class WindowHost(Func<string, JsonElement, CancellationToken, Ta
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             _ = ControllerLoaded.Value;
+            opening();
             if (current == null)
             {
                 window = new WindowShell(profile ?? FileAssistant.Core.AppProfile.Directory, Dispatch, Finished);
-                current = window;
                 window.Start(data);
+                current = window;
             }
             else { window = current; window.Refresh(data); }
         }
@@ -59,8 +60,8 @@ internal sealed class WindowHost(Func<string, JsonElement, CancellationToken, Ta
         {
             if (current != window) return;
             current = null;
+            closed();
         }
-        closed();
     }
 
     public void Dispose()

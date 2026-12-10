@@ -19,18 +19,17 @@ public sealed partial class IndexStore
         if (CheckVersion(db, tx) >= 3)
         {
             using var writer = new CompactNameWriter(db, tx, live, token);
-            using var command = OrderedNameKeys(db, tx, live, freshLive);
+            if (live)
+            {
+                StreamLiveNamePages(db, tx, writer, token);
+                writer.Finish();
+                return;
+            }
+            using var command = OrderedNameKeys(db, tx, live: false, freshLive: false);
             using var entries = command.ExecuteReader();
-            var folded = new ArrayBufferWriter<byte>();
             while (entries.Read())
             {
                 var name = SQLitePCL.raw.sqlite3_column_blob(entries.Handle, 1);
-                if (freshLive)
-                {
-                    folded.ResetWrittenCount();
-                    AppendUpperName(folded, name);
-                    name = folded.WrittenSpan;
-                }
                 writer.Add(entries.GetInt32(0), name);
             }
             writer.Finish();
@@ -72,6 +71,156 @@ public sealed partial class IndexStore
             insert.ExecuteNonQuery();
             utf8.ResetWrittenCount();
             count = 0;
+        }
+    }
+
+    private static void StreamLiveNamePages(SqliteConnection db, SqliteTransaction tx, CompactNameWriter writer, CancellationToken token)
+    {
+        // Stream directly in live_name_order index order (zero SQLite external sorter).
+        // Only tie groups sharing an equal WINORD filename resolve live_dirs.prefix to break ties.
+        using var command = Command(db, tx, """
+            SELECT e.id,CAST(e.name AS BLOB),e.parent FROM entries e INDEXED BY live_name_order
+            ORDER BY e.name COLLATE WINORD
+            """);
+        using var entries = command.ExecuteReader();
+        var folded = new ArrayBufferWriter<byte>(256);
+        var prevName = new ArrayBufferWriter<byte>(256);
+        int prevId = -1, prevParent = -1;
+        const int maxInMemoryTies = 512;
+        List<(int Id, byte[] Name, byte[] FullPath)>? ties = null;
+        Dictionary<int, byte[]>? dirPrefixes = null;
+        int prefixBytes = 0;
+        bool tiesWritten = false;
+        SqliteCommand? prefixCmd = null;
+        SqliteCommand? tiedNames = null;
+
+        void Emit(int id, ReadOnlySpan<byte> rawName)
+        {
+            folded.ResetWrittenCount();
+            AppendUpperName(folded, rawName);
+            writer.Add(id, folded.WrittenSpan);
+        }
+
+        byte[] GetPrefix(int parent)
+        {
+            dirPrefixes ??= [];
+            if (dirPrefixes.TryGetValue(parent, out var cached)) return cached;
+            if (prefixCmd is null)
+            {
+                prefixCmd = db.CreateCommand();
+                prefixCmd.Transaction = tx;
+                prefixCmd.CommandText = "SELECT CAST(prefix AS BLOB) FROM live_dirs WHERE id=$id";
+                prefixCmd.Parameters.Add("$id", SqliteType.Integer);
+                prefixCmd.Prepare();
+            }
+            prefixCmd.Parameters[0].Value = parent;
+            var resolved = prefixCmd.ExecuteScalar() as byte[] ?? [];
+            if (dirPrefixes.Count >= 8192 || prefixBytes + resolved.Length > 2 * 1024 * 1024)
+            {
+                dirPrefixes.Clear();
+                prefixBytes = 0;
+            }
+            dirPrefixes[parent] = resolved;
+            prefixBytes += resolved.Length;
+            return resolved;
+        }
+
+        static byte[] JoinUtf8(byte[] prefix, ReadOnlySpan<byte> name)
+        {
+            var full = new byte[prefix.Length + name.Length];
+            prefix.CopyTo(full, 0);
+            name.CopyTo(full.AsSpan(prefix.Length));
+            return full;
+        }
+
+        void FlushTies()
+        {
+            ties!.Sort(static (a, b) =>
+            {
+                int c = CompareNames(a.FullPath, b.FullPath);
+                if (c != 0) return c;
+                c = a.FullPath.AsSpan().SequenceCompareTo(b.FullPath);
+                return c != 0 ? c : a.Id.CompareTo(b.Id);
+            });
+            foreach (var item in ties)
+                Emit(item.Id, item.Name);
+            ties.Clear();
+        }
+
+        void WriteLargeTieGroup()
+        {
+            tiedNames ??= Command(db, tx, """
+                SELECT e.id,CAST(e.name AS BLOB) FROM entries e INDEXED BY live_name_order
+                JOIN live_dirs d ON d.id=e.parent
+                WHERE e.name=CAST($p0 AS TEXT) COLLATE WINORD AND e.id>0
+                ORDER BY (d.prefix||e.name) COLLATE WINORD,(d.prefix||e.name) COLLATE BINARY,e.id
+                """, Array.Empty<byte>());
+            tiedNames.Parameters[0].Value = prevName.WrittenSpan.ToArray();
+            using var rows = tiedNames.ExecuteReader();
+            while (rows.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                Emit(rows.GetInt32(0), SQLitePCL.raw.sqlite3_column_blob(rows.Handle, 1));
+            }
+        }
+
+        try
+        {
+            while (entries.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                int id = entries.GetInt32(0);
+                if (id <= 0) continue;
+                var name = SQLitePCL.raw.sqlite3_column_blob(entries.Handle, 1);
+                int parent = entries.GetInt32(2);
+                if (prevId < 0)
+                {
+                    prevId = id;
+                    prevParent = parent;
+                    prevName.Write(name);
+                    continue;
+                }
+                if (CompareNames(prevName.WrittenSpan, name) == 0)
+                {
+                    if (tiesWritten) continue;
+                    ties ??= [];
+                    if (ties.Count == maxInMemoryTies)
+                    {
+                        // Bound memory for repeated names such as desktop.ini across an entire volume.
+                        ties.Clear();
+                        WriteLargeTieGroup();
+                        tiesWritten = true;
+                        continue;
+                    }
+                    if (ties.Count == 0)
+                    {
+                        var firstBytes = prevName.WrittenSpan.ToArray();
+                        ties.Add((prevId, firstBytes, JoinUtf8(GetPrefix(prevParent), firstBytes)));
+                    }
+                    var nextBytes = name.ToArray();
+                    ties.Add((id, nextBytes, JoinUtf8(GetPrefix(parent), nextBytes)));
+                }
+                else
+                {
+                    if (ties is { Count: > 0 }) FlushTies();
+                    else if (!tiesWritten) Emit(prevId, prevName.WrittenSpan);
+                    tiesWritten = false;
+                    prevId = id;
+                    prevParent = parent;
+                    prevName.ResetWrittenCount();
+                    prevName.Write(name);
+                }
+            }
+            if (prevId >= 0)
+            {
+                if (ties is { Count: > 0 }) FlushTies();
+                else if (!tiesWritten) Emit(prevId, prevName.WrittenSpan);
+            }
+        }
+        finally
+        {
+            prefixCmd?.Dispose();
+            tiedNames?.Dispose();
         }
     }
 
@@ -260,7 +409,7 @@ public sealed partial class IndexStore
         if (take == 0 || offset >= total) return ([], total);
 
         const string fields = "d.prefix||e.name,e.attrs,e.logical,e.modified";
-        var serialized = JsonSerializer.Serialize(ids);
+        var serialized = JsonSerializer.Serialize(ids, FileAssistant.Core.Settings.SpaceDataJsonContext.Default.IReadOnlyListInt32);
         using var query = deltaCount == 0
             ? Command(db, tx, "SELECT " + fields + """
                   FROM json_each($p0) i CROSS JOIN entries e ON e.id=i.value

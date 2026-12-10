@@ -25,20 +25,18 @@ internal static class RegistryCleanup
             try
             {
                 if (string.IsNullOrWhiteSpace(item.SoftwareId) || !Enum.IsDefined(item.Kind)) throw new IOException("残留清单无效。");
-                if (Fingerprint(item.Kind, item.Path, item.ValueName, token) != item.Fingerprint)
-                    throw new IOException("此残留已变化，请重新扫描后核对。");
                 if (item.Kind is ResidueKind.File or ResidueKind.Directory)
                 {
-                    var root = FileCleanupEngine.Inspect(item.Path, token);
-                    if (Hash(root) != item.Fingerprint) throw new IOException("此目录已变化，请重新扫描。");
+                    var checkedPath = CleanupPathPolicy.Check(item.Path);
+                    var root = FileCleanupEngine.Inspect(checkedPath, token);
+                    if (Hash(root) != item.Fingerprint) throw new IOException("此残留已变化，请重新扫描后核对。");
                     results.AddRange(new FileCleanupEngine().Run(new([root], [], DateTimeOffset.UtcNow), method, null, token).Select(result => result with { ItemId = item.Id }));
                     continue;
                 }
-                var state = ReadRegistry(item.Path, item.ValueName, item.Kind == ResidueKind.RegistryValue);
+                var state = ReadRegistry(item.Path, item.Kind == ResidueKind.RegistryValue ? item.ValueName : null, item.Kind == ResidueKind.RegistryValue);
                 if (Hash(state) != item.Fingerprint) throw new IOException("注册项已变化，未清理。");
                 var backupFile = backupRegistry ? SaveBackup(state, token, backupDirectory) : null;
                 token.ThrowIfCancellationRequested();
-                if (Fingerprint(item.Kind, item.Path, item.ValueName, token) != item.Fingerprint) throw new IOException("执行前注册项发生变化，未清理。");
                 var (hive, subkey) = Parse(item.Path);
                 using var rootKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
                 if (item.Kind == ResidueKind.RegistryValue)

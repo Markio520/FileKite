@@ -13,7 +13,7 @@ internal sealed class SpaceDirectoryReader
 {
     private const int FileIdExtdDirectoryInfo = 19;
     private const int FirstNameByte = 88;
-    private readonly byte[] buffer = new byte[64 * 1024];
+    private readonly byte[] buffer = GC.AllocateUninitializedArray<byte>(64 * 1024, pinned: true);
     private static readonly EnumerationOptions FallbackOptions = new()
     {
         IgnoreInaccessible = false,

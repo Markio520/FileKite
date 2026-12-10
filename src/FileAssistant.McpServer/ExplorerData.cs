@@ -162,14 +162,15 @@ public sealed class ExplorerData(string profile)
 
         // Never start a recursive disk scan for an unindexed location. Only the selected
         // directory is enumerated. Missing directory aggregates stay unknown.
-        var order = Comparer<ExplorerEntry>.Create((a, b) =>
+        var order = Comparer<ListedSpaceFile>.Create((a, b) =>
         {
-            int size = Nullable.Compare(b.SizeBytes, a.SizeBytes);
-            return size != 0 ? size : StringComparer.Ordinal.Compare(a.Path, b.Path);
+            int size = ListedBytes(b).CompareTo(ListedBytes(a));
+            return size != 0 ? size : StringComparer.Ordinal.Compare(a.Name, b.Name);
         });
-        var first = new SortedSet<ExplorerEntry>(order);
-        var categoriesByKind = new Dictionary<string, IndexedSpaceCategory>(StringComparer.Ordinal);
+        var first = new SortedSet<ListedSpaceFile>(order);
+        var categoriesByKind = new Dictionary<string, (long Bytes, int Count, int Unknown)>(StringComparer.Ordinal);
         var countedFiles = new HashSet<SpaceIdentity>();
+        long keep = (long)offset + limit;
         long total = 0;
         foreach (var child in IndexEntryReader.Names(path))
         {
@@ -179,20 +180,29 @@ public sealed class ExplorerData(string profile)
             long? knownBytes = metadata.UnknownAllocation ? null : metadata.CountedBytes;
             if (knownBytes > 0 && metadata.Stamp.Identity.IsKnown && !countedFiles.Add(metadata.Stamp.Identity)) knownBytes = 0;
             categoriesByKind.TryGetValue(category, out var subtotal);
-            categoriesByKind[category] = new(category, (subtotal?.Bytes ?? 0) + (knownBytes ?? 0),
-                (subtotal?.Count ?? 0) + 1, (subtotal?.UnknownCount ?? 0) + (knownBytes == null ? 1 : 0));
+            categoriesByKind[category] = (subtotal.Bytes + (knownBytes ?? 0),
+                subtotal.Count + 1, subtotal.Unknown + (knownBytes == null ? 1 : 0));
             if (kind != null && kind != category) continue;
             total++;
-            bool folder = child.Attributes.HasFlag(FileAttributes.Directory);
-            var item = new ExplorerEntry(Path.Join(path, child.Name), child.Name, folder,
-                folder || child.Allocation < 0 ? null : child.Allocation, folder ? null : child.Length,
-                child.Modified is > 0 and <= 2650467743999999999 ? DateTimeOffset.FromFileTime(child.Modified) : null,
-                folder || child.Allocation < 0);
-            first.Add(item);
-            if (first.Count > (long)offset + limit) first.Remove(first.Max!);
+            if (first.Count == keep && order.Compare(child, first.Max) >= 0) continue;
+            first.Add(child);
+            if (first.Count > keep) first.Remove(first.Max);
         }
-        return new(path, trail, first.Skip(offset).ToArray(), null, total, offset, limit, "directory", JoinNotice(notice, indexNotice))
-        { Kind = kind, Categories = categoriesByKind.Values.OrderBy(category => category.Kind, StringComparer.Ordinal).ToArray() };
+        var visible = first.Skip(offset).Select(child =>
+        {
+            bool folder = child.Attributes.HasFlag(FileAttributes.Directory);
+            long bytes = ListedBytes(child);
+            return new ExplorerEntry(Path.Join(path, child.Name), child.Name, folder,
+                bytes < 0 ? null : bytes, folder ? null : child.Length,
+                child.Modified is > 0 and <= 2650467743999999999 ? DateTimeOffset.FromFileTime(child.Modified) : null,
+                bytes < 0);
+        }).ToArray();
+        var categories = categoriesByKind.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Select(pair => new IndexedSpaceCategory(pair.Key, pair.Value.Bytes, pair.Value.Count, pair.Value.Unknown)).ToArray();
+        return new(path, trail, visible, null, total, offset, limit, "directory", JoinNotice(notice, indexNotice))
+        { Kind = kind, Categories = categories };
+
+        static long ListedBytes(ListedSpaceFile file) => file.Attributes.HasFlag(FileAttributes.Directory) ? -1 : Math.Max(-1, file.Allocation);
     }
 
     public ExplorerPage Search(string query, string? path, string? type, int offset, int limit, CancellationToken token = default)

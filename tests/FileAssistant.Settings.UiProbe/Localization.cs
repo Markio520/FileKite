@@ -84,7 +84,7 @@ internal sealed partial class Probe
         var showMethod = qlType.GetMethod("ShowAsync", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)!;
         for (var pass = 0; pass < 2; pass++)
         {
-            var qlTask = (Task)showMethod.Invoke(null, [stagingPanel, searchFiles, 0, false, null])!;
+            var qlTask = (Task)showMethod.Invoke(null, [stagingPanel, searchFiles, 0, false, null, null])!;
             await Until(() => Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Any(p => p.Child is ContentDialog), "QuickLook dialog did not open.");
             await Task.Delay(550);
             var qlDialog = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)

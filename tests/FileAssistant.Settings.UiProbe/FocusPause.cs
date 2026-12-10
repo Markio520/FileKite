@@ -52,8 +52,18 @@ internal sealed partial class Probe
         try
         {
             string ready = Path.Join(profile, "focus-window-" + fixture.Id);
-            await Until(() => File.Exists(ready) && long.TryParse(File.ReadAllText(ready), out _), "No private focus fixture HWND.");
-            target = (nint)long.Parse(File.ReadAllText(ready));
+            await Until(() =>
+            {
+                try
+                {
+                    using var stream = File.Open(ready, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var reader = new StreamReader(stream);
+                    if (!long.TryParse(reader.ReadToEnd(), out var handle)) return false;
+                    target = (nint)handle;
+                    return true;
+                }
+                catch (IOException) { return false; }
+            }, "No private focus fixture HWND.");
             Require(GetWindowThreadProcessId(target, out var fixturePid) != 0 && fixturePid == fixture.Id, "Unexpected fixture window owner.");
             Log("Native fixture opened on private desktop.");
             await Focus(defaults with { PauseInFullscreen = false, ExcludedProcesses = [fixture.ProcessName] });
@@ -69,6 +79,7 @@ internal sealed partial class Probe
             Signal(3);
             await Until(() => shell.FocusPause == FocusPauseReason.None, "Leaving fullscreen did not restore the shell.");
             Require(!Free() && !WheelFree(), "Exiting fullscreen did not restore the registrations.");
+            Log("Leaving fullscreen restored both registrations.");
         }
         finally
         {
@@ -82,21 +93,32 @@ internal sealed partial class Probe
         void Signal(int mode) => FocusPost(target, FocusTestMessage, mode, 0);
 
         await Focus(manual);
+        Log("Opening the tray after the private foreground fixture exited.");
         SendWaveMessage(WindowHandle, 0x8000 + 61, 0, (1 << 16) | 0x007B);
         var trayField = type.GetField("trayMenu", InstancePrivate)!;
         await Until(() => trayField.GetValue(this) is TrayMenuWindow w && w.AppWindow.IsVisible, "Tray menu did not open.");
         var tray = (TrayMenuWindow)trayField.GetValue(this)!;
-        Require(((TextBlock)((FrameworkElement)tray.Content).FindName("IndexStatus")).Text == "免打扰", "Tray menu lost the active focus status.");
-        typeof(TrayMenuWindow).GetMethod("HideMenu", InstancePrivate)!.Invoke(tray, null);
-        Window.AppWindow.Show(); Window.Activate();
-        var opening = workspace.OpenSettingsAsync(initialPage: "shortcuts");
-        var dialog = await Opened(workspace, opening);
+        var trayRoot = (FrameworkElement)tray.Content;
+        await Until(() => trayRoot.IsLoaded, "Tray contents did not load.");
+        await Settle(trayRoot);
+        Log("Tray menu opened during manual pause.");
+        Require(((TextBlock)trayRoot.FindName("IndexStatus")).Text == "免打扰", "Tray menu lost the active focus status.");
+        Log("Invoking the actual tray settings action.");
+        InvokeButton((Button)trayRoot.FindName("SettingsAction"));
+        Log("Tray settings action returned.");
+        await Until(() => SettingsDialog.IsOpen, "The paused tray did not open settings.");
+        Require(trayField.GetValue(this) is null, "Settings opened before the hidden tray was retired.");
+        Log("Settings dialog opened from the tray.");
+        var dialog = (SettingsDialog)typeof(WorkspacePage).GetField("settingsDialog", InstancePrivate)!.GetValue(workspace)!;
+        await Navigate(dialog, "shortcuts");
+        Log("Shortcut settings page opened.");
         var disclosure = WithId<Expander>(dialog, "Settings.Focus.Exclusions");
         Require(!disclosure.IsExpanded, "The process exclusion list should open collapsed.");
         disclosure.IsExpanded = true;
         var pause = WithId<Button>(dialog, "Settings.Focus.Manual");
         InvokeButton(pause);
         await Until(() => !shell.HotkeysSuspended, "Settings resume action did not clear the manual pause.");
+        Log("Settings resume restored hotkeys.");
         foreach (var mode in new[] { AppearanceMode.Light, AppearanceMode.Dark })
         {
             await Preferences.UpdateAsync(s => s with { Mode = mode, Palette = mode == AppearanceMode.Light ? "sand" : "charcoal" });
@@ -104,11 +126,14 @@ internal sealed partial class Probe
         }
         foreach (var (language, caption) in new[] { (InterfaceLanguage.TraditionalChinese, "暫停快速鍵"), (InterfaceLanguage.English, "Pause hotkeys") })
         {
+            Log($"Switching the settings language to {language} with the tray hidden.");
             await Preferences.UpdateAsync(s => s with { Language = language });
             await Settle(dialog);
             Require(Equals(WithId<Button>(dialog, "Settings.Focus.Manual").Content, caption), $"Missing {language} focus control.");
         }
-        dialog.Hide(); await opening;
+        dialog.Hide();
+        await Until(() => !SettingsDialog.IsOpen, "The focus settings dialog did not close.");
+        Log("Settings finished switching languages and closed.");
         var launcher = Path.Join(profile, "wheel action.cmd");
         var receipt = Path.Join(profile, "wheel-action-run.txt");
         File.WriteAllText(launcher, "@echo ran>>\"%~dp0wheel-action-run.txt\"\r\n");

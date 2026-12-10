@@ -71,21 +71,6 @@ public static class OutlineTemplateStore
         catch (DirectoryNotFoundException) { return DefaultTemplates().ToList(); }
     }
 
-    public static void Save(IReadOnlyList<OutlineTemplate> templates, string? customPath = null)
-    {
-        var path = Path.GetFullPath(customPath ?? StorePath);
-        var directory = Path.GetDirectoryName(path)!;
-        Directory.CreateDirectory(directory);
-        var temporary = Path.Combine(directory, $".outline-templates-{Guid.NewGuid():N}.tmp");
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(stream, templates, JsonOptions);
-                stream.Flush(flushToDisk: true);
-            }
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally { File.Delete(temporary); }
-    }
+    public static void Save(IReadOnlyList<OutlineTemplate> templates, string? customPath = null) =>
+        FileAssistant.Infrastructure.Persistence.AtomicFile.WriteJson(customPath ?? StorePath, templates, JsonOptions, durable: true);
 }

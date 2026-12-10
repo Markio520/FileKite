@@ -51,6 +51,61 @@ public static partial class NamingRulesEngine
         }
         return path;
     }
+
+    public static Func<string, string> CreatePathMapper(IReadOnlyList<PathChange> changes)
+    {
+        if (changes.Count == 0) return static path => path;
+        if (changes.Count < 32 || changes.Any(change => change.IsDirectory && (change.Before.EndsWith('\\') || change.Before.EndsWith('/'))))
+            return path => MapPath(path, changes);
+
+        int end = changes.Count;
+        var first = new Dictionary<string, int>(end, StringComparer.OrdinalIgnoreCase);
+        var next = new int[end];
+        bool directories = false;
+        for (int i = end - 1; i >= 0; i--)
+        {
+            var change = changes[i];
+            next[i] = first.GetValueOrDefault(change.Before, end);
+            first[change.Before] = i;
+            directories |= change.IsDirectory;
+        }
+        var lookup = first.GetAlternateLookup<ReadOnlySpan<char>>();
+        return Map;
+
+        string Map(string path)
+        {
+            int previous = -1;
+            while (true)
+            {
+                int match = Find(path, previous, directoryOnly: false);
+                int prefixLength = path.Length;
+                if (directories)
+                {
+                    var prefix = path.AsSpan();
+                    int separator;
+                    while ((separator = prefix.LastIndexOf(Path.DirectorySeparatorChar)) > 0)
+                    {
+                        prefix = prefix[..separator];
+                        int candidate = Find(prefix, previous, directoryOnly: true);
+                        if (candidate >= match) continue;
+                        match = candidate;
+                        prefixLength = separator;
+                    }
+                }
+                if (match == end) return path;
+                var after = changes[match].After;
+                path = prefixLength == path.Length ? after : string.Concat(after.AsSpan().TrimEnd("\\/"), path.AsSpan(prefixLength));
+                previous = match;
+            }
+        }
+
+        int Find(ReadOnlySpan<char> path, int previous, bool directoryOnly)
+        {
+            if (!lookup.TryGetValue(path, out int index)) return end;
+            while (index < end && (index <= previous || directoryOnly && !changes[index].IsDirectory)) index = next[index];
+            return index;
+        }
+    }
     [GeneratedRegex("^(COM|LPT)[1-9]$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)] private static partial Regex DeviceName();
     [GeneratedRegex(@"\{[^{}]*\}")] private static partial Regex Token();
 }

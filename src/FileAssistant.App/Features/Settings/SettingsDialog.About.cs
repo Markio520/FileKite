@@ -17,12 +17,26 @@ public sealed partial class SettingsDialog
         {
             var name = Label(InterfaceText.Brand, "SettingHeading");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(name, "Settings.About.Brand");
-            name.FontSize = 17;
+            name.FontSize = 18;
             var metadata = Label(string.Format(T("版本 {0} · Windows {1} · 作者 Markio", "Version {0} · Windows {1} · Author Markio"),
                 SettingsOperations.AppVersion, RuntimeInformation.ProcessArchitecture), "SettingCaption");
+            metadata.FontSize = 11.5;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(metadata, "Settings.About.Metadata");
-            var titles = new StackPanel { Spacing = 3 };
-            titles.Children.Add(name); titles.Children.Add(metadata);
+            var versionPill = new Border
+            {
+                Style = LocalStyle("SettingInset"),
+                BorderThickness = new(1),
+                CornerRadius = new(9),
+                Padding = new(9, 2, 9, 2),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Child = metadata
+            };
+            var tagline = Label(T("轻巧高效的本机文件批处理、搜索与磁盘空间助手", "Lightweight local file batching, search, and disk space workbench"), "SettingCaption");
+            var titles = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            titles.Children.Add(name);
+            titles.Children.Add(versionPill);
+            titles.Children.Add(tagline);
+
             var idleCheckLabel = T("检查更新", "Check for updates");
             var checkingLabel = T("正在检查…", "Checking...");
             Button check = null!;
@@ -72,99 +86,116 @@ public sealed partial class SettingsDialog
             headerActions.Children.Add(changelogBtn);
             headerActions.Children.Add(check);
 
-            var image = new Image { Width = 46, Height = 46 };
+            var image = new Image { Width = 52, Height = 52 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(image, "Settings.About.Icon");
             Bind(s => AppIconAssets.SetImage(image, s.AppIcon));
-            var header = Card(Pair(Leading(image, titles), headerActions, 410), 84);
-            header.Padding = new(17, 13, 17, 13);
-            cards.Children.Add(header);
-            SwitchRow(cards, T("启动时自动检查更新提醒", "Check for updates at startup"), s => s.CheckUpdatesAtStartup, (s, v) => s with { CheckUpdatesAtStartup = v },
-                T("首次打开主窗口时检查 GitHub 正式版，离线时不提示", "Checks GitHub when the main window first opens. No reminder while offline."));
-            SwitchRow(cards, T("允许在应用内安装更新", "Allow in-app updates"), s => s.AllowInAppUpdates, (s, v) => s with { AllowInAppUpdates = v },
-                T("点击「立即更新」后下载并校验正式版，任务结束后重启纸鸢", "Choose Update now to download and verify a release. FileKite restarts when your tasks are finished."));
-            var silentUpdateTitle = T("检测到新版本时后台静默下载", "Download updates silently in the background");
-            var silentUpdateSwitch = Switch(silentUpdateTitle, s => s.AutoDownloadUpdates, (s, v) => s with { AutoDownloadUpdates = v });
-            Bind(s => silentUpdateSwitch.IsEnabled = s.AllowInAppUpdates);
-            Row(cards, silentUpdateTitle, silentUpdateSwitch,
-                T("发现正式版后自动在后台下载并校验，就绪后再提示一键安装并重启", "Automatically downloads and verifies new releases in the background, then prompts to install and restart."),
-                minInline: 210);
-            Button copyQqBtn = null!;
-            copyQqBtn = ActionButton(T("复制群号", "Copy group ID"), () =>
+            var iconFrame = new Border
             {
-                var data = new DataPackage(); data.SetText(SettingsOperations.OfficialQqGroup);
-                Clipboard.SetContent(data);
-                Controls.WorkspaceMotion.FlashCopied(copyQqBtn);
-                return Task.CompletedTask;
-            });
-            Row(cards, T("官方交流 QQ 群", "Official QQ Group"), copyQqBtn,
-                string.Format(T("群号：{0} · 欢迎交流使用技巧与反馈建议", "Group ID: {0} · Share feedback and tips"), SettingsOperations.OfficialQqGroup));
-            Button copySpecsBtn = null!;
-            copySpecsBtn = ActionButton(T("复制规格信息", "Copy specifications"), () =>
+                Width = 56, Height = 56, CornerRadius = new(13),
+                Style = LocalStyle("SettingWireContent"), BorderThickness = new(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = image
+            };
+            var hero = new Border
             {
-                var data = new DataPackage(); data.SetText(SettingsOperations.RuntimeDetails);
-                Clipboard.SetContent(data);
-                Controls.WorkspaceMotion.FlashCopied(copySpecsBtn);
-                return Task.CompletedTask;
-            });
-            Row(cards, T("运行环境规格", "Runtime specifications"), copySpecsBtn, SettingsOperations.RuntimeSummary);
+                Style = LocalStyle("SettingHeroAccentCard"),
+                Padding = new(18, 16, 18, 16),
+                MinHeight = 92,
+                Child = Pair(Leading(iconFrame, titles), headerActions, 420)
+            };
+            cards.Children.Add(hero);
 
-            var logDir = Path.Combine(App.ProfileDirectory, "Logs");
-            var logFile = Path.Combine(logDir, "app-errors.log");
-            var openLogsBtn = ActionButton(T("打开日志目录", "Open logs"), async () =>
+            cards.Children.Add(BentoGroup(g =>
             {
-                Directory.CreateDirectory(logDir);
-                var folder = await StorageFolder.GetFolderFromPathAsync(logDir);
-                if (!await Launcher.LaunchFolderAsync(folder))
-                    throw new IOException(T("无法打开日志目录。", "Could not open the log folder."));
-            });
-            Button copyDiagBtn = null!;
-            copyDiagBtn = ActionButton(T("复制诊断摘要", "Copy diagnostics"), () =>
+                g.SwitchRow(T("启动时自动检查更新提醒", "Check for updates at startup"), s => s.CheckUpdatesAtStartup, (s, v) => s with { CheckUpdatesAtStartup = v },
+                    T("首次打开主窗口时检查 GitHub 正式版，离线时不提示", "Checks GitHub when the main window first opens. No reminder while offline."), "\uE895");
+                g.SwitchRow(T("允许在应用内安装更新", "Allow in-app updates"), s => s.AllowInAppUpdates, (s, v) => s with { AllowInAppUpdates = v },
+                    T("点击「立即更新」后下载并校验正式版，任务结束后重启纸鸢", "Choose Update now to download and verify a release. FileKite restarts when your tasks are finished."), "\uE896");
+                var silentUpdateTitle = T("检测到新版本时后台静默下载", "Download updates silently in the background");
+                var silentUpdateSwitch = Switch(silentUpdateTitle, s => s.AutoDownloadUpdates, (s, v) => s with { AutoDownloadUpdates = v });
+                Bind(s => silentUpdateSwitch.IsEnabled = s.AllowInAppUpdates);
+                g.Row(silentUpdateTitle, silentUpdateSwitch,
+                    T("发现正式版后自动在后台下载并校验，就绪后再提示一键安装并重启", "Automatically downloads and verifies new releases in the background, then prompts to install and restart."),
+                    "\uE753", 210);
+            }));
+
+            cards.Children.Add(BentoGroup(g =>
             {
-                var summary = new System.Text.StringBuilder();
-                summary.AppendLine(SettingsOperations.RuntimeDetails);
-                summary.AppendLine($"Profile: {App.ProfileDirectory}");
-                summary.AppendLine($"WorkingSet: {Environment.WorkingSet / (1024d * 1024d):0.0} MiB");
-                summary.AppendLine($"Theme: {App.Preferences.Current.Mode} / {App.Preferences.Current.Palette}");
-                if (File.Exists(logFile))
+                Button copyQqBtn = null!;
+                copyQqBtn = ActionButton(T("复制群号", "Copy group ID"), () =>
                 {
-                    var tail = File.ReadLines(logFile).TakeLast(20).ToArray();
-                    if (tail.Length > 0)
+                    var data = new DataPackage(); data.SetText(SettingsOperations.OfficialQqGroup);
+                    Clipboard.SetContent(data);
+                    Controls.WorkspaceMotion.FlashCopied(copyQqBtn);
+                    return Task.CompletedTask;
+                });
+                g.Row(T("官方交流 QQ 群", "Official QQ Group"), copyQqBtn,
+                    string.Format(T("群号：{0} · 欢迎交流使用技巧与反馈建议", "Group ID: {0} · Share feedback and tips"), SettingsOperations.OfficialQqGroup), "\uE8BD");
+                Button copySpecsBtn = null!;
+                copySpecsBtn = ActionButton(T("复制规格信息", "Copy specifications"), () =>
+                {
+                    var data = new DataPackage(); data.SetText(SettingsOperations.RuntimeDetails);
+                    Clipboard.SetContent(data);
+                    Controls.WorkspaceMotion.FlashCopied(copySpecsBtn);
+                    return Task.CompletedTask;
+                });
+                g.Row(T("运行环境规格", "Runtime specifications"), copySpecsBtn, SettingsOperations.RuntimeSummary, "\uE9D9");
+
+                var logDir = Path.Combine(App.ProfileDirectory, "Logs");
+                var logFile = Path.Combine(logDir, "app-errors.log");
+                var openLogsBtn = ActionButton(T("打开日志目录", "Open logs"), async () =>
+                {
+                    Directory.CreateDirectory(logDir);
+                    var folder = await StorageFolder.GetFolderFromPathAsync(logDir);
+                    if (!await Launcher.LaunchFolderAsync(folder))
+                        throw new IOException(T("无法打开日志目录。", "Could not open the log folder."));
+                });
+                Button copyDiagBtn = null!;
+                copyDiagBtn = ActionButton(T("复制诊断摘要", "Copy diagnostics"), () =>
+                {
+                    var summary = new System.Text.StringBuilder();
+                    summary.AppendLine(SettingsOperations.RuntimeDetails);
+                    summary.AppendLine($"Profile: {App.ProfileDirectory}");
+                    summary.AppendLine($"WorkingSet: {Environment.WorkingSet / (1024d * 1024d):0.0} MiB");
+                    summary.AppendLine($"Theme: {App.Preferences.Current.Mode} / {App.Preferences.Current.Palette}");
+                    if (File.Exists(logFile))
                     {
-                        summary.AppendLine("--- Recent Error Log ---");
-                        foreach (var line in tail) summary.AppendLine(line);
+                        var tail = File.ReadLines(logFile).TakeLast(20).ToArray();
+                        if (tail.Length > 0)
+                        {
+                            summary.AppendLine("--- Recent Error Log ---");
+                            foreach (var line in tail) summary.AppendLine(line);
+                        }
                     }
-                }
-                else
-                {
-                    summary.AppendLine("Recent Error Log: none");
-                }
-                var data = new DataPackage(); data.SetText(summary.ToString());
-                Clipboard.SetContent(data);
-                Controls.WorkspaceMotion.FlashCopied(copyDiagBtn);
-                return Task.CompletedTask;
-            });
-            var diagActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            diagActions.Children.Add(openLogsBtn);
-            diagActions.Children.Add(copyDiagBtn);
-            Row(cards, T("诊断日志与排障", "Diagnostic logs & troubleshooting"), diagActions,
-                File.Exists(logFile)
-                    ? T("已记录本机异常日志，反馈问题时可一键复制诊断摘要", "Error logs are saved locally. Copy a diagnostic summary when reporting issues.")
-                    : T("当前无异常日志记录，点击可查看日志目录或复制运行摘要", "No error logs recorded. Open the log folder or copy a runtime summary."));
-            var links = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            var repoBtn = ActionButton(T("GitHub 仓库 ↗", "GitHub ↗"), () => OpenExternalUriAsync(SettingsOperations.RepositoryUrl));
-            var issuesBtn = ActionButton(T("反馈问题 ↗", "Report issue ↗"), () => OpenExternalUriAsync(SettingsOperations.IssuesUrl));
-            links.Children.Add(repoBtn);
-            links.Children.Add(issuesBtn);
-            Row(cards, T("项目主页与问题反馈", "Project homepage & feedback"), links,
-                T("查看开源代码、发布说明，或附带规格信息提交反馈", "View source code, release notes, or report issues with your runtime specs"));
+                    else
+                    {
+                        summary.AppendLine("Recent Error Log: none");
+                    }
+                    var data = new DataPackage(); data.SetText(summary.ToString());
+                    Clipboard.SetContent(data);
+                    Controls.WorkspaceMotion.FlashCopied(copyDiagBtn);
+                    return Task.CompletedTask;
+                });
+                var diagActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                diagActions.Children.Add(openLogsBtn);
+                diagActions.Children.Add(copyDiagBtn);
+                g.Row(T("诊断日志与排障", "Diagnostic logs & troubleshooting"), diagActions,
+                    File.Exists(logFile)
+                        ? T("已记录本机异常日志，反馈问题时可一键复制诊断摘要", "Error logs are saved locally. Copy a diagnostic summary when reporting issues.")
+                        : T("当前无异常日志记录，点击可查看日志目录或复制运行摘要", "No error logs recorded. Open the log folder or copy a runtime summary."), "\uE9F5");
+                var links = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                var repoBtn = ActionButton(T("GitHub 仓库 ↗", "GitHub ↗"), () => OpenExternalUriAsync(SettingsOperations.RepositoryUrl));
+                var issuesBtn = ActionButton(T("反馈问题 ↗", "Report issue ↗"), () => OpenExternalUriAsync(SettingsOperations.IssuesUrl));
+                links.Children.Add(repoBtn);
+                links.Children.Add(issuesBtn);
+                g.Row(T("项目主页与问题反馈", "Project homepage & feedback"), links,
+                    T("查看开源代码、发布说明，或附带规格信息提交反馈", "View source code, release notes, or report issues with your runtime specs"), "\uE774");
+            }));
         }, showHeading: false);
         AddSection("隐私承诺与开源许可声明", "Privacy & open-source licenses", "隐私 离线 零遥测 许可证 来源 声明 第三方 MIT Apache BSD LGPL MPL licenses privacy telemetry",
             cards =>
         {
-            Row(cards, T("本机离线处理 · 零遥测", "Local processing · zero telemetry"),
-                desc: T("文件操作在本机执行。启用 AI 插件后，智能体可以获取所查询的路径和元数据。",
-                    "File operations run on this device. Enabling the AI plugin lets your agent receive the paths and metadata it queries."), glyph: "\uE72E");
-            var sheet = new StackPanel { Spacing = 3 };
+            var sheet = new StackPanel { Spacing = 4 };
             AddLicense(sheet, "CommunityToolkit.Mvvm / Microsoft.Data.Sqlite / TaskScheduler", "MIT", "CommunityToolkit*");
             AddLicense(sheet, "Magick.NET / PdfPig / PDFiumCore / BCUninstaller", "Apache-2.0", "Apache-2*");
             AddLicense(sheet, "PDFium (Chromium)", "BSD-3-Clause", "PDFium-*_pdfium.txt");
@@ -175,9 +206,16 @@ public sealed partial class SettingsDialog
                 var directory = await StorageFolder.GetFolderFromPathAsync(SettingsOperations.LicenseDirectory);
                 if (!await Launcher.LaunchFolderAsync(directory)) throw new IOException(T("无法打开许可文件夹。", "Could not open the license folder."));
             });
+            folder.Margin = new(0, 6, 0, 0);
             sheet.Children.Add(folder);
             string title = T("第三方开源组件与许可证清单", "Third-party components and licenses");
-            cards.Children.Add(Disclosure(title, Texts(title, "Licenses/", "\uE8A5"), sheet, expanded: false));
+            cards.Children.Add(BentoGroup(g =>
+            {
+                g.Row(T("本机离线处理 · 零遥测", "Local processing · zero telemetry"),
+                    desc: T("文件操作在本机执行。启用 AI 插件后，智能体可以获取所查询的路径和元数据。",
+                        "File operations run on this device. Enabling the AI plugin lets your agent receive the paths and metadata it queries."), glyph: "\uE72E");
+                g.AddInlineElement(Disclosure(title, Texts(title, "Licenses/", "\uE8A5"), sheet, expanded: false, inline: true), dividerLeft: 60);
+            }));
         });
     }
 
@@ -211,7 +249,7 @@ public sealed partial class SettingsDialog
             if (!await Launcher.LaunchFileAsync(await StorageFile.GetFileFromPathAsync(file)))
                 throw new IOException(T("无法打开许可文件。", "Could not open the license file."));
         });
-        open.MinHeight = 26; open.FontSize = 11.5; open.Padding = new(8, 2, 8, 2);
+        open.MinHeight = 26; open.FontSize = 11.5; open.Padding = new(9, 2, 9, 2);
         NameControl(open, component + " · " + license);
         panel.Children.Add(Pair(Label(component, "SettingCaption"), open, 235));
     }

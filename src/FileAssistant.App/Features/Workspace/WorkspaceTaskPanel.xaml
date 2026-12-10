@@ -129,7 +129,7 @@
                             <ProgressBar Value="62" Maximum="100" Foreground="{ThemeResource WorkspaceAccentBrush}" controls:WorkspaceLocalization.Name="示例进度 62%，未执行文件操作" />
                             <TextBlock controls:WorkspaceLocalization.Text="进度示例 · 5 / 8 项 · 未执行文件操作" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                         </StackPanel>
-                        <Button Grid.Column="1" controls:WorkspaceLocalization.Content="关闭示例" VerticalAlignment="Center" FontSize="12" Padding="9,4" Command="{x:Bind ViewModel.CloseTaskExampleCommand}" />
+                        <Button Grid.Column="1" controls:WorkspaceLocalization.Content="关闭示例" Style="{StaticResource WorkspaceToolbarButtonStyle}" VerticalAlignment="Center" FontSize="12" Padding="9,4" Command="{x:Bind ViewModel.CloseTaskExampleCommand}" />
                     </Grid>
                 </Border>
             </Grid>
@@ -162,12 +162,26 @@
                                         <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis" />
                                         <TextBlock controls:WorkspaceLocalization.Text="{x:Bind Status, Mode=OneWay}" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" />
                                     </StackPanel>
-                                    <Button Grid.Column="2" controls:WorkspaceLocalization.Content="取消" Command="{x:Bind CancelCommand}" Visibility="{x:Bind IsRunning, Mode=OneWay}" VerticalAlignment="Top" FontSize="12" Padding="9,3" MinHeight="26" />
+                                    <Button Grid.Column="2" Command="{x:Bind CancelCommand}" Visibility="{x:Bind IsRunning, Mode=OneWay}" Style="{StaticResource WorkspaceToolbarButtonStyle}" VerticalAlignment="Top" FontSize="12" Padding="9,3" MinHeight="26">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <FontIcon Glyph="&#xE711;" FontSize="10.5" />
+                                            <TextBlock controls:WorkspaceLocalization.Text="取消" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
                                 </Grid>
                                 <ProgressBar Value="{x:Bind Progress, Mode=OneWay}" Maximum="100" Foreground="{ThemeResource WorkspaceAccentBrush}" Visibility="{x:Bind IsRunning, Mode=OneWay}" />
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <Button controls:WorkspaceLocalization.Content="打开目录" Tag="{x:Bind PrimaryOutputDirectory, Mode=OneWay}" Visibility="{x:Bind HasOutputDirectory, Mode=OneWay}" Click="OpenFolder_Click" FontSize="12" Padding="9,3" MinHeight="26" />
-                                    <Button controls:WorkspaceLocalization.Content="处理明细" Visibility="{x:Bind HasDetails, Mode=OneWay}" FontSize="12" Padding="9,3" MinHeight="26">
+                                    <Button Tag="{x:Bind PrimaryOutputDirectory, Mode=OneWay}" Visibility="{x:Bind HasOutputDirectory, Mode=OneWay}" Click="OpenFolder_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" FontSize="12" Padding="9,3" MinHeight="26">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <FontIcon Glyph="&#xE8B7;" FontSize="12" />
+                                            <TextBlock controls:WorkspaceLocalization.Text="打开目录" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Visibility="{x:Bind HasDetails, Mode=OneWay}" Style="{StaticResource WorkspaceToolbarButtonStyle}" FontSize="12" Padding="9,3" MinHeight="26">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <FontIcon Glyph="&#xE8FD;" FontSize="12" />
+                                            <TextBlock controls:WorkspaceLocalization.Text="处理明细" VerticalAlignment="Center" />
+                                        </StackPanel>
                                         <Button.Flyout>
                                             <Flyout Placement="BottomEdgeAlignedLeft">
                                                 <ListView ItemsSource="{x:Bind Details}" MaxHeight="260" SelectionMode="None" Width="340">
@@ -187,7 +201,12 @@
                 </ListView.ItemTemplate>
             </ListView>
 
-            <TextBlock x:Name="EmptyFilter" controls:WorkspaceLocalization.Text="此分类暂无任务" Padding="0,24" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource WorkspaceCaptionStyle}" />
+            <StackPanel x:Name="EmptyFilter" Orientation="Horizontal" Spacing="8" Padding="0,24" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Border Width="28" Height="28" CornerRadius="7" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+                    <FontIcon Glyph="&#xE9D5;" FontSize="13" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock controls:WorkspaceLocalization.Text="此分类暂无任务" VerticalAlignment="Center" Style="{StaticResource WorkspaceCaptionStyle}" />
+            </StackPanel>
         </Grid>
     </Grid>
 </UserControl>

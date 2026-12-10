@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using FileAssistant.Core.Features.Cleanup;
 using FileAssistant.Core;
 using FileAssistant.Infrastructure.Cleanup;
 using FileAssistant.Infrastructure.Duplicates;
@@ -13,6 +14,7 @@ public sealed partial class PathEvidence(string? profile = null)
 {
     private readonly string profileDirectory = Path.GetFullPath(profile ?? AppProfile.Directory);
     private static readonly string DesktopProfile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FileAssistant");
+    private static readonly SemaphoreSlim NativeInspection = new(1);
 
     public object Inspect(string[] paths, CancellationToken cancellationToken = default) => Inspect(paths, cancellationToken, InspectionDetails.Full);
 
@@ -146,9 +148,6 @@ public sealed partial class PathEvidence(string? profile = null)
         var root = snapshot.Entries[0];
         report.Partial |= snapshot.IsPartial;
         if (snapshot.IsPartial) report.Warnings.Add("Directory totals and samples are partial because the scan reached its time or access limit.");
-        if (!report.Protected && snapshot.Entries.Any(entry => entry.Stamp.IsReparsePoint || entry.IsCloud ||
-            entry.Stamp.Attributes.HasFlag(FileAttributes.System) || ManagedNames.Contains(entry.Name)))
-            report.ProtectionReason = "The selection contains a Windows-managed item, reparse point or cloud placeholder.";
         report.AllocatedBytes = root.CountedBytes;
         report.LogicalBytes = root.LogicalBytes;
         report.FileCount = snapshot.Files;
@@ -157,30 +156,51 @@ public sealed partial class PathEvidence(string? profile = null)
             .OrderByDescending(row => row.CountedBytes).ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase).Take(15)
             .Select(row => new { row.Name, kind = row.IsDirectory ? "directory" : "file", row.LogicalBytes,
                 allocatedBytes = row.UnknownAllocation ? (long?)null : row.CountedBytes, partial = row.IsPartial || row.IsSkipped }).ToArray();
-        report.Extensions = snapshot.Entries.Where(row => !row.IsDirectory)
-            .GroupBy(row => Path.GetExtension(row.Name), StringComparer.OrdinalIgnoreCase)
-            .Select(group => new { extension = group.Key, count = group.Count(), allocatedBytes = group.Sum(row => row.CountedBytes) })
+        var extensions = new Dictionary<string, (int Count, long Bytes)>(StringComparer.OrdinalIgnoreCase);
+        var lookup = extensions.GetAlternateLookup<ReadOnlySpan<char>>();
+        foreach (var entry in snapshot.Entries)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!report.Protected && (entry.Stamp.IsReparsePoint || entry.IsCloud ||
+                entry.Stamp.Attributes.HasFlag(FileAttributes.System) || ManagedNames.Contains(entry.Name)))
+                report.ProtectionReason = "The selection contains a Windows-managed item, reparse point or cloud placeholder.";
+            if (entry.IsDirectory) continue;
+            var extension = Path.GetExtension(entry.Name.AsSpan());
+            lookup.TryGetValue(extension, out var previous);
+            lookup[extension] = (previous.Count + 1, previous.Bytes + entry.CountedBytes);
+        }
+        report.Extensions = extensions
+            .Select(pair => new { extension = pair.Key, count = pair.Value.Count, allocatedBytes = pair.Value.Bytes })
             .OrderByDescending(group => group.allocatedBytes).ThenByDescending(group => group.count).Take(15).ToArray();
     }
 
     private static void FindLocks(Report report, CancellationToken token)
     {
         // Win32 Restart Manager calls (RmGetList) can block in native code past CancellationToken signaling.
-        // Run on a worker with a strict wall-clock wait so interactive AI commands never hang.
+        // Allow only one outstanding native lookup after the interactive caller times out.
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
         budget.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        token.ThrowIfCancellationRequested();
+        if (!NativeInspection.Wait(0))
+        {
+            report.Partial = true;
+            report.Warnings.Add("A previous process ownership lookup is still running.");
+            return;
+        }
+        var targetPath = report.Path;
+        var lookupToken = budget.Token;
+        var task = Task.Run(() =>
+        {
+            try { return WindowsFileLocks.Inspect([targetPath], lookupToken); }
+            catch (Exception error) when (SpaceScanner.IsFileError(error))
+            {
+                return new CleanupResponse { LockQueryPartial = true, Warnings = [error.Message] };
+            }
+            finally { NativeInspection.Release(); }
+        });
         try
         {
-            var targetPath = report.Path;
-            var task = Task.Run(() => WindowsFileLocks.Inspect([targetPath], budget.Token), CancellationToken.None);
-            if (!task.Wait(TimeSpan.FromMilliseconds(1800), token))
-            {
-                budget.Cancel();
-                report.Partial = true;
-                report.Warnings.Add("Process ownership lookup exceeded the interactive time limit.");
-                return;
-            }
-            var result = task.GetAwaiter().GetResult();
+            var result = task.WaitAsync(TimeSpan.FromMilliseconds(1800), token).GetAwaiter().GetResult();
             report.Locks = result.Locks.Take(64).Select(owner => new { pid = owner.ProcessId, name = owner.Name }).ToArray();
             report.Warnings.AddRange(result.Warnings.Take(3));
             if (result.LockQueryPartial || result.LockQueryMayNeedElevation || result.Warnings.Length != 0 || result.Locks.Length > 64)
@@ -189,12 +209,13 @@ public sealed partial class PathEvidence(string? profile = null)
                 report.Warnings.Add("Process ownership could only be checked partially.");
             }
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        catch (TimeoutException)
         {
+            budget.Cancel();
             report.Partial = true;
-            report.Warnings.Add("Process ownership lookup exceeded the time limit.");
+            report.Warnings.Add("Process ownership lookup exceeded the interactive time limit.");
         }
-        catch (AggregateException agg) when (agg.InnerException is OperationCanceledException && !token.IsCancellationRequested)
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
             report.Partial = true;
             report.Warnings.Add("Process ownership lookup exceeded the time limit.");
@@ -222,16 +243,10 @@ public sealed partial class PathEvidence(string? profile = null)
             CleanupPathPolicy.Within(path, DesktopProfile) || CleanupPathPolicy.Within(DesktopProfile, path))
             return "The target belongs to or contains a FileKite profile.";
         var root = Path.GetPathRoot(path)!;
-        var first = path[root.Length..].Split(Path.DirectorySeparatorChar, 2)[0];
-        if (SystemRoots.Contains(first)) return "Windows manages this system location.";
+        if (FileAssistant.Core.Paths.SystemPathCatalog.IsCriticalBootRootChild(path, root))
+            return "Windows manages this system location.";
         return null;
     }
-
-    private static readonly HashSet<string> SystemRoots = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Windows", "Windows.old", "Boot", "EFI", "Recovery", "bootmgr", "bootnxt", "ntldr",
-        "pagefile.sys", "swapfile.sys", "hiberfil.sys", "$WinREAgent", "$WINDOWS.~BT", "$WINDOWS.~WS"
-    };
 
     private static string? TargetRestriction(string path, string? resolved, SpaceFileMetadata.Metadata data)
     {

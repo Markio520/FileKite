@@ -58,12 +58,12 @@ public sealed partial class SearchView : UserControl
         }
         UpdateSearchChrome();
     }
-    public void Activate()
+    public void Activate(bool focusQuery = true)
     {
         active = true;
         ViewModel.Activate();
         StartLocationNavigation();
-        QueryBox.Focus(FocusState.Programmatic);
+        if (focusQuery) QueryBox.Focus(FocusState.Programmatic);
         // Restore after the collapsed page has been measured, only for the same result collection.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
@@ -195,7 +195,7 @@ public sealed partial class SearchView : UserControl
     private async Task OpenSearchQuickLookAsync(bool compare = false)
     {
         var selected = SelectedSearchFiles().Where(f => !f.IsFolder).ToArray();
-        if (selected.Length > 0) await Preview.QuickLookDialog.ShowAsync(this, selected, 0, compare: compare);
+        if (selected.Length > 0) await Preview.QuickLookDialog.ShowAsync(this, selected, 0, compare: compare, contentQuery: ViewModel.PreviewContent);
     }
     private async void Add_Click(object sender, RoutedEventArgs e) => await ViewModel.AddSelectionAsync(ResultsList.SelectedItems.OfType<SearchResultItem>().ToArray());
     private SearchFile[] SelectedSearchFiles() => ResultsList.SelectedItems.OfType<SearchResultItem>().Select(item => item.File).ToArray();

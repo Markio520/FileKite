@@ -98,12 +98,16 @@ public partial class App
             }
             var page = ((MainWindow)Window).WorkspacePage;
             if (action.Id == "fk-search") { app.ToggleLauncher(); return; }
-            if (page == null) return;
-            if (action.Id == "fk-mem") { await page.ReleaseWorkspaceMemoryAsync(); return; }
+            if (action.Id == "fk-mem")
+            {
+                if (page is not null) await page.ReleaseWorkspaceMemoryAsync();
+                else await Bootstrap.MemoryReclaimer.TrimAsync();
+                return;
+            }
             if (action.Id is "fk-stage" or "fk-convert" or "fk-rename" or "fk-unlock")
             {
                 var foreground = GetForegroundWindow();
-                var selected = foreground == WindowHandle ? page.SelectedWheelPaths() :
+                var selected = foreground == WindowHandle ? page?.SelectedWheelPaths() ?? [] :
                     await Task.Run(() => ExplorerWheelSelection.Read(foreground));
                 if (app.closing) return;
                 if (action.Id == "fk-unlock")
@@ -116,15 +120,19 @@ public partial class App
                     if (selected.Length > 0) await app.DispatchExplorerAsync(new(ExplorerAction.Unlock, selected));
                     return;
                 }
-                RestoreMain();
+                page = RestoreMain();
+                await page.WaitUntilLoadedAsync(InputStopping);
                 await app.collectionsLoading;
+                if (app.closing) return;
                 var kind = action.Id switch { "fk-stage" => ExplorerAction.Stage, "fk-convert" => ExplorerAction.Convert, _ => ExplorerAction.Rename };
                 await page.ImportExplorerAsync(new(kind, selected));
                 return;
             }
-            RestoreMain();
+            page = RestoreMain();
+            await page.WaitUntilLoadedAsync(InputStopping);
             page.NavigateTo(action.Id == "fk-dup" ? "duplicates" : "space");
         }
+        catch (OperationCanceledException) when (app.closing) { }
         catch (Exception error)
         {
             ReportFailure(error);

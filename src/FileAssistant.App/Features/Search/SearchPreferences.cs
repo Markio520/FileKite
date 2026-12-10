@@ -9,6 +9,7 @@ public sealed record SearchConditions
     public string Folder { get; init; } = string.Empty;
     public bool IncludeSubfolders { get; init; } = true;
     public bool MatchPath { get; init; }
+    public bool SearchContent { get; init; }
     public int KindIndex { get; init; }
     public int SizeIndex { get; init; }
     public string CustomMinimum { get; init; } = string.Empty;

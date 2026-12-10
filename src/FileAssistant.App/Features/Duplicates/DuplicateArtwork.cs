@@ -41,9 +41,8 @@ internal sealed record DuplicateArtwork(WriteableBitmap? Bitmap, string Dimensio
                 }
                 text = content.Text ?? "";
             }
-            var pixels = await Task.Run(() => ShellFileIcon.Read(path), token);
-            token.ThrowIfCancellationRequested();
-            return new(pixels is null ? null : MakeBitmap(pixels.Width, pixels.Height, pixels.Bgra), "", text);
+            var iconBitmap = await Controls.ShellIconLoader.GetBitmapAsync(path, token);
+            return new(iconBitmap, "", text);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception) { return new(Bitmap: null); }

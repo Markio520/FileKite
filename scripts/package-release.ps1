@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = '1.3.0',
+    [string]$Version = '1.4.0',
     [ValidateSet('x64', 'x86', 'ARM64')]
     [string]$Architecture = 'x64',
     [string]$OutputZip = '',
@@ -64,7 +64,11 @@ try {
         if ($LASTEXITCODE -ge 8) { throw "Could not copy $group (robocopy exit $LASTEXITCODE)." }
     }
 
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $pkgDir 'LICENSE.txt')
+    $licenseSource = Join-Path $repoRoot 'LICENSE'
+    if (-not (Test-Path -LiteralPath $licenseSource)) {
+        $licenseSource = Join-Path (Split-Path -Parent $repoRoot) 'FileKite\LICENSE'
+    }
+    Copy-Item -LiteralPath $licenseSource -Destination (Join-Path $pkgDir 'LICENSE.txt')
     $readmeTxt = @"
 纸鸢 · FileKite v$Version (Windows $Architecture 免安装版)
 ======================================================

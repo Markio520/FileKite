@@ -63,6 +63,12 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
     public Task<CopyPlan> RetryPlanAsync(CopyReport report, CancellationToken token) => Task.Run(() =>
     {
         var items = new List<CopyPlanItem>();
+        var planIndex = new PlanTargetIndex(report.Plan);
+        var succeededTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var done in report.Items)
+            if (done.Outcome == CopyOutcome.Success)
+                succeededTargets.Add(CopyPlanner.Normalize(done.Item.Target));
+
         foreach (var result in report.Items.Where(x => x.Retryable))
         {
             token.ThrowIfCancellationRequested();
@@ -72,7 +78,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                 CopyFileSystem.CheckPath(item.Source.Path);
                 var source = item.Source with
                 {
-                    Stamp = item.Source.IsDirectory ? null : CopyFileSystem.Stamp(item.Source.Path, false, token),
+                    Stamp = item.Source.IsDirectory ? null : CopyFileSystem.StampTrustedParent(item.Source.Path, false, token),
                     Error = null
                 };
 
@@ -91,9 +97,9 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                 }
 
                 var refreshed = item with { Source = source, Action = CopyAction.Copy, Message = null, ApprovedTarget = null };
-                var resolved = CheckTarget(refreshed, report.Plan, token);
+                var resolved = CheckTarget(refreshed, report.Plan, planIndex, token);
                 if (report.Plan.Request.Conflict == CopyConflictPolicy.Confirm &&
-                    report.Items.Any(x => x.Outcome == CopyOutcome.Success && CopyPlanner.Equal(x.Item.Target, resolved.Target)))
+                    succeededTargets.Contains(CopyPlanner.Normalize(resolved.Target)))
                 {
                     resolved = resolved with
                     {
@@ -126,10 +132,12 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
         var results = new List<CopyItemResult>();
         var changes = new List<PathChange>();
         var movedRecords = new List<MovedFileRecord>();
+        var planIndex = new PlanTargetIndex(plan);
         var isMove = plan.IsMove;
         var isSkeleton = plan.IsSkeleton;
         var clock = Stopwatch.StartNew();
         long completedBytes = 0, transferred = 0, lastTick = -100;
+        long copyBytes = progress is null ? 0 : plan.CopyBytes;
         string? stopped = null;
 
         try
@@ -178,7 +186,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
 
                 if (item.Source.IsDirectory)
                 {
-                    item = CheckTarget(item, plan, token);
+                    item = CheckTarget(item, plan, planIndex, token);
                     if (!Directory.Exists(item.Source.Path)) throw new DirectoryNotFoundException("源目录已失效。");
                     Directory.CreateDirectory(item.Target);
                     var dirOut = isSkeleton
@@ -203,7 +211,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                     }
                 }
 
-                item = CheckTarget(item, plan, token);
+                item = CheckTarget(item, plan, planIndex, token);
                 if (item.Action == CopyAction.Skip)
                 {
                     results.Add(new(item, CopyOutcome.Skipped, item.Message ?? "目标已存在，跳过。"));
@@ -232,7 +240,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                             verifiedHash = CopyFileSystem.Hash(lockedSource, token);
 
                         token.ThrowIfCancellationRequested();
-                        item = CheckTarget(item, plan, token);
+                        item = CheckTarget(item, plan, planIndex, token);
                         if (item.Action is CopyAction.Pending or CopyAction.Skip)
                         {
                             results.Add(new(item, item.Action == CopyAction.Pending ? CopyOutcome.Pending : CopyOutcome.Skipped, item.Message ?? "目标已变化。"));
@@ -256,7 +264,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                                     catch (IOException) when (CopyFileSystem.Exists(item.Target) && attempt < 100) { }
                                 }
                                 if (attempt >= 100) throw new IOException("目标路径持续冲突，未移动文件。");
-                                item = CheckTarget(item, plan, token);
+                                item = CheckTarget(item, plan, planIndex, token);
                                 if (item.Action is CopyAction.Pending or CopyAction.Skip) break;
                             }
                             if (!commitDone)
@@ -278,7 +286,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                 // Copy OR Cross-Volume Move (always verifies SHA-256 when moving across volumes before deleting source!)
                 var mustHash = isMove || plan.Request.VerifyHash;
                 string? sourceHash = null;
-                using (var source = new FileStream(item.Source.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var source = new FileStream(item.Source.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan))
                 {
                     if (!CopyFileSystem.Same(item.Source.Stamp, WindowsCopyFile.Stamp(source)))
                         throw new IOException("源文件在预览后已变化，请重试并核对新计划。");
@@ -295,17 +303,27 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                         Emit($"{verbLabel}：{item.Source.Path}", bounded, firstChunk || bounded == item.Source.Stamp.Length);
                     }
 
-                    if (transfer is null) WindowsCopyFile.Copy(item.Source.Path, temporary, CopyProgress, token);
-                    else transfer.Copy(item.Source.Path, temporary, CopyProgress, token);
+                    if (transfer is not null)
+                    {
+                        transfer.Copy(item.Source.Path, temporary, CopyProgress, token);
+                        if (mustHash) sourceHash = CopyFileSystem.Hash(source, token);
+                    }
+                    else if (mustHash)
+                    {
+                        sourceHash = WindowsCopyFile.StreamCopyAndHash(source, temporary, CopyProgress, token);
+                    }
+                    else
+                    {
+                        WindowsCopyFile.Copy(item.Source.Path, temporary, CopyProgress, token);
+                    }
 
                     Emit($"正在校验：{item.Source.Path}", item.Source.Stamp!.Length, true);
-                    var copied = CopyFileSystem.Stamp(temporary, mustHash, token);
-                    if (mustHash) sourceHash = CopyFileSystem.Hash(source, token);
+                    var copied = CopyFileSystem.StampTrustedParent(temporary, mustHash, token);
                     if (copied.Length != item.Source.Stamp.Length || (mustHash && copied.Hash != sourceHash))
                         throw new IOException("内容校验未通过，未提交正式文件。");
 
                     token.ThrowIfCancellationRequested();
-                    item = CheckTarget(item, plan, token);
+                    item = CheckTarget(item, plan, planIndex, token);
                     if (item.Action is CopyAction.Pending or CopyAction.Skip)
                     {
                         results.Add(new(item, item.Action == CopyAction.Pending ? CopyOutcome.Pending : CopyOutcome.Skipped, item.Message ?? "目标已变化。"));
@@ -315,7 +333,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                     string? note = null;
                     if (item.Action == CopyAction.Overwrite)
                     {
-                        var newHash = copied.Hash ?? CopyFileSystem.Stamp(temporary, true, token).Hash!;
+                        var newHash = copied.Hash ?? CopyFileSystem.StampTrustedParent(temporary, true, token).Hash!;
                         note = Replace(item, temporary, newHash, token);
                         commitDone = true;
                     }
@@ -328,7 +346,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                             try { File.Move(temporary, item.Target, false); commitDone = true; break; }
                             catch (IOException) when (CopyFileSystem.Exists(item.Target) && attempt < 100)
                             {
-                                item = CheckTarget(item, plan, token);
+                                item = CheckTarget(item, plan, planIndex, token);
                                 if (item.Action is CopyAction.Pending or CopyAction.Skip) break;
                             }
                         }
@@ -442,7 +460,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
         {
             if (!force && clock.ElapsedMilliseconds - lastTick < 100) return;
             lastTick = clock.ElapsedMilliseconds;
-            progress?.Report(new(results.Count, plan.Items.Count, message, Math.Min(plan.CopyBytes, completedBytes + current), plan.CopyBytes,
+            progress?.Report(new(results.Count, plan.Items.Count, message, Math.Min(copyBytes, completedBytes + current), copyBytes,
                 transferred / Math.Max(0.1, clock.Elapsed.TotalSeconds)));
         }
     }
@@ -482,7 +500,73 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
         CopyFileSystem.DeleteOwnedTemporary(tempDel);
     }
 
-    private static CopyPlanItem CheckTarget(CopyPlanItem item, CopyPlan plan, CancellationToken token)
+    private sealed class PlanTargetIndex
+    {
+        private readonly HashSet<string> sourcePaths = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> sourceIdentities = new(StringComparer.Ordinal);
+        // Most paths have exactly one owner. Only conflicts need a separate collection.
+        private readonly Dictionary<string, (Guid First, HashSet<Guid>? Others)> activeTargets = new(StringComparer.OrdinalIgnoreCase);
+
+        public PlanTargetIndex(CopyPlan plan)
+        {
+            foreach (var entry in plan.Items)
+            {
+                if (entry.Source.Path.Length > 0)
+                {
+                    try { sourcePaths.Add(CopyPlanner.Normalize(entry.Source.Path)); } catch { }
+                }
+                if (entry.Source.Stamp?.Identity is { Length: > 0 } id)
+                    sourceIdentities.Add(id);
+                if (entry.Action != CopyAction.Skip && entry.Target.Length > 0)
+                    AddTarget(entry.Id, entry.Target);
+            }
+        }
+
+        public bool IsBatchSource(string targetPath, string targetIdentity) =>
+            sourceIdentities.Contains(targetIdentity) || sourcePaths.Contains(CopyPlanner.Normalize(targetPath));
+
+        public bool IsClaimedByOther(Guid currentId, string candidatePath)
+        {
+            if (!activeTargets.TryGetValue(CopyPlanner.Normalize(candidatePath), out var owners))
+                return false;
+            return owners.First != currentId || owners.Others is { Count: > 0 };
+        }
+
+        public void UpdateTarget(Guid id, string oldTarget, string newTarget)
+        {
+            var oldNorm = CopyPlanner.Normalize(oldTarget);
+            if (activeTargets.TryGetValue(oldNorm, out var owners))
+            {
+                if (owners.First != id) owners.Others?.Remove(id);
+                else if (owners.Others is not { Count: > 0 } others) activeTargets.Remove(oldNorm);
+                else
+                {
+                    var first = others.First();
+                    others.Remove(first);
+                    activeTargets[oldNorm] = (first, others);
+                }
+            }
+            AddTarget(id, newTarget);
+        }
+
+        private void AddTarget(Guid id, string target)
+        {
+            try
+            {
+                var norm = CopyPlanner.Normalize(target);
+                if (!activeTargets.TryGetValue(norm, out var owners))
+                    activeTargets[norm] = (id, null);
+                else if (owners.First != id)
+                {
+                    if (owners.Others is null) activeTargets[norm] = (owners.First, [id]);
+                    else owners.Others.Add(id);
+                }
+            }
+            catch { }
+        }
+    }
+
+    private static CopyPlanItem CheckTarget(CopyPlanItem item, CopyPlan plan, PlanTargetIndex planIndex, CancellationToken token)
     {
         CopyFileSystem.CheckPath(item.Target);
         var target = CopyFileSystem.Target(item.Target, item.Action == CopyAction.Overwrite || plan.Request.Conflict == CopyConflictPolicy.Confirm, token);
@@ -496,7 +580,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
         {
             if (stamp.Identity == item.Source.Stamp?.Identity || CopyPlanner.Equal(item.Source.Path, item.Target))
                 return item with { Action = CopyAction.Skip, Message = "源和目标是同一个文件。" };
-            if (plan.Items.Any(x => CopyPlanner.Equal(x.Source.Path, item.Target) || x.Source.Stamp?.Identity == stamp.Identity))
+            if (planIndex.IsBatchSource(item.Target, stamp.Identity))
                 throw new IOException("目标是本批次的源文件，请调整位置。");
         }
         if (target is null) return item with { Action = item.Action == CopyAction.Number ? CopyAction.Number : CopyAction.Copy, ApprovedTarget = null };
@@ -504,7 +588,8 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
         if (plan.Request.Conflict == CopyConflictPolicy.Skip) return item with { Action = CopyAction.Skip, Message = "执行时目标已存在，按规则跳过。" };
         if (plan.Request.Conflict == CopyConflictPolicy.Number || item.Action == CopyAction.Number)
         {
-            var next = CopyPlanner.Number(item.Target, false, p => CopyFileSystem.Exists(p) || plan.Items.Any(x => x.Id != item.Id && x.Action != CopyAction.Skip && CopyPlanner.Equal(x.Target, p)));
+            var next = CopyPlanner.Number(item.Target, false, p => CopyFileSystem.Exists(p) || planIndex.IsClaimedByOther(item.Id, p));
+            planIndex.UpdateTarget(item.Id, item.Target, next);
             return item with { Target = next, Action = CopyAction.Number, ApprovedTarget = null };
         }
         return item with { Action = CopyAction.Pending, ApprovedTarget = target.Stamp, BatchConflict = false, Message = "执行时目标出现或已变化，请重新确认。" };

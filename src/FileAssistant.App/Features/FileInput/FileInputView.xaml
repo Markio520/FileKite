@@ -31,9 +31,9 @@
         <DataTemplate x:Key="FileTableTemplate" x:DataType="local:WorkspaceFile">
             <Grid ColumnSpacing="12" Background="Transparent" ToolTipService.ToolTip="{x:Bind FullPath}" Tag="{x:Bind}" AllowDrop="True" DragOver="Row_DragOver" DragLeave="Row_DragLeave" Drop="Row_Drop">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="{Binding Name, Source={StaticResource FileColumns}, Converter={StaticResource ColumnWidth}}" />
-                    <ColumnDefinition Width="{Binding Type, Source={StaticResource FileColumns}, Converter={StaticResource ColumnWidth}}" />
-                    <ColumnDefinition Width="{Binding Size, Source={StaticResource FileColumns}, Converter={StaticResource ColumnWidth}}" />
+                    <ColumnDefinition Width="{Binding NameGridLength, Source={StaticResource FileColumns}}" />
+                    <ColumnDefinition Width="{Binding TypeGridLength, Source={StaticResource FileColumns}}" />
+                    <ColumnDefinition Width="{Binding SizeGridLength, Source={StaticResource FileColumns}}" />
                 </Grid.ColumnDefinitions>
                 <Grid ColumnSpacing="11">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -260,9 +260,9 @@
                                                             <Border x:Name="FilesHeader" controls:MarqueeSelection.IsExcluded="True" SizeChanged="FilesHeader_SizeChanged" Style="{StaticResource WorkspaceFileListHeaderStyle}">
                                                                 <Grid ColumnSpacing="12">
                                                                     <Grid.ColumnDefinitions>
-                                                                        <ColumnDefinition Width="{Binding Name, Source={StaticResource FileColumns}, Converter={StaticResource ColumnWidth}}" />
-                                                                        <ColumnDefinition Width="{Binding Type, Source={StaticResource FileColumns}, Converter={StaticResource ColumnWidth}}" />
-                                                                        <ColumnDefinition Width="{Binding Size, Source={StaticResource FileColumns}, Converter={StaticResource ColumnWidth}}" />
+                                                                        <ColumnDefinition Width="{Binding NameGridLength, Source={StaticResource FileColumns}}" />
+                                                                        <ColumnDefinition Width="{Binding TypeGridLength, Source={StaticResource FileColumns}}" />
+                                                                        <ColumnDefinition Width="{Binding SizeGridLength, Source={StaticResource FileColumns}}" />
                                                                     </Grid.ColumnDefinitions>
                                                                     <Button Tag="Name" Click="SortColumn_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" Margin="40,0,6,0" controls:WorkspaceLocalization.Name="按文件名排序" controls:WorkspaceLocalization.Tip="点击按文件名升序 / 降序排列">
                                                                         <StackPanel Orientation="Horizontal" Spacing="5">
@@ -336,39 +336,47 @@
                                                     </ContentControl>
 
                                                     <ContentControl Grid.Row="1" Style="{StaticResource WorkspaceCenteredStateStyle}" Visibility="{x:Bind ViewModel.ShowNoResults, Mode=OneWay}">
-                                                        <StackPanel Spacing="12" HorizontalAlignment="Center">
-                                                            <Grid Width="54" Height="54" HorizontalAlignment="Center">
-                                                                <Border Width="44" Height="44" CornerRadius="12" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                                    <Border.RenderTransform><RotateTransform Angle="-8" CenterX="22" CenterY="22" /></Border.RenderTransform>
-                                                                </Border>
-                                                                <Border Width="44" Height="44" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                                    <FontIcon Glyph="&#xE721;" FontSize="18" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                                </Border>
-                                                            </Grid>
-                                                            <TextBlock controls:WorkspaceLocalization.Text="没有匹配的文件" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                                            <TextBlock controls:WorkspaceLocalization.Text="试试其他关键词，或清除筛选条件。" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" />
-                                                            <Button controls:WorkspaceLocalization.Content="清除筛选" HorizontalAlignment="Center" Command="{x:Bind ViewModel.ResetFiltersCommand}" />
-                                                        </StackPanel>
+                                                        <Border Padding="32,26" MaxWidth="400" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+                                                            <StackPanel Spacing="12" HorizontalAlignment="Center">
+                                                                <Grid Width="54" Height="54" HorizontalAlignment="Center">
+                                                                    <Border Width="44" Height="44" CornerRadius="12" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                        <Border.RenderTransform><RotateTransform Angle="-8" CenterX="22" CenterY="22" /></Border.RenderTransform>
+                                                                    </Border>
+                                                                    <Border Width="44" Height="44" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                        <FontIcon Glyph="&#xE721;" FontSize="18" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    </Border>
+                                                                </Grid>
+                                                                <TextBlock controls:WorkspaceLocalization.Text="没有匹配的文件" FontSize="16.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                                <TextBlock controls:WorkspaceLocalization.Text="试试其他关键词，或清除筛选条件。" FontSize="12.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" />
+                                                                <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="清除筛选" HorizontalAlignment="Center" Command="{x:Bind ViewModel.ResetFiltersCommand}" Margin="0,2,0,0" />
+                                                            </StackPanel>
+                                                        </Border>
                                                     </ContentControl>
 
                                                     <ContentControl Grid.Row="1" Style="{StaticResource WorkspaceCenteredStateStyle}" Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}">
-                                                        <StackPanel Spacing="14" HorizontalAlignment="Center">
-                                                            <ProgressRing Width="34" Height="34" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" Foreground="{ThemeResource WorkspaceAccentBrush}" />
-                                                            <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.LoadingMessage, Mode=OneWay}" FontSize="16" />
-                                                            <Button controls:WorkspaceLocalization.Content="取消加载" HorizontalAlignment="Center" Command="{x:Bind ViewModel.CancelLoadingCommand}" />
-                                                        </StackPanel>
+                                                        <Border Padding="32,26" MinWidth="260" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+                                                            <StackPanel Spacing="14" HorizontalAlignment="Center">
+                                                                <ProgressRing Width="34" Height="34" IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}" Foreground="{ThemeResource WorkspaceAccentBrush}" />
+                                                                <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.LoadingMessage, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" TextAlignment="Center" />
+                                                                <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="取消加载" HorizontalAlignment="Center" Command="{x:Bind ViewModel.CancelLoadingCommand}" />
+                                                            </StackPanel>
+                                                        </Border>
                                                     </ContentControl>
 
                                                     <ContentControl Grid.Row="1" Style="{StaticResource WorkspaceCenteredStateStyle}" Visibility="{x:Bind ViewModel.HasError, Mode=OneWay}">
-                                                        <StackPanel Spacing="12" HorizontalAlignment="Center">
-                                                            <FontIcon Glyph="&#xE783;" FontSize="34" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
-                                                            <TextBlock controls:WorkspaceLocalization.Text="暂时无法加载文件" FontSize="18" FontWeight="SemiBold" TextAlignment="Center" />
-                                                            <TextBlock controls:WorkspaceLocalization.Text="文件可能已移动或无法访问，可重试或返回原列表。" TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
-                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
-                                                                <Button controls:WorkspaceLocalization.Content="重试示例" Command="{x:Bind ViewModel.LoadSamplesCommand}" />
-                                                                <Button controls:WorkspaceLocalization.Content="返回列表" Command="{x:Bind ViewModel.DismissErrorCommand}" />
+                                                        <Border Padding="32,26" MaxWidth="420" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+                                                            <StackPanel Spacing="12" HorizontalAlignment="Center">
+                                                                <Border Width="46" Height="46" CornerRadius="12" Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center">
+                                                                    <FontIcon Glyph="&#xE783;" FontSize="20" Foreground="{ThemeResource SystemFillColorCriticalBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                </Border>
+                                                                <TextBlock controls:WorkspaceLocalization.Text="暂时无法加载文件" FontSize="16.5" FontWeight="SemiBold" TextAlignment="Center" />
+                                                                <TextBlock controls:WorkspaceLocalization.Text="文件可能已移动或无法访问，可重试或返回原列表。" FontSize="12.5" TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,4,0,0">
+                                                                    <Button Style="{StaticResource WorkspaceToolbarAccentStyle}" controls:WorkspaceLocalization.Content="重试示例" Command="{x:Bind ViewModel.LoadSamplesCommand}" />
+                                                                    <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="返回列表" Command="{x:Bind ViewModel.DismissErrorCommand}" />
+                                                                </StackPanel>
                                                             </StackPanel>
-                                                        </StackPanel>
+                                                        </Border>
                                                     </ContentControl>
 
                                                     <!-- Magnetic Drag-Drop Overlay (Marching Ants Dashed Frame) -->

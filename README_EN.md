@@ -15,9 +15,9 @@
 
 [简体中文](README.md) · **English**
 
-### [⬇️ Download Portable (v1.3.0)](https://github.com/Markio520/FileKite/releases/latest)
+### [⬇️ Download Portable (v1.4.0)](https://github.com/Markio520/FileKite/releases/latest)
 
-[What's New in v1.3.0](#whats-new-in-v130) · [At a Glance](#at-a-glance) · [Why FileKite](#why-filekite) · [AI Workbench (MCP)](#ai-agent-integration-mcp-workbench) · [FAQ](#faq) · [Build from Source](#build--project-structure)
+[What's New in v1.4.0](#whats-new-in-v140) · [At a Glance](#at-a-glance) · [Why FileKite](#why-filekite) · [AI Workbench (MCP)](#ai-agent-integration-mcp-workbench) · [FAQ](#faq) · [Build from Source](#build--project-structure)
 
 <br />
 
@@ -27,19 +27,13 @@
 
 ---
 
-## What's New in v1.3.0
+## What's New in v1.4.0
 
-- **🎯 New Quick Wheel (Radial Launcher)**:
-  - **4 native styles** (Petals / Disc / Cards / Minimal), **4 / 6 / 8 slots**, and **up to 5 pages** with smooth 60fps rotational page-turn animations (mouse wheel, `Tab`, or center hub click), paired with a streamlined `[Style | Slots]` editor header.
-  - **Unified trigger binding in Settings → Shortcuts**: bind Mouse `X1` / `X2`, Middle mouse, `Alt + Q`, or **any custom keyboard shortcut** (`Ctrl / Alt / Win` chords or `F1–F24`) alongside your global hotkeys, with conflict detection and one-click *Restore defaults* sync.
-  - Built-in *FileKite*, *Files & apps*, and *System & keys* action libraries, desktop drag-and-drop slot binding, pinned-app sync, batch fill, and custom hotkey actions with `PNG / ICO` icons. Runs as an on-demand Win32 layered window destroyed on release (zero idle window overhead).
-- **🎮 Game & Fullscreen Do Not Disturb**: automatically releases global hotkeys and radial wheel hooks during fullscreen apps/games, presentations, or excluded processes, and restores them as soon as you return to the desktop.
-- **🤖 FileKite AI Workbench (Built-in MCP Server)**:
-  - Ships with `FileKite.McpServer.exe` and one-click configuration copy/sync in **Settings → AI & MCP** for **Antigravity, Codex CLI, Claude Code, Cursor, VS Code, DeepSeek Harness**, and standard stdio clients.
-  - Redesigned native WebView2 companion window & sidebar UI: fused 40px icon-only titlebar syncing all **8 light/dark palettes & app icons**, 2-tier minimal header, interactive hover/filter segmented capacity bar, uncluttered hover actions + full-row context menu + floating action island, inline green batch diff previews, and non-blocking timeout recovery; all renames, conversions, moves, recycles, and process unlocks follow preview → confirm → undo safeguards.
-- **⚡ Silent In-App Auto-Updates & 14× Faster Cold-Start Search**:
-  - Background download with size / `SHA-256` / ZIP CRC verification, followed by atomic replacement and restart via standalone `FileAssistant.Updater.exe` (auto-rollback on error; preserves user profiles and external engines).
-  - Cold-start indexing prioritizes common directories and publishes results in batches—reducing first-hit search latency from **12.3s down to ~0.87s**, with optional on-demand NTFS fast indexing in Settings.
+- **🚚 Lossless Folder Migration (NTFS Junction)**: relocate oversized folders to another volume from Space Analysis with system-path blocklists, lock prechecks, byte-level progress, full `SHA-256` verification, atomic junction cutover/rollback, and one-click ledger restore.
+- **🔥 Secure File Shredding & 📈 Space Growth Tracker**: shred sensitive files with 1-pass fast overwrite or 3-pass random/zero overwrite (with confirmation & system-path protection), and compare disk snapshots to spot fast-growing folders.
+- **👁️ Global Space QuickLook + PSD / AI / Syntax Highlight**: press `Space` on any file in Windows Explorer or on the Desktop for instant preview (with fullscreen/game/text-input focus guards), plus `PSD / PSB` composite layers, `AI` vector thumbnails, and native code/Markdown syntax highlighting.
+- **🔎 Office / PDF Full-Text Search & Hit Jump**: search inside `.docx/.xlsx/.pptx/.odt/.ods/.odp`, PDF, RTF, and legacy Office files via `content:` or the inline Full-text toggle, with query highlighting and auto-scroll to the first match in preview; `Alt+Space` Launcher adds `:prefix` filters, `Ctrl+1~9` quick launch, and `F2` rename while preserving normal Space typing.
+- **🎨 Bento Settings Overhaul & Core Performance**: all 10 Settings pages refreshed with Bento cards; cold-start indexing, 16ms duplicate read budget, single-pass copy+`SHA-256`, thread-safe `SqliteInterruptScope`, and `TieredPGO` + selective `PublishReadyToRun` boost speed and stability.
 - Full release history in [**CHANGELOG.md**](CHANGELOG.md).
 
 ---
@@ -49,14 +43,14 @@
 | Module | Highlights |
 | :--- | :--- |
 | **🎯 Quick Wheel & Game DND** | 4 native styles × 4/6/8 slots × 5 pages; unified trigger settings (`X1/X2`, Middle, or custom shortcut) in Shortcuts; auto-pause in fullscreen games. |
-| **🔍 Instant Search & `Alt+Space` Launcher** | Custom NTFS MFT + SQLite index (live USN sync + Pinyin), sub-second cold-start hits; floating search with drag-reorder favorites, 0ms calculator, and path jump. |
-| **📊 Disk Space Analysis (Treemap)** | Fast MFT volume scanning separating logical vs. allocated size, with directory tree, large-file ranking, segmented type bar, and interactive Treemap. |
+| **🔍 Instant Search & `Alt+Space` Launcher** | Custom NTFS MFT + SQLite index (live USN sync + Pinyin), Office/PDF `content:` full-text search with hit highlighting; launcher supports `:prefix` filters, `Ctrl+1~9` launch, 0ms calculator, and path jump. |
+| **📊 Disk Space Analysis (Treemap)** | Fast MFT volume scanning separating logical vs. allocated size, with directory tree, large-file ranking, segmented type bar, space growth tracker, and lossless NTFS Junction folder migration. |
 | **🧹 Dedicated Duplicate Finder** | Exact duplicate detection that automatically skips Windows & installed-app directories; fullscreen multi-copy compare, keep-original toggle, and safe Recycle Bin cleanup. |
-| **📦 File Staging & Spacebar Preview** | Collect file references across folders without moving originals; press `Space` to preview images, PDFs, text, and video frames, or compare images side by side. |
+| **📦 File Staging & Global QuickLook** | Collect file references across folders without moving originals; press `Space` in FileKite, Explorer, or Desktop to preview images, PSD/AI, syntax-highlighted code/Markdown, PDFs, and video frames. |
 | **🗂️ Batch Copy & Auto-Organize** | Preserve hierarchy, flatten nested folders, or auto-sort by type/date/extension/prefix (reads EXIF/MP4 capture dates); cross-volume moves verify `SHA-256` with undo. |
 | **✏️ Batch Create & Rename** | Multi-level folder & valid template file creation; rule-based or per-item custom renaming with live inline target previews and crash-safe undo. |
 | **🔄 100% Offline Format Converter** | Bundled `Magick.NET`, `PDFium`, `PdfPig`, `FFmpeg`, plus optional on-demand private `LibreOffice` engine for images, PDFs, media, and Office/ODF documents offline. |
-| **🗑️ One-Step Uninstaller & File Locksmith** | Powered by adapted `BCUninstaller` core with one-step direct uninstall modal and residue cleanup; Explorer context menu opens a standalone *Unlock file* window. |
+| **🗑️ Uninstall, File Shredder & Locksmith** | Powered by adapted `BCUninstaller` core with one-step uninstall, residue cleanup, and 1/3-pass secure file shredding; Explorer context menu opens a standalone *Unlock file* window. |
 | **🤖 FileKite AI Workbench (MCP)** | Bundled local MCP stdio server with theme-synced sidebar & standalone WebView2 window for Space, Search, Staging, previewed Batch actions, Safe Cleanup, and Unlock. |
 
 ---
@@ -109,7 +103,7 @@ No Node.js or Python runtime required. FileKite ships with **`FileKite.McpServer
 ## Quick Start (Users)
 
 No `.NET` installation or runtime setup required:
-1. Download `FileKite-v1.3.0-win-x64.zip` from [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest).
+1. Download `FileKite-v1.4.0-win-x64.zip` from [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest).
 2. **Extract the full ZIP** into a new, dedicated folder and double-click **`FileKite.exe`**.
 3. **Future updates**: starting with v1.3.0, FileKite supports silent background update downloads with SHA-256 verification and one-click atomic replacement & restart (configurable in *Settings → About*).
 4. **Safe uninstall**: run **`卸载 FileKite.exe`**. It removes only files matching its embedded `SHA-256` manifest and emptied package folders, preserving any user files, custom folders, and local profiles (with an optional checkbox to clear settings & index).
@@ -156,7 +150,7 @@ On first build, the scripts automatically fetch and SHA-256-verify pinned `BCUni
 .\scripts\test.ps1
 
 # 5. Package the portable release zip (includes FileKite.exe & uninstaller)
-.\scripts\package-release.ps1 -Version 1.3.0 -Architecture x64
+.\scripts\package-release.ps1 -Version 1.4.0 -Architecture x64
 ```
 
 ### Repository Layout

@@ -46,12 +46,16 @@ public static partial class NamingPlanner
         var items = planned.ToList();
         ResolveConflicts(items, request.Conflict, exists);
         // Compute final paths once from the original hierarchy (do not accidentally cascade A↔B swaps).
-        var directories = items.Where(x => x.CanRun && x.IsDirectory).OrderByDescending(x => x.Source!.Path.Length).ToArray();
+        var directories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+            if (item.CanRun && item.IsDirectory) directories.TryAdd(item.Source!.Path, item.Target);
         string Final(NamingPlanItem item)
         {
             var path = item.Target;
-            foreach (var ancestor in directories.Where(x => x.Id != item.Id && CopyPlanner.Within(item.Source!.Path, x.Source!.Path)))
-                path = ancestor.Target + path[ancestor.Source!.Path.Length..];
+            if (directories.Count == 0) return path;
+            for (var parent = Path.GetDirectoryName(item.Source!.Path); parent is not null; parent = Path.GetDirectoryName(parent))
+                if (directories.TryGetValue(parent, out var replacement))
+                    path = string.Concat(replacement, path.AsSpan(parent.Length));
             return path;
         }
         return new(request, items.Select(x => x with { FinalTarget = Final(x) }).ToArray());

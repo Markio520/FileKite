@@ -16,40 +16,48 @@ public static class SearchPinyin
     /// <summary>Identifies the ICU data used for derived search keys. Zero requires live matching.</summary>
     public static uint SearchKeyVersion => IcuVersion.Value;
 
+    public static void ClearCache()
+    {
+        lock (Sync) HanRuns.Clear();
+    }
+
     /// <summary>Builds the full, keyboard and initial strings used by ASCII filename searches.
     /// Other literal scripts or an unavailable reading retain the regular per-name matcher.</summary>
     public static bool TryGetSearchKeys(string name, out (string Full, string Keyboard, string Initials) keys)
+        => TryGetSearchKeys(name.AsSpan(), out keys);
+
+    public static bool TryGetSearchKeys(ReadOnlySpan<char> name, out (string Full, string Keyboard, string Initials) keys)
     {
         keys = ("", "", "");
         StringBuilder? full = null, keyboard = null, initials = null;
         int unchanged = 0;
         for (int i = 0; i < name.Length;)
         {
-            if (!Rune.TryGetRuneAt(name, i, out var rune)) return false;
+            if (Rune.DecodeFromUtf16(name[i..], out var rune, out var consumed) != System.Buffers.OperationStatus.Done) return false;
             if (!IsHan(rune))
             {
                 // Punctuation and emoji remain literal separators. A cased letter
                 // from another script can have a non-obvious OrdinalIgnoreCase fold.
                 if (!rune.IsAscii && Rune.IsLetterOrDigit(rune)) return false;
-                i += rune.Utf16SequenceLength;
+                i += consumed;
                 continue;
             }
             int start = i;
-            do { i += rune.Utf16SequenceLength; }
-            while (i < name.Length && Rune.TryGetRuneAt(name, i, out rune) && IsHan(rune));
-            if (Romanize(name.AsSpan(start, i - start)) is not { } forms) return false;
+            do { i += consumed; }
+            while (i < name.Length && Rune.DecodeFromUtf16(name[i..], out rune, out consumed) == System.Buffers.OperationStatus.Done && IsHan(rune));
+            if (Romanize(name[start..i]) is not { } forms) return false;
             full ??= new StringBuilder(name.Length * 2);
             keyboard ??= new StringBuilder(name.Length * 2);
             initials ??= new StringBuilder(name.Length);
-            full.Append(name, unchanged, start - unchanged).Append(forms.Full);
-            keyboard.Append(name, unchanged, start - unchanged).Append(forms.Keyboard);
-            initials.Append(name, unchanged, start - unchanged).Append(forms.Initials);
+            full.Append(name[unchanged..start]).Append(forms.Full);
+            keyboard.Append(name[unchanged..start]).Append(forms.Keyboard);
+            initials.Append(name[unchanged..start]).Append(forms.Initials);
             unchanged = i;
         }
         if (full != null)
-            keys = (full.Append(name, unchanged, name.Length - unchanged).ToString(),
-                keyboard!.Append(name, unchanged, name.Length - unchanged).ToString(),
-                initials!.Append(name, unchanged, name.Length - unchanged).ToString());
+            keys = (full.Append(name[unchanged..]).ToString(),
+                keyboard!.Append(name[unchanged..]).ToString(),
+                initials!.Append(name[unchanged..]).ToString());
         return true;
     }
 
@@ -120,37 +128,52 @@ public static class SearchPinyin
             var cache = HanRuns.GetAlternateLookup<ReadOnlySpan<char>>();
             if (cache.TryGetValue(run, out var result)) return result;
             if (HanLatin.Value is not { } converter) return null;
-            var buffer = new char[run.Length * 12 + 16];
-            run.CopyTo(buffer);
-            int length = run.Length, limit = length, error = 0;
-            Transform(converter, buffer, ref length, buffer.Length, 0, ref limit, ref error);
-            if (error > 0) return null;
-            var full = new StringBuilder(length);
-            StringBuilder? keyboard = null;
-            var initials = new StringBuilder(run.Length);
-            bool first = true;
-            foreach (char c in buffer.AsSpan(0, length))
+            int capacity = run.Length * 12 + 16;
+            char[]? rented = capacity > 512 ? System.Buffers.ArrayPool<char>.Shared.Rent(capacity) : null;
+            Span<char> buffer = rented is not null ? rented.AsSpan(0, capacity) : stackalloc char[capacity];
+            try
             {
-                if (char.IsWhiteSpace(c)) { first = true; continue; }
-                if (char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark)
+                run.CopyTo(buffer);
+                int length = run.Length, limit = length, error = 0;
+                TransformRef(converter, ref MemoryMarshal.GetReference(MemoryMarshal.Cast<char, ushort>(buffer)), ref length, buffer.Length, 0, ref limit, ref error);
+                if (error > 0) return null;
+                Span<char> fullBuf = length <= 256 ? stackalloc char[length] : new char[length];
+                Span<char> keyBuf = length <= 256 ? stackalloc char[length] : new char[length];
+                Span<char> initBuf = run.Length <= 128 ? stackalloc char[run.Length * 2 + 4] : new char[run.Length * 2 + 4];
+                int fullLen = 0, initLen = 0;
+                bool hasV = false, first = true;
+                foreach (char c in buffer[..length])
                 {
-                    if (c == '\u0308' && full.Length > 0 && full[^1] == 'u')
+                    if (char.IsWhiteSpace(c)) { first = true; continue; }
+                    if (char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark)
                     {
-                        keyboard ??= new StringBuilder(full.ToString());
-                        keyboard[^1] = 'v';
+                        if (c == '\u0308' && fullLen > 0 && fullBuf[fullLen - 1] == 'u')
+                        {
+                            if (!hasV)
+                            {
+                                fullBuf[..fullLen].CopyTo(keyBuf);
+                                hasV = true;
+                            }
+                            keyBuf[fullLen - 1] = 'v';
+                        }
+                        continue;
                     }
-                    continue;
+                    fullBuf[fullLen] = c;
+                    if (hasV) keyBuf[fullLen] = c;
+                    fullLen++;
+                    if (first && initLen < initBuf.Length) initBuf[initLen++] = c;
+                    first = false;
                 }
-                full.Append(c);
-                keyboard?.Append(c);
-                if (first) initials.Append(c);
-                first = false;
+                var spelling = new string(fullBuf[..fullLen]);
+                result = new(spelling, hasV ? new string(keyBuf[..fullLen]) : spelling, new string(initBuf[..initLen]));
+                if (HanRuns.Count >= 16384) HanRuns.Clear();
+                cache.TryAdd(run, result);
+                return result;
             }
-            var spelling = full.ToString();
-            result = new(spelling, keyboard?.ToString() ?? spelling, initials.ToString());
-            if (HanRuns.Count >= 4096) HanRuns.Clear();
-            cache.TryAdd(run, result);
-            return result;
+            finally
+            {
+                if (rented is not null) System.Buffers.ArrayPool<char>.Shared.Return(rented);
+            }
         }
     }
 
@@ -178,8 +201,8 @@ public static class SearchPinyin
 
     [DllImport("icu.dll", EntryPoint = "utrans_openU", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern Transliterator OpenNative(string id, int idLength, int direction, IntPtr rules, int rulesLength, IntPtr parseError, ref int error);
-    [DllImport("icu.dll", EntryPoint = "utrans_transUChars", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern void Transform(Transliterator converter, [In, Out] char[] buffer, ref int length, int capacity, int start, ref int limit, ref int error);
+    [DllImport("icu.dll", EntryPoint = "utrans_transUChars", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern void TransformRef(Transliterator converter, ref ushort buffer, ref int length, int capacity, int start, ref int limit, ref int error);
     [DllImport("icu.dll", EntryPoint = "utrans_close", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     private static extern void Close(IntPtr converter);
 

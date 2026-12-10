@@ -348,6 +348,10 @@ public sealed partial class WorkspaceLocalization
         ["进行中"] = "In progress",
         ["选择文件查看预览与详情"] = "Select a file to see its preview and details",
         ["预览与操作"] = "Preview and actions",
+        ["已迁移"] = "Migrated",
+        ["查看已无损搬家的目录账本、联接健康状态与一键迁回原盘"] = "View migrated folder ledger, junction health, and one-click restore",
+        ["无损搬家到其他盘"] = "Migrate folder losslessly",
+        ["将大文件夹搬到其他 NTFS 盘并在原位保留目录联接，原软件无感知"] = "Move large folders to another NTFS drive with an in-place junction so apps keep working",
         ["不限登记大小"] = "Any reported size",
         ["有登记大小"] = "Reported size available",
         ["无登记大小"] = "No reported size",
@@ -965,6 +969,80 @@ public sealed partial class WorkspaceLocalization
         ["选择输出文件以查看位置，或将结果继续流转到下一道工序"] = "Select an output to inspect it or send it to the next module",
         ["正在准备文件列表…"] = "Preparing file list…",
         ["选择文件查看信息"] = "Select a file to view details",
+
+        // File Shredder & Space Growth Tracker & Global QuickLook
+        ["文件粉碎"] = "File shredder",
+        ["粉碎目标"] = "Shred targets",
+        ["粉碎设置"] = "Shredder settings",
+        ["彻底粉碎（快速 · 1 遍覆写）"] = "Shred (Quick · 1-pass overwrite)",
+        ["彻底粉碎（标准 · 3 遍覆写）"] = "Shred (Standard · 3-pass overwrite)",
+        ["直接永久删除"] = "Delete permanently",
+        ["将需要粉碎或无法删除的文件拖到这里"] = "Drop files or folders to shred",
+        ["支持占用解锁、提权接管与防恢复覆写粉碎；也可点击右上角添加或从暂存区导入。"] = "Supports lock removal, ownership takeover, and overwrite shredding. Add from top right or Staging.",
+        ["权限不足时自动接管所有权"] = "Take ownership automatically on access denied",
+        ["遇到“拒绝访问”时可接管目录/文件所有权并补齐权限；不含内核驱动级强删。"] = "Takes ownership and grants full control on access denied; does not use kernel drivers.",
+        ["顽固占用兜底"] = "Stubborn lock fallback",
+        ["若关闭进程后仍无法立即删除，可由 Windows 在下次开机时自动移除（仅删除，不覆写）。"] = "If a file stays locked after closing apps, Windows can remove it on next reboot (delete only, no overwrite).",
+        ["加入重启时删除…"] = "Schedule delete on reboot…",
+        ["增量变化"] = "Growth",
+        ["变胖热点"] = "Hotspots",
+        ["自动聚焦真正产生增量的末端目录，避免父目录重复刷屏"] = "Focus on leaf folders causing actual growth instead of repeating parent folders",
+        ["保存基线"] = "Save baseline",
+        ["删除当前对比快照"] = "Delete selected baseline",
+        ["删除当前选中的历史快照"] = "Delete the currently selected baseline snapshot",
+        ["对比快照基线"] = "Baseline snapshot",
+        ["空间增量变化列表"] = "Space growth changes",
+        ["（根目录直接文件）"] = "(Direct files in root)",
+        ["带系统保护的进程无法自动结束，请手动关闭后重试，或使用下方「加入重启时删除」。"] = "Protected system processes cannot be closed automatically. Close them manually and retry, or schedule delete on reboot below.",
+
+        // v1.4.0 UI Polish & Bento Dialogs & Hub Arcs
+        ["粉碎强度"] = "Shred intensity",
+        ["快速粉碎"] = "Quick shred",
+        ["1 遍覆写 · 推荐"] = "1-pass · Recommended",
+        ["深度粉碎"] = "Deep shred",
+        ["3 遍覆写 · 高敏"] = "3-pass · High security",
+        ["不覆写 · 快速"] = "No overwrite · Fast",
+        ["可恢复"] = "Recoverable",
+        ["不可恢复"] = "Irreversible",
+        ["随机覆写并混淆文件名 · SSD 防常规恢复"] = "1-pass overwrite & name scrub · defeats standard recovery",
+        ["粉碎原理与安全说明"] = "Shredding details & safety",
+        ["查看详细说明"] = "View details",
+        ["粉碎覆写与硬件说明"] = "Overwrite & storage notes",
+        ["遇到“拒绝访问”时可接管目录/文件所有权并补齐权限；本工具不含内核驱动级强删，顽固占用可登记重启时删除。"] = "Takes ownership and grants access on permission denied; no kernel driver is used—stubborn locks can be scheduled for reboot deletion.",
+        ["执行权限"] = "Execution permissions",
+        ["自动接管所有权"] = "Take ownership automatically",
+        ["以管理员权限执行"] = "Run as administrator",
+        ["系统保护"] = "System",
+        ["受系统保护的进程请手动关闭，或使用下方登记重启删除。"] = "Close system-protected processes manually, or schedule delete on reboot below.",
+        ["关闭程序"] = "Close app",
+        ["结束进程"] = "End process",
+        ["若占用句柄无法释放，可登记在下次重启时由系统自动清理（仅删除，不覆写）。"] = "If file handles remain locked, schedule Windows to remove them on next reboot (delete only, no overwrite).",
+        ["没有匹配的软件"] = "No matching apps",
+        ["可调整搜索关键词或点击右上角刷新列表。"] = "Try adjusting search keywords or clicking Refresh in the top right.",
+        ["净变化"] = "Net change",
+        ["增长"] = "Grown",
+        ["释放"] = "Freed",
+        ["变化目录 / 路径"] = "Changed folder / path",
+        ["变化前 → 变化后"] = "Before → After",
+        ["净增减"] = "Net delta",
+        ["进入该目录查看"] = "Open folder in Space Analysis",
+        ["进入上级目录查看"] = "Open parent folder in Space Analysis",
+        ["同时包含两个词"] = "Match both words",
+        ["按扩展名筛选"] = "Filter by extension",
+        ["按文件大小筛选"] = "Filter by file size",
+        ["按修改日期筛选"] = "Filter by modified date",
+        ["排除包含该词的结果"] = "Exclude matching results",
+        ["任一种格式匹配"] = "Match either pattern",
+        ["仅限文件或文件夹"] = "Files or folders only",
+        ["全文"] = "Full-text",
+        ["同时搜索文档正文内容"] = "Also search document body text",
+        ["开启后直接输入关键词即可同时检索 PDF、Word、Excel、PPT、RTF 与文本文件的正文内容"] = "When enabled, keywords match filenames as well as PDF, Word, Excel, PPT, RTF, and text body content",
+        ["同时搜索文档与文件正文（PDF / Office / 文本）"] = "Also search document & file body text (PDF / Office / text)",
+        ["搜索名称或表达式（如 content:合同 ext:pdf;docx）"] = "Search names or expressions (e.g. content:invoice ext:pdf;docx)",
+        ["搜 PDF / Word / Excel / PPT / 文本正文"] = "Search PDF / Word / Excel / PPT / text body",
+        ["也可直接点亮搜索框右侧「全文」按钮，输入关键词同时检索 PDF、Word、Excel、PPT、OpenDocument、RTF 与各类文本/代码文件正文。"] = "Or toggle 'Full-text' inside the search box to search inside PDF, Word, Excel, PPT, OpenDocument, RTF, and text/code files directly.",
+        ["查看输出"] = "Outputs",
+        ["点击跳转"] = "Click to jump",
     };
 
     // Only format known machine-generated counts from the workspace. Free-form labels always pass through.
@@ -1026,9 +1104,18 @@ public sealed partial class WorkspaceLocalization
 
     public static string Translate(string sourceText)
     {
-        if (English.TryGetValue(sourceText, out var text)) return InterfaceText.Get(sourceText, text);
+        if (string.IsNullOrEmpty(sourceText)) return sourceText;
+        var language = InterfaceText.ResolvedLanguage(App.Preferences?.Current.Language ?? Core.Settings.InterfaceLanguage.System);
+        if (language == Core.Settings.InterfaceLanguage.SimplifiedChinese) return sourceText;
+        if (English.TryGetValue(sourceText, out var text))
+            return language == Core.Settings.InterfaceLanguage.English ? text : InterfaceText.Get(sourceText, text, language);
         foreach (var (rule, english) in StatusFormats)
-            if (rule.IsMatch(sourceText)) return InterfaceText.Get(sourceText, rule.Replace(sourceText, english, 1));
+        {
+            if (rule.IsMatch(sourceText))
+                return language == Core.Settings.InterfaceLanguage.English
+                    ? rule.Replace(sourceText, english, 1)
+                    : InterfaceText.Get(sourceText, "", language);
+        }
         return sourceText;
     }
 }

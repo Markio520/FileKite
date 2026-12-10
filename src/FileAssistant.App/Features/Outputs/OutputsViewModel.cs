@@ -12,8 +12,9 @@ namespace FileAssistant.App.Features.Outputs;
 public partial class OutputsViewModel(IFileInteraction interaction) : ObservableObject
 {
     private readonly List<OutputEntry> entries = [];
+    private readonly BatchObservableCollection<OutputEntry> visibleFiles = [];
     private IReadOnlyList<OutputEntry> selection = [];
-    public ObservableCollection<OutputEntry> VisibleFiles { get; } = [];
+    public ObservableCollection<OutputEntry> VisibleFiles => visibleFiles;
     public ObservableCollection<SelectionOption> Tasks { get; } = [new(0, "全部任务")];
     public WorkspaceViewModel Inspector { get; } = new();
     [ObservableProperty] public partial string SearchText { get; set; } = string.Empty;
@@ -38,21 +39,33 @@ public partial class OutputsViewModel(IFileInteraction interaction) : Observable
 
     public void ApplyPathChanges(IReadOnlyList<FileAssistant.Core.Features.CreateOrRename.PathChange> changes, IReadOnlyList<string>? removed = null)
     {
-        for (var i = 0; i < entries.Count; i++)
+        bool updated = false;
+        if (changes.Count > 0)
         {
-            var entry = entries[i]; var result = entry.Result;
-            entries[i] = new(entry.TaskId, entry.TaskName, result with
+            var map = Core.Features.CreateOrRename.NamingRulesEngine.CreatePathMapper(changes);
+            for (var i = 0; i < entries.Count; i++)
             {
-                FullPath = Core.Features.CreateOrRename.NamingRulesEngine.MapPath(result.FullPath, changes),
-                SourcePaths = result.SourcePaths.Select(x => Core.Features.CreateOrRename.NamingRulesEngine.MapPath(x, changes)).ToArray()
-            });
+                var entry = entries[i];
+                var result = entry.Result;
+                var fullPath = map(result.FullPath);
+                string[]? sources = null;
+                for (int source = 0; source < result.SourcePaths.Count; source++)
+                {
+                    string path = result.SourcePaths[source];
+                    string mapped = map(path);
+                    if (mapped != path) (sources ??= result.SourcePaths.ToArray())[source] = mapped;
+                }
+                if (fullPath == result.FullPath && sources is null) continue;
+                entries[i] = new(entry.TaskId, entry.TaskName, result with { FullPath = fullPath, SourcePaths = sources ?? result.SourcePaths });
+                updated = true;
+            }
         }
         if (removed is { Count: > 0 })
         {
             var deleted = removed.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            entries.RemoveAll(x => Core.Features.FileCollections.FileCollection.IsRemoved(x.FullPath, deleted));
+            updated |= entries.RemoveAll(x => Core.Features.FileCollections.FileCollection.IsRemoved(x.FullPath, deleted)) > 0;
         }
-        Refresh();
+        if (updated) Refresh();
     }
 
     public void Add(int taskId, string name, IReadOnlyList<ProducedFile> outputs)
@@ -73,9 +86,9 @@ public partial class OutputsViewModel(IFileInteraction interaction) : Observable
     partial void OnTaskIdChanged(int value) => Refresh();
     private void Refresh()
     {
-        SetSelection([]); VisibleFiles.Clear();
-        foreach (var entry in entries.Where(entry => (TaskId == 0 || entry.TaskId == TaskId) &&
-            (SearchText.Length == 0 || entry.FullPath.Contains(SearchText, StringComparison.OrdinalIgnoreCase)))) VisibleFiles.Add(entry);
+        SetSelection([]);
+        visibleFiles.ReplaceAll(entries.Where(entry => (TaskId == 0 || entry.TaskId == TaskId) &&
+            (SearchText.Length == 0 || entry.FullPath.Contains(SearchText, StringComparison.OrdinalIgnoreCase))));
         OnPropertyChanged(nameof(HasFiles)); OnPropertyChanged(nameof(TotalCount)); OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(IsEmpty)); OnPropertyChanged(nameof(VisibleOutputFiles));
     }

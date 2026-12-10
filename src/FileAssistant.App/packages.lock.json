@@ -213,7 +213,6 @@
       "FileKite.McpServer": {
         "type": "Project",
         "dependencies": {
-          "FileAssistant.BcuCore": "[1.0.0, )",
           "FileAssistant.Core": "[1.0.0, )",
           "FileAssistant.Indexing": "[1.0.0, )",
           "FileAssistant.Indexing.Windows": "[1.0.0, )",

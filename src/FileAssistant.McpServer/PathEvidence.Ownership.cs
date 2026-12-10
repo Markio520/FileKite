@@ -1,6 +1,7 @@
+using FileAssistant.Core.Paths;
 using FileAssistant.Infrastructure.Cleanup;
 using FileAssistant.Infrastructure.Duplicates;
-using UninstallTools.Factory;
+using FileAssistant.Infrastructure.Windows;
 
 namespace FileAssistant.McpServer;
 
@@ -27,11 +28,14 @@ public sealed partial class PathEvidence
         Inventory fresh;
         try
         {
-            var entries = new RegistryFactory([]).GetUninstallerEntries(_ => { });
-            fresh = new(entries.Where(item => !item.IsUpdate && !string.IsNullOrWhiteSpace(item.DisplayName))
-                .Select(item => new Installation(item.DisplayName, item.Publisher ?? "",
+            var entries = InstalledAppsSnapshot.ReadCached();
+            fresh = new(entries
+                .Select(item => new Installation(
+                    item.DisplayName,
+                    item.Publisher,
                     DuplicatePathPolicy.RegisteredLocation(item.InstallLocation, item.DisplayIcon, item.UninstallString),
-                    item.DisplayNameTrimmed, item.PublisherTrimmed,
+                    item.DisplayNameTrimmed,
+                    item.PublisherTrimmed,
                     Path.GetFileNameWithoutExtension(DuplicatePathPolicy.RegisteredExe(item.DisplayIcon))))
                 .ToArray(), null);
         }
@@ -60,16 +64,13 @@ public sealed partial class PathEvidence
         ("userProfile", Folder(Environment.SpecialFolder.UserProfile))
     ];
 
-    private static readonly HashSet<string> DevelopmentDirectories = new(StringComparer.OrdinalIgnoreCase)
-        { "node_modules", ".git", ".cache", "bin", "obj", ".gradle", ".nuget", ".venv", "__pycache__" };
-
     private static string Folder(Environment.SpecialFolder special) => Environment.GetFolderPath(special);
 
     private static string Category(string path)
     {
         var location = Locations.FirstOrDefault(item => item.path.Length != 0 && CleanupPathPolicy.Within(path, item.path)).category;
         if (location is "windows" or "programFiles") return location;
-        if (path.Split(Path.DirectorySeparatorChar).Any(DevelopmentDirectories.Contains)) return "developmentCache";
+        if (SystemPathCatalog.ContainsManagedSegment(path, SystemPathCatalog.DevelopmentCacheNames)) return "developmentCache";
         return location ?? (Same(path, Path.GetPathRoot(path)!) ? "volumeRoot" : "other");
     }
 

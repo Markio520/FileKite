@@ -42,6 +42,12 @@ internal sealed partial class WindowShell
         [DllImport("user32")] internal static extern nint DispatchMessageW(ref Message msg);
         [DllImport("user32")] internal static extern bool ShowWindow(nint hwnd, int cmd);
         [DllImport("user32")] internal static extern bool SetForegroundWindow(nint hwnd);
+        [DllImport("user32")] internal static extern bool BringWindowToTop(nint hwnd);
+        [DllImport("user32")] internal static extern nint GetForegroundWindow();
+        [DllImport("user32")] internal static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+        [DllImport("kernel32")] internal static extern uint GetCurrentThreadId();
+        [DllImport("user32")] internal static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+        [DllImport("user32")] internal static extern bool AllowSetForegroundWindow(int processId);
         [DllImport("user32")] internal static extern bool IsIconic(nint hwnd);
         [DllImport("user32")] internal static extern bool IsZoomed(nint hwnd);
         [DllImport("user32")] internal static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);

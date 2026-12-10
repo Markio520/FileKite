@@ -103,14 +103,25 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
     }
 
     public async Task<(LauncherItem[] Items, bool Partial)> QueryAsync(string text, LauncherFilter filter,
-        IReadOnlyList<LauncherItem> shortcuts, AppSettings settings, Action<LauncherItem[]> localResults, CancellationToken token)
+        IReadOnlyList<LauncherItem> shortcuts, AppSettings settings, Action<LauncherItem[]> localResults, CancellationToken token,
+        IProgress<SearchProgress>? progress = null)
     {
-        var request = LauncherCatalog.Request(filter, text) with { PinyinSearch = settings.PinyinSearch,
-            ShowHidden = settings.ShowHidden, ExcludedDirectories = settings.ExcludedDirectories };
+        var parsed = LauncherCatalog.ParsePrefixedQuery(filter, text);
+        var request = LauncherCatalog.Request(filter, text) with
+        {
+            PinyinSearch = settings.PinyinSearch,
+            ShowHidden = settings.ShowHidden,
+            ExcludedDirectories = settings.ExcludedDirectories,
+            ContentLimitMB = settings.ContentLimitMB
+        };
         var previous = history;
         var local = await Task.Run(() =>
         {
+#if WINDOWS
+            var evaluate = SearchRules.Compile(request, contentMatcher: Indexing.LocalSearchFiles.ContentMatcher(request, token));
+#else
             var evaluate = SearchRules.Compile(request);
+#endif
             var excluded = new SearchDirectoryFilter(request.ExcludedDirectories);
             var saved = previous.Select(v => new SearchFile(v.Path, Directory.Exists(v.Path), null, null))
                 .Where(f => f.IsFolder || File.Exists(f.FullPath)).Select(resolve);
@@ -121,9 +132,9 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
             }).ToArray();
         }, token);
         token.ThrowIfCancellationRequested();
-        if (local.Length > 0) localResults(LauncherCatalog.Rank(local, previous, DateTimeOffset.UtcNow, text));
-        var page = await index.SearchAsync(request, [], null, token);
+        if (local.Length > 0) localResults(LauncherCatalog.Rank(local, previous, DateTimeOffset.UtcNow, parsed.Text));
+        var page = await index.SearchAsync(request, [], progress, token);
         return (await Task.Run(() => LauncherCatalog.Rank(local.Concat(page.Items.Select(resolve)),
-            previous, DateTimeOffset.UtcNow, text), token), page.IsPartialIndex);
+            previous, DateTimeOffset.UtcNow, parsed.Text), token), page.IsPartialIndex);
     }
 }

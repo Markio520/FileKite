@@ -4,6 +4,7 @@ using FileAssistant.McpServer;
 using FileAssistant.Core.Features.SpaceAnalysis;
 using Microsoft.Data.Sqlite;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace FileAssistant.McpServer.Tests;
 
@@ -164,6 +165,26 @@ public sealed class ExplorerDataTests : IDisposable
         Assert.Equal("needsIndex", explorer.Browse(Root, true, 0, 50).Source);
         Assert.Equal("needsIndex", explorer.Search("ext:pdf", null, null, 0, 50).Source);
         Assert.False(Directory.Exists(Profile));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StagingReadsIndexedLogicalSizesAndCountsNestedSelectionsOnce(bool live)
+    {
+        var store = Save(Root, live);
+        var scan = Assert.Single(new IndexCatalog(Cache).List());
+        Assert.Equal(40 * 1024, store.ReadDirectoryLogicalBytes(scan, Folder, default));
+        Assert.Null(store.ReadDirectoryLogicalBytes(scan, Document, default));
+        File.WriteAllBytes(Document, new byte[96 * 1024]);
+
+        var tools = new WorkbenchTools(Profile);
+        var args = JsonSerializer.SerializeToElement(new { action = "add", paths = new[] { Root, Folder, Document } });
+        var basket = JsonSerializer.SerializeToElement(tools.Call("filekite_staging", args), McpSession.Json);
+        Assert.Equal(104 * 1024, basket.GetProperty("totalBytes").GetInt64());
+        var sizes = basket.GetProperty("items").EnumerateArray().ToDictionary(item => item.GetProperty("path").GetString()!, item => item.GetProperty("sizeBytes").GetInt64());
+        Assert.Equal(40 * 1024, sizes[Folder]);
+        Assert.Equal(96 * 1024, sizes[Document]);
     }
 
     [Fact]

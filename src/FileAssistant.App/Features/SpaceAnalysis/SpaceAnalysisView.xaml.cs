@@ -54,11 +54,11 @@ public sealed partial class SpaceAnalysisView : UserControl
             .Select(kind => new SelectionOption((int)kind, SpaceKinds.Label(kind))).ToArray();
         Loaded += (_, _) => { model.Changed += ModelChanged; WorkspaceLocalization.LanguageChanged += OnLanguageChanged; model.SetIndexViewActive(active); Render(); };
         Unloaded += (_, _) => { model.SetIndexViewActive(false); model.Changed -= ModelChanged; WorkspaceLocalization.LanguageChanged -= OnLanguageChanged; FilePreview.File = null; };
-        ActualThemeChanged += (_, _) => { shownTypes = null; Render(); };
+        ActualThemeChanged += (_, _) => { shownTypes = null; shownGrowthReport = null; Render(); };
     }
 
     private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
-    private void OnLanguageChanged(object? sender, EventArgs e) { shownTypes = null; Render(); }
+    private void OnLanguageChanged(object? sender, EventArgs e) { shownTypes = null; shownGrowthReport = null; shownBaselines = null; Render(); }
 
     public void SetActive(bool value)
     {
@@ -98,7 +98,9 @@ public sealed partial class SpaceAnalysisView : UserControl
         shownFolder = -1;
         inspecting = null;
         pageRows = [];
-        Rows.ItemsSource = Types.ItemsSource = Crumbs.ItemsSource = null;
+        Rows.ItemsSource = Types.ItemsSource = GrowthRows.ItemsSource = Crumbs.ItemsSource = null;
+        shownGrowthReport = null;
+        shownBaselines = null;
         RenderDistributionBar(null, []);
     }
 
@@ -121,7 +123,9 @@ public sealed partial class SpaceAnalysisView : UserControl
             shownFolder = -1;
             inspecting = null;
             pageRows = [];
-            Rows.ItemsSource = Types.ItemsSource = Crumbs.ItemsSource = null;
+            Rows.ItemsSource = Types.ItemsSource = GrowthRows.ItemsSource = Crumbs.ItemsSource = null;
+        shownGrowthReport = null;
+        shownBaselines = null;
             RenderDistributionBar(null, []);
         }
         Render();
@@ -138,6 +142,7 @@ public sealed partial class SpaceAnalysisView : UserControl
             var snapshot = model.Snapshot;
             var busy = model.IsBusy;
             DriveMenu.IsEnabled = ScopeBox.IsEnabled = BrowseButton.IsEnabled = !busy;
+            RefreshMigrationsBadge();
             ScanButton.IsEnabled = !busy && ReadScope().Length > 0;
             var rescanning = snapshot is not null && string.Equals(snapshot.Root, ReadScope(), StringComparison.OrdinalIgnoreCase);
             ScanButton.Content = rescanning ? T("重新扫描", "Rescan") : T("开始扫描", "Start scan");
@@ -188,7 +193,8 @@ public sealed partial class SpaceAnalysisView : UserControl
             DirectoryTab.IsChecked = model.View == SpaceView.Directory;
             LargeTab.IsChecked = model.View == SpaceView.LargeFiles;
             TypeTab.IsChecked = model.View == SpaceView.Types;
-            DirectoryTab.IsEnabled = LargeTab.IsEnabled = TypeTab.IsEnabled = snapshot is not null && !busy;
+            GrowthTab.IsChecked = model.View == SpaceView.Growth;
+            DirectoryTab.IsEnabled = LargeTab.IsEnabled = TypeTab.IsEnabled = GrowthTab.IsEnabled = snapshot is not null && !busy;
             KindMenu.SelectedValue = (int)model.Filter.Kind;
             var hasBounds = model.Filter.Minimum.HasValue || model.Filter.Maximum.HasValue ||
                 model.Filter.ModifiedFrom.HasValue || model.Filter.ModifiedBefore.HasValue;
@@ -201,9 +207,12 @@ public sealed partial class SpaceAnalysisView : UserControl
             KindMenu.IsEnabled = FilterButton.IsEnabled = !busy;
 
             var showTypes = snapshot is not null && model.View == SpaceView.Types;
-            Rows.Visibility = Show(snapshot is not null && !showTypes);
+            var showGrowth = snapshot is not null && model.View == SpaceView.Growth;
+            Rows.Visibility = Show(snapshot is not null && !showTypes && !showGrowth);
             Types.Visibility = Show(showTypes);
-            ListHeader.Visibility = Show(!showTypes);
+            GrowthPanel.Visibility = Show(showGrowth);
+            ListHeader.Visibility = Show(!showTypes && !showGrowth);
+            RenderGrowth(snapshot, showGrowth, busy);
             var highlight = model.Result is not null && !busy ? model.TakeHighlight() : null;
             if (!ReferenceEquals(shownResult, model.Result) || displayChanged)
             {
@@ -245,7 +254,7 @@ public sealed partial class SpaceAnalysisView : UserControl
                 segment.Bar.IsEnabled = segment.Legend.IsEnabled = !busy;
                 segment.SetSelected(model.View == SpaceView.LargeFiles && model.Filter.Kind == segment.Kind);
             }
-            RenderListState(snapshot, showTypes);
+            RenderListState(snapshot, showTypes, showGrowth);
             RenderMap(snapshot);
             if (displayChanged) Treemap.RefreshDisplay();
             RenderInspector();
@@ -418,12 +427,12 @@ public sealed partial class SpaceAnalysisView : UserControl
         if (!model.IsBusy) model.SetFilter(new(kind));
     }
 
-    private void RenderListState(SpaceSnapshot? snapshot, bool showTypes)
+    private void RenderListState(SpaceSnapshot? snapshot, bool showTypes, bool showGrowth)
     {
         var result = model.Result;
         var count = result?.Indices.Length ?? 0;
         var totalPages = Math.Max(1, (count + PageSize - 1) / PageSize);
-        PageButtons.Visibility = Show(!showTypes && totalPages > 1);
+        PageButtons.Visibility = Show(!showTypes && !showGrowth && totalPages > 1);
         PrevPage.IsEnabled = page > 0;
         NextPage.IsEnabled = page + 1 < totalPages;
         PageNumber.Text = $"{page + 1:N0} / {totalPages:N0}";
@@ -431,6 +440,7 @@ public sealed partial class SpaceAnalysisView : UserControl
         ResultsSummary.Text = snapshot is null
             ? (selectedVolume is { } disk ? $"{Capacity(disk)}   ·   " + T("点击「开始扫描」查看目录与大文件", "Click \"Start scan\" to inspect folders and large files") : T("0 项   ·   选择磁盘或文件夹后开始扫描", "0 items   ·   Choose a drive or folder to start scanning"))
             : showTypes ? T("扫描范围内的类型分布 · 选择类型查看文件", "Type breakdown in scope · Select a type to view files")
+            : showGrowth ? GrowthFooterText()
             : result is null ? "" : ResultLabel(result);
         ToolTipService.SetToolTip(ResultsSummary, ResultsSummary.Text);
         NameHeader.Content = SortLabel(T("名称", "Name"), SpaceSort.Name);
@@ -443,7 +453,9 @@ public sealed partial class SpaceAnalysisView : UserControl
         DateHeader.Content = SortLabel(T("修改日期", "Modified"), SpaceSort.Modified);
 
         var busy = model.IsBusy;
-        Empty.Visibility = Show(model.IsLoadingView || snapshot is null || (showTypes ? model.TypeTotals.Count == 0 : count == 0));
+        var growthLoading = showGrowth && model.IsComputingGrowth && model.GrowthReport is null;
+        var growthEmpty = showGrowth && !model.IsComputingGrowth && (model.GrowthReport is null || model.GrowthReport.Items.Count == 0);
+        Empty.Visibility = Show((showGrowth ? growthLoading || growthEmpty : model.IsLoadingView) || snapshot is null || (showTypes ? model.TypeTotals.Count == 0 : !showGrowth && count == 0));
         EmptyActions.Visibility = Show(snapshot is null && !busy);
         EmptyScanButton.IsEnabled = !busy && ReadScope().Length > 0;
         if (model.Scanning)
@@ -459,6 +471,20 @@ public sealed partial class SpaceAnalysisView : UserControl
             EmptyBody.Text = selectedVolume is { } selectedDisk
                 ? $"{Capacity(selectedDisk)}\n" + T("点击「开始扫描」查看目录占用排行、大文件与空间矩形图。", "Click \"Start scan\" to view largest folders, large files, and treemap.")
                 : T("选择磁盘或文件夹后开始扫描，查看彩色容量分布条、目录占用排行、大文件与空间矩形图。", "Choose a drive or folder to inspect usage distribution, largest folders, large files, and treemap.");
+        }
+        else if (showGrowth && model.IsComputingGrowth)
+        {
+            EmptyTitle.Text = T("正在对比空间快照", "Comparing space snapshots");
+            EmptyBody.Text = T("正在计算各目录净变化并定位变胖热点…", "Calculating net folder deltas and hotspots…");
+        }
+        else if (showGrowth)
+        {
+            EmptyTitle.Text = model.GrowthReport is null
+                ? T("已记录本次空间基线", "Current space baseline saved")
+                : T("相比所选基线暂无显著变化", "No significant changes vs. selected baseline");
+            EmptyBody.Text = model.GrowthReport is null
+                ? T("下次再次扫描此位置时，即可一键对比哪些文件夹变胖了。你也可以点击右上角「保存基线」固定当前状态。", "Scan this location again later to see which folders grew. You can also click \"Save baseline\" to pin this snapshot.")
+                : T("所有目录变化均小于 1 MiB；可切换其他历史基线或稍后重新扫描。", "All folder deltas are under 1 MiB. Try another baseline or rescan later.");
         }
         else if (model.IsLoadingView)
         {
@@ -528,7 +554,7 @@ public sealed partial class SpaceAnalysisView : UserControl
     private void RenderMap(SpaceSnapshot? snapshot)
     {
         var map = model.Map;
-        var shown = snapshot is not null && map?.Folder == model.Folder;
+        var shown = snapshot is not null && model.View != SpaceView.Growth && map?.Folder == model.Folder;
         MapRegion.Visibility = Show(shown);
         MapSummary.Text = map is { Bytes: > 0 }
             ? T($"本层 · {SpaceLabels.Size(map.Bytes)}", $"Current level · {SpaceLabels.Size(map.Bytes)}")
@@ -609,6 +635,9 @@ public sealed partial class SpaceAnalysisView : UserControl
             snapshot.Volume is { } volume && CanVerifyVolume(volume));
         OpenItem.IsEnabled = selection.Length == 1 && !entry.IsSkipped && !entry.IsCloud;
         TransferButton.IsEnabled = selection.Any(item => !snapshot.Entries[item].IsSkipped);
+        var canMigrate = selection.Length == 1 && entry.IsDirectory && id != 0 && !entry.IsSkipped && !entry.IsCloud && !entry.Stamp.IsReparsePoint;
+        MigrateButton.Visibility = Show(canMigrate);
+        MigrateButton.IsEnabled = canMigrate && !model.IsBusy;
         FilePreview.Visibility = Show(DetailsPane.IsPaneOpen && !entry.IsDirectory && !entry.IsSkipped && !entry.IsCloud && !entry.Stamp.IsReparsePoint && !model.IsBusy);
         FilePreview.Glyph = row.Glyph;
         var preview = FilePreview.Visibility == Visibility.Visible ? snapshot.FileOf(id) : null;
@@ -674,9 +703,21 @@ public sealed partial class SpaceAnalysisView : UserControl
         if (model.IsBusy || showingDialog || scope.Length == 0) return;
         if (model.Pending.Count > 0)
         {
-            var dialog = FileCollectionDialogs.Dialog(this, T("重新扫描", "Rescan"),
-                new TextBlock { Text = T("本次扫描会清空待处理清单。需要处理的项目可从新结果中重新选择。", "This scan will clear the pending review list. You can re-select items from the new results."), TextWrapping = TextWrapping.Wrap }, T("重新扫描", "Rescan"));
-            if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
+            showingDialog = true;
+            bool confirmed;
+            try
+            {
+                confirmed = await Controls.BentoDialog.ConfirmAsync(this, new Controls.BentoConfirmOptions
+                {
+                    Title = T("重新扫描？", "Rescan?"),
+                    Subtitle = T("本次扫描会清空待处理清单。需要处理的项目可从新结果中重新选择。", "This scan will clear the pending review list. You can re-select items from the new results."),
+                    Glyph = "\uE72C",
+                    PrimaryText = T("重新扫描", "Rescan"),
+                    AutomationId = "SpaceRescanConfirm"
+                });
+            }
+            finally { showingDialog = false; }
+            if (!confirmed) return;
         }
         var rescan = model.Snapshot is { } current && string.Equals(Path.TrimEndingDirectorySeparator(scope),current.Root,StringComparison.OrdinalIgnoreCase);
         await model.ScanAsync(scope, precise || rescan);

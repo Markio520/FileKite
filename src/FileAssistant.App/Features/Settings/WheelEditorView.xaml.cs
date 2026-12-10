@@ -15,7 +15,7 @@ public sealed partial class WheelEditorView : UserControl
     private readonly List<WheelAction> picked = [];
     private WheelAction[] favorites = [];
     private RadialWheelSettings wheel => App.Preferences.Current.Wheel;
-    private int selected = -1, hovered = -1, lastPage = -1, lastFlipDirection = 1;
+    private int selected = -1, hovered = -1, hoveredHubPage = -1, lastPage = -1, lastFlipDirection = 1;
     private bool hubHovered;
     private string category = "filekite";
     private bool batch, rendering, attached;
@@ -32,7 +32,7 @@ public sealed partial class WheelEditorView : UserControl
             RefreshSettings();
             await LoadFavorites();
         };
-        Unloaded += (_, _) => { attached = false; StopRecording(); toastTimer.Stop(); ClearDragGhost(); libraryPointerId = null; libraryDragging = false; externalDragging = false; hubHovered = false; dragAction = null; };
+        Unloaded += (_, _) => { attached = false; StopRecording(); toastTimer.Stop(); ClearDragGhost(); libraryPointerId = null; libraryDragging = false; externalDragging = false; hubHovered = false; hoveredHubPage = -1; dragAction = null; };
         ActualThemeChanged += (_, _) => { if (attached) RefreshSettings(); };
         AutomationProperties.SetAutomationId(this, "Settings.Wheel.Editor");
         WheelTitle.Text = T("快捷轮盘", "Quick wheel");
@@ -130,7 +130,7 @@ public sealed partial class WheelEditorView : UserControl
             if (lastPage != wheel.ActivePage)
             {
                 animatePageTurn = attached && lastPage >= 0;
-                lastPage = wheel.ActivePage; selected = hovered = -1; hubHovered = false;
+                lastPage = wheel.ActivePage; selected = hovered = hoveredHubPage = -1; hubHovered = false;
             }
             if (selected >= wheel.Count) selected = -1;
             WheelTitle.Text = T("快捷轮盘", "Quick wheel");
@@ -358,6 +358,12 @@ public sealed partial class WheelEditorView : UserControl
     {
         lastFlipDirection = page >= wheel.ActivePage ? 1 : -1;
         return save(w => w with { ActivePage = Math.Clamp(page, 0, w.Pages.Length - 1) });
+    }
+    private Task JumpToPage(int page)
+    {
+        int target = Math.Clamp(page, 0, wheel.Pages.Length - 1);
+        lastFlipDirection = RadialWheelSettings.ShortestFlipDirection(wheel.ActivePage, target, wheel.Pages.Length);
+        return save(w => w with { ActivePage = target });
     }
     private Task Flip(int delta)
     {

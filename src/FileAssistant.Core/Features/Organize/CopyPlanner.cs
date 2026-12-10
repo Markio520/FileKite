@@ -1,29 +1,11 @@
+using FileAssistant.Core.Models;
+using FileAssistant.Core.Paths;
 using FileAssistant.Core.Settings;
 
 namespace FileAssistant.Core.Features.Organize;
 
 public static class CopyPlanner
 {
-    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
-        { "jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff", "svg", "ico", "avif", "heic", "heif", "jxl" };
-
-    private static readonly HashSet<string> SheetExtensions = new(StringComparer.OrdinalIgnoreCase)
-        { "xls", "xlsx", "ods", "csv", "tsv", "xlsm" };
-
-    private static readonly HashSet<string> PresentationExtensions = new(StringComparer.OrdinalIgnoreCase)
-        { "ppt", "pptx", "odp", "ppsx" };
-
-    private static readonly HashSet<string> DocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
-        { "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "markdown", "wps", "epub" };
-
-    private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
-        { "mp4", "mkv", "mov", "webm", "avi", "wmv", "flv", "m4v", "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma" };
-
-    private static readonly HashSet<string> ArchiveExtensions = new(StringComparer.OrdinalIgnoreCase)
-        { "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "tgz", "iso" };
-
-    private static readonly HashSet<string> InstallerExtensions = new(StringComparer.OrdinalIgnoreCase)
-        { "exe", "msi", "msix", "msixbundle", "appx", "bat", "cmd" };
 
     public static CopyPlan Create(
         CopyRequest request,
@@ -492,32 +474,11 @@ public static class CopyPlanner
         !value.EndsWith(' ') &&
         value.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar, ':', '*', '?', '"', '<', '>', '|']) < 0;
 
-    public static bool MatchesGatherFilter(string path, GatherFilter filter)
-    {
-        if (filter == GatherFilter.All) return true;
-        var ext = Path.GetExtension(path).TrimStart('.');
-        if (ext.Length == 0) return false;
-        return filter switch
-        {
-            GatherFilter.DocumentsAndSheets => DocumentExtensions.Contains(ext) || SheetExtensions.Contains(ext) || PresentationExtensions.Contains(ext),
-            GatherFilter.Images => ImageExtensions.Contains(ext),
-            _ => true
-        };
-    }
+    public static bool MatchesGatherFilter(string path, GatherFilter filter) =>
+        FileCategoryCatalog.MatchesGatherFilter(path, filter);
 
-    public static string CategoryFolder(string path)
-    {
-        var ext = Path.GetExtension(path).TrimStart('.');
-        if (ext.Length == 0) return "其他文件";
-        if (ImageExtensions.Contains(ext)) return "图片";
-        if (SheetExtensions.Contains(ext)) return "表格";
-        if (PresentationExtensions.Contains(ext)) return "演示";
-        if (DocumentExtensions.Contains(ext)) return "文档";
-        if (MediaExtensions.Contains(ext)) return "音视频";
-        if (ArchiveExtensions.Contains(ext)) return "压缩包";
-        if (InstallerExtensions.Contains(ext)) return "安装程序";
-        return "其他文件";
-    }
+    public static string CategoryFolder(string path) =>
+        FileCategoryCatalog.CopyCategoryFolder(path);
 
     public static CopyPlan Decide(CopyPlan plan, Guid id, CopyDecision decision, Func<string, CopyTarget?> target)
     {
@@ -570,21 +531,20 @@ public static class CopyPlanner
 
     public static bool Equal(string a, string b) => string.Equals(Normalize(a), Normalize(b), StringComparison.OrdinalIgnoreCase);
 
-    public static bool Within(string path, string parent)
-    {
-        path = Normalize(path);
-        parent = Normalize(parent);
-        return string.Equals(path, parent, StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith(Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-    }
+    public static bool Within(string path, string parent) =>
+        WindowsPathSyntax.IsSameOrUnder(Normalize(path), Normalize(parent));
 
     public static string Normalize(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) throw new ArgumentException("请填写完整的磁盘或网络目录路径。");
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        foreach (var segment in full[(Path.GetPathRoot(full)?.Length ?? 0)..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+        var rel = full.AsSpan(Path.GetPathRoot(full)?.Length ?? 0).TrimStart([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+        foreach (var range in rel.SplitAny(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+        {
+            var segment = rel[range];
             if (segment.Length > 255 || segment.EndsWith('.') || segment.EndsWith(' ') || segment.Contains(':'))
                 throw new ArgumentException("路径包含过长的单个名称、不支持的名称或数据流。");
+        }
         return full;
     }
 

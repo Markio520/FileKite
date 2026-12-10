@@ -13,11 +13,17 @@ public static partial class IndexedFileSearch
         => Query(stores, request, token, notice, null);
 
     public static SearchPage Query(IEnumerable<IndexStore> stores, SearchRequest request, CancellationToken token, string? notice,
-        IReadOnlyList<string>? unavailablePaths)
+        IReadOnlyList<string>? unavailablePaths) => Query(stores, request, token, notice, unavailablePaths, null);
+
+    public static SearchPage Query(IEnumerable<IndexStore> stores, SearchRequest request, CancellationToken token, string? notice,
+        IReadOnlyList<string>? unavailablePaths, IProgress<SearchProgress>? progress)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(request.Offset);
         ArgumentOutOfRangeException.ThrowIfNegative(request.PageSize);
         var expression = SearchRules.Compile(request);
+        bool hasContent = expression.Filters.Concat(expression.Groups.SelectMany(group => group))
+            .Any(term => term.Condition.Field is SearchField.Content or SearchField.NameOrContent);
+        var scan = hasContent && progress is not null ? new ContentScan(request, progress) : null;
         var sources = stores.DistinctBy(s => s.DatabasePath, StringComparer.OrdinalIgnoreCase).OrderBy(s => s.DatabasePath, StringComparer.Ordinal).ToArray();
         var readers = new List<SearchCursor>();
         try
@@ -28,7 +34,7 @@ public static partial class IndexedFileSearch
             foreach (var store in sources)
             {
                 token.ThrowIfCancellationRequested();
-                readers.Add(new(store, expression, request, sources.Length == 1 ? request.Offset : 0, token, unavailablePaths, seek));
+                readers.Add(new(store, expression, request, sources.Length == 1 ? request.Offset : 0, token, unavailablePaths, seek, scan));
             }
             if (seek && readers.All(reader => reader.CanSeek))
                 return Describe(ReadRankedPage(readers, request, order, token), readers.Sum(CountWithRoot));
@@ -112,7 +118,7 @@ public static partial class IndexedFileSearch
             var names = StringComparer.OrdinalIgnoreCase;
             int value = request.Sort switch
             {
-                SearchSort.Path => names.Compare(x.Directory, y.Directory),
+                SearchSort.Path => x.CompareDirectoryTo(y),
                 SearchSort.Size => Nullable.Compare(x.Size, y.Size),
                 SearchSort.Modified => Nullable.Compare(x.Modified, y.Modified),
                 _ => x.CompareNameTo(y)};
@@ -127,7 +133,7 @@ public static partial class IndexedFileSearch
     {
         private readonly SqliteConnection db;
         private readonly SqliteTransaction tx;
-        private readonly CancellationTokenRegistration stop;
+        private readonly IndexStore.SqliteInterruptScope stop;
         private SqliteCommand? query;
         private SqliteCommand? usageQuery;
         private readonly bool namesOnly;
@@ -145,21 +151,21 @@ public static partial class IndexedFileSearch
         public SearchFile Current { get; private set; } = null!;
 
         public SearchCursor(IndexStore store, CompiledSearch match, SearchRequest request, int offset, CancellationToken token,
-            IReadOnlyList<string>? unavailablePaths, bool seek = false)
+            IReadOnlyList<string>? unavailablePaths, bool seek = false, ContentScan? scan = null)
         {
             db = IndexStore.Open(store.DatabasePath, false);
             stop = IndexStore.InterruptOnCancel(db, token);
             try
             {
                 tx = db.BeginTransaction(deferred: true);
-                var info = IndexStore.ReadInfo(db, tx) ?? throw new InvalidDataException("索引未完成。");
-                Generation = info.Generation;
-                IsBuildingNames = info.IsBuildingNames;
-                IndexedItems = (long)info.Files + info.Folders;
-                AccessErrors = info.IssueCounts.GetValueOrDefault(SpaceIssueKind.Access);
-                namesOnly = info.Method == IndexStore.NameIndexMethod;
-                bool liveDirectories = unavailablePaths == null || IndexStore.PrepareDirectoryLookup(db, tx, info.Root);
-                bool omitMissing = IndexStore.PrepareMissingRows(db, tx, info.Root, unavailablePaths);
+                var header = IndexStore.ReadSearchHeader(db, tx) ?? throw new InvalidDataException("索引未完成。");
+                Generation = header.Generation;
+                IsBuildingNames = header.IsBuildingNames;
+                IndexedItems = (long)header.Files + header.Folders;
+                AccessErrors = header.AccessErrors;
+                namesOnly = header.Method == IndexStore.NameIndexMethod;
+                bool liveDirectories = IndexStore.PrepareDirectoryLookup(db, tx, header.Root);
+                bool omitMissing = IndexStore.PrepareMissingRows(db, tx, header.Root, unavailablePaths);
                 var visibility = store.Visibility(db, tx, request, Generation, token);
                 if (visibility != null) db.CreateFunction<int, bool>("SEARCH_VISIBLE", visibility.Allows, isDeterministic: true);
                 bool rootVisible = visibility?.Allows(0) != false;
@@ -172,7 +178,7 @@ public static partial class IndexedFileSearch
                         row.Read();
                         var stamp = row.GetInt64(0);
                         var attributes = (FileAttributes)row.GetInt32(1);
-                        var file = SearchFile.FromAttributes(info.Root, attributes, null,
+                        var file = SearchFile.FromAttributes(header.Root, attributes, null,
                             stamp is > 0 and <= 2650467743999999999 ? new DateTimeOffset(DateTime.FromFileTimeUtc(stamp)) : null);
                         if (match.Matches(file))
                         {
@@ -209,7 +215,7 @@ public static partial class IndexedFileSearch
                         && extensions[0].Length <= 8 && IndexStore.HasPackedNames(db, tx))
                         extension = extensions[0].ToUpperInvariant();
                 }
-                long visibleTotal = (long)info.Files + info.Folders - (visibility?.Count ?? 0) - (rootVisible ? 1 : 0);
+                long visibleTotal = (long)header.Files + header.Folders - (visibility?.Count ?? 0) - (rootVisible ? 1 : 0);
                 if (seek && liveDirectories && !omitMissing && !namesOnly && (term != null || extension != null) &&
                     visibleTotal <= int.MaxValue && IndexStore.HasPackedNames(db, tx))
                 {
@@ -244,7 +250,7 @@ public static partial class IndexedFileSearch
                     query.Transaction = tx;
                     query.CommandText = "SELECT d.prefix||e.name,e.attrs," + SqlFilter.Size + "," + SqlFilter.Time +
                         " FROM json_each($ids) i JOIN entries e ON e.id=i.value JOIN live_dirs d ON d.id=e.parent ORDER BY i.key";
-                    query.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+                    query.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids, FileAssistant.Core.Settings.SpaceDataJsonContext.Default.IReadOnlyListInt32));
                     reader = query.ExecuteReader();
                     return;
                 }
@@ -270,13 +276,25 @@ public static partial class IndexedFileSearch
                 if (visibility != null) where = filter.ReadsContent ? "SEARCH_VISIBLE(e.id) AND " + where : where + " AND SEARCH_VISIBLE(e.id)";
                 if (filter.ReadsContent)
                 {
-                    // Share the set between count and page reads. Never reread a file to produce the same result page.
-                    query.CommandText = "CREATE TEMP TABLE content_hits(id INTEGER PRIMARY KEY); INSERT INTO content_hits SELECT e.id" + joined + " WHERE e.id>0 AND " + where;
-                    query.ExecuteNonQuery();
+                    if (filter.UseParallelContentPrefilter)
+                    {
+                        PopulateParallelContentHits(db, tx, query, header.Root, request, joined, where, token, scan);
+                    }
+                    else
+                    {
+                        // Share the set between count and page reads. Never reread a file to produce the same result page.
+                        query.CommandText = "CREATE TEMP TABLE content_hits(id INTEGER PRIMARY KEY); INSERT INTO content_hits SELECT e.id" + joined + " WHERE e.id>0 AND " + where;
+                        query.ExecuteNonQuery();
+                    }
                     where = "e.id IN (SELECT id FROM content_hits)";
                 }
-                if (unfiltered)
-                    Total = (long)info.Files + info.Folders - (visibility?.Count ?? 0) - (rootVisible ? 1 : 0);
+                if (filter.ReadsContent)
+                {
+                    query.CommandText = "SELECT count(*) FROM content_hits";
+                    Total = (long)query.ExecuteScalar()!;
+                }
+                else if (unfiltered)
+                    Total = (long)header.Files + header.Folders - (visibility?.Count ?? 0) - (rootVisible ? 1 : 0);
                 else
                 {
                     query.CommandText = "SELECT count(*)" + (filter.NeedsPath ? joined : " FROM entries e") + " WHERE e.id>0 AND " + where;
@@ -352,6 +370,101 @@ public static partial class IndexedFileSearch
             stop.Dispose();
             db.Dispose();
         }
+
+        private static void PopulateParallelContentHits(SqliteConnection db, SqliteTransaction tx, SqliteCommand candidateCmd,
+            string storeRoot, SearchRequest request, string joined, string prefilterWhere, CancellationToken token, ContentScan? scan)
+        {
+            using var insert = db.CreateCommand();
+            insert.Transaction = tx;
+            insert.CommandText = "CREATE TEMP TABLE content_hits(id INTEGER PRIMARY KEY)";
+            insert.ExecuteNonQuery();
+            insert.CommandText = "INSERT INTO content_hits(id) VALUES($id)";
+            var idParameter = insert.Parameters.Add("$id", SqliteType.Integer);
+            insert.Prepare();
+
+            candidateCmd.CommandText = "SELECT e.id,d.prefix||e.name,e.attrs," + SqlFilter.Size + "," + SqlFilter.Time +
+                joined + " WHERE e.id>0 AND " + prefilterWhere;
+
+            bool filterGlobalNoise = request.Scope == SearchScope.Everything && !request.MatchPath;
+            var withoutContentEvaluator = filterGlobalNoise
+                ? SearchRules.Compile(request, contentMatcher: static (_, _) => false)
+                : null;
+            const int batchSize = 128;
+            var candidates = new List<(int Id, SearchFile File)>(batchSize);
+            var hits = new bool[batchSize];
+            var evaluator = SearchRules.Compile(request, contentMatcher: LocalSearchFiles.ContentMatcher(request, token));
+            var parallel = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 4),
+                CancellationToken = token
+            };
+
+            void RecordHit(int id, SearchFile file)
+            {
+                idParameter.Value = id;
+                insert.ExecuteNonQuery();
+                scan?.Match(file);
+            }
+
+            void EvaluateBatch()
+            {
+                if (candidates.Count == 0) return;
+                Parallel.For(0, candidates.Count, parallel, i => hits[i] = evaluator.Matches(candidates[i].File));
+                for (int i = 0; i < candidates.Count; i++)
+                    if (hits[i]) RecordHit(candidates[i].Id, candidates[i].File);
+                scan?.Report(storeRoot, candidates.Count);
+                candidates.Clear();
+            }
+
+            using (var rows = candidateCmd.ExecuteReader())
+            {
+                while (rows.Read())
+                {
+                    token.ThrowIfCancellationRequested();
+                    int id = rows.GetInt32(0);
+                    string fullPath = rows.GetString(1);
+                    var attr = (FileAttributes)rows.GetInt32(2);
+                    long? size = rows.IsDBNull(3) ? null : rows.GetInt64(3);
+                    DateTimeOffset? modified = rows.IsDBNull(4) ? null : new DateTimeOffset(DateTime.FromFileTimeUtc(rows.GetInt64(4)));
+                    var file = SearchFile.FromAttributes(fullPath, attr, size, modified);
+                    if (withoutContentEvaluator is not null && !file.IsFolder && LocalSearchFiles.IsGlobalContentNoisePath(storeRoot, fullPath))
+                    {
+                        if (withoutContentEvaluator.Matches(file))
+                            RecordHit(id, file);
+                        continue;
+                    }
+                    candidates.Add((id, file));
+                    if (candidates.Count == (scan is { NeedsEarlyBatch: true } ? 24 : batchSize)) EvaluateBatch();
+                }
+            }
+            EvaluateBatch();
+        }
+    }
+
+    private sealed class ContentScan(SearchRequest request, IProgress<SearchProgress> progress)
+    {
+        private readonly int previewLimit = request.Offset == 0 ? Math.Min(request.PageSize, 50) : 0;
+        private readonly List<SearchFile> preview = [];
+        private int examined, found, reportedPreview;
+        private long lastReport;
+        public bool NeedsEarlyBatch => examined < 96 && found == 0;
+
+        public void Match(SearchFile file)
+        {
+            found++;
+            if (preview.Count < previewLimit) preview.Add(file);
+        }
+
+        public void Report(string root, int count)
+        {
+            examined += count;
+            long now = Environment.TickCount64;
+            if (now - lastReport < 300 && (reportedPreview != 0 || preview.Count == 0)) return;
+            lastReport = now;
+            IReadOnlyList<SearchFile>? items = preview.Count != reportedPreview ? preview.Order(Order(request)).ToArray() : null;
+            reportedPreview = preview.Count;
+            progress.Report(new(examined, root) { ContentMatchesFound = found, ContentPreview = items });
+        }
     }
 
     private sealed class SqlFilter(SqliteConnection db, SqliteCommand cmd, bool namesOnly, SearchRequest request, CancellationToken token)
@@ -360,6 +473,9 @@ public static partial class IndexedFileSearch
         public const string Time = "(CASE WHEN e.modified BETWEEN 1 AND 2650467743999999999 THEN e.modified END)";
         public bool NeedsPath { get; private set; }
         public bool ReadsContent { get; private set; }
+        public bool HasNegatedContent { get; private set; }
+        public bool UseParallelContentPrefilter => ReadsContent && !HasNegatedContent;
+        private string? cachedContentEligibleSql;
 
         private string Bind(object value)
         {
@@ -370,10 +486,39 @@ public static partial class IndexedFileSearch
 
         public string Build(CompiledSearch match)
         {
+            HasNegatedContent = match.Filters.Concat(match.Groups.SelectMany(g => g))
+                .Any(t => t.Condition.Field is SearchField.Content or SearchField.NameOrContent && t.Condition.Negated);
             var clauses = match.Filters.Select(t => Term(t.Condition)).ToList();
             if (match.Groups.Any(g => g.Count > 0))
                 clauses.Add("(" + string.Join(" OR ", match.Groups.Select(g => "(" + string.Join(" AND ", g.Select(t => Term(t.Condition))) + ")")) + ")");
             return clauses.Count == 0 ? "1" : string.Join(" AND ", clauses);
+        }
+
+        private string ContentEligibleSql()
+        {
+            if (cachedContentEligibleSql is not null) return cachedContentEligibleSql;
+            var exts = LocalSearchFiles.GetSupportedContentExtensionsUpper();
+            var extPredicate = namesOnly
+                ? string.Join(" OR ", exts.GroupBy(x => x.Length).Select(g =>
+                    $"substr(e.name_key,-{g.Key + 1}) IN ({string.Join(",", g.Select(x => Bind("." + x)))})"))
+                : $"WINEXT(e.name_key) IN ({string.Join(",", exts.Select(Bind))})";
+            string limitClause = request.ContentLimitMB is > 0
+                ? $" AND e.logical<>0 AND e.logical<={Bind((long)request.ContentLimitMB.Value * 1024 * 1024)}"
+                : " AND e.logical<>0";
+            cachedContentEligibleSql = $"(e.kind<>1 AND (e.attrs&1024)=0{limitClause} AND ({extPredicate}))";
+            return cachedContentEligibleSql;
+        }
+
+        private string NameMatchSql(string term)
+        {
+            var result = "instr(e.name_key," + Bind(term.ToUpperInvariant()) + ")>0";
+            if (request.PinyinSearch && SearchPinyin.IsQuery(term))
+            {
+                var name = "pinyin" + functions++;
+                db.CreateFunction<string, bool>(name, value => SearchPinyin.Matches(value, term), isDeterministic: true);
+                result = "(" + result + " OR (length(CAST(e.name AS BLOB))<>length(e.name) AND " + name + "(e.name)))";
+            }
+            return result;
         }
 
         private int functions;
@@ -384,9 +529,30 @@ public static partial class IndexedFileSearch
             {
                 case SearchField.Content:
                     NeedsPath = ReadsContent = true;
-                    var content = "contentmatch" + functions++;
-                    db.CreateFunction<string, bool>(content, path => LocalSearchFiles.ContainsText(path, (string)c.Value, request.ContentLimitMB, token));
-                    result = "(e.kind<>1 AND " + content + "(d.prefix||e.name))";
+                    if (!HasNegatedContent)
+                    {
+                        result = ContentEligibleSql();
+                    }
+                    else
+                    {
+                        var content = "contentmatch" + functions++;
+                        db.CreateFunction<string, bool>(content, path => LocalSearchFiles.ContainsText(path, (string)c.Value, request.ContentLimitMB, token));
+                        result = "(" + ContentEligibleSql() + " AND " + content + "(d.prefix||e.name))";
+                    }
+                    break;
+                case SearchField.NameOrContent:
+                    NeedsPath = ReadsContent = true;
+                    var nameExpr = NameMatchSql((string)c.Value);
+                    if (!HasNegatedContent)
+                    {
+                        result = "(" + nameExpr + " OR " + ContentEligibleSql() + ")";
+                    }
+                    else
+                    {
+                        var content = "contentmatch" + functions++;
+                        db.CreateFunction<string, bool>(content, path => LocalSearchFiles.ContainsText(path, (string)c.Value, request.ContentLimitMB, token));
+                        result = "(" + nameExpr + " OR (" + ContentEligibleSql() + " AND " + content + "(d.prefix||e.name)))";
+                    }
                     break;
                 case SearchField.Folder:
                     result = (bool)c.Value ? "e.kind=1" : "e.kind<>1";

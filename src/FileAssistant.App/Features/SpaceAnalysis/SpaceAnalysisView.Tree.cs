@@ -161,8 +161,12 @@ public sealed partial class SpaceAnalysisView
 
     private void Folders_SelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs e)
     {
+        // Only switch view when the selected folder actually changed; WinUI TreeView raises SelectionChanged
+        // asynchronously after RebuildTree/ReadChildrenAsync re-selects the current folder, which must not
+        // kick the user out of Growth / Types / LargeFiles views. Explicit clicks on the same folder are
+        // still handled by Folders_ItemInvoked.
         if (!changingTree && sender.SelectedNode?.Content is SpaceFolderRow { More: false } row &&
-            (model.Folder != row.Id || model.View != SpaceView.Directory))
+            model.Folder != row.Id)
             model.Browse(row.Id);
     }
 
@@ -251,59 +255,20 @@ public sealed partial class SpaceAnalysisView
     {
         if (FolderColumn is null || FolderGapColumn is null || CenterSurface is null || MainArea is null) return;
         var open = foldersOpen;
-        var toggled = lastFoldersOpen is not null && lastFoldersOpen != open;
-        lastFoldersOpen = open;
         DetailsPane.MinimumContentWidth = 360 + (open ? CurrentFolderWidth : 48);
-
-        if (toggled && IsLoaded && MainArea.ActualWidth > 0)
-        {
-            Controls.WorkspaceMotion.AnimateSidePaneToggle(
-                this,
-                FolderColumn,
-                FolderGapColumn,
-                FoldersPane,
-                FoldersCollapsed,
-                FolderResize,
-                CenterSurface,
-                opening: open,
-                expandedWidth: CurrentFolderWidth,
-                collapsedWidth: 48,
-                applyRestingGeometry: () => ApplyFolderRestingGeometry(open));
-            return;
-        }
-
-        Controls.WorkspaceMotion.CancelWidthAnimation(this);
-        FoldersPane.Opacity = 1;
-        ApplyFolderRestingGeometry(open);
-    }
-
-    private void ApplyFolderRestingGeometry(bool open)
-    {
-        FoldersPane.Visibility = FolderResize.Visibility = Show(open);
-        FoldersCollapsed.Visibility = Show(!open);
-
-        if (open)
-        {
-            FolderGapColumn.Width = new GridLength(Controls.ResizeHandle.HitTargetThickness);
-            FolderColumn.Width = new GridLength(Math.Max(0, CurrentFolderWidth - Controls.ResizeHandle.HitTargetOverlap));
-            Grid.SetColumn(FoldersPane, 0);
-            Grid.SetColumnSpan(FoldersPane, 2);
-            FoldersPane.Margin = new Thickness(0, 0, Controls.ResizeHandle.HitTargetOverlap, 0);
-            Grid.SetColumn(CenterSurface, 1);
-            Grid.SetColumnSpan(CenterSurface, 2);
-            CenterSurface.Margin = new Thickness(Controls.ResizeHandle.HitTargetOverlap, 0, 0, 0);
-        }
-        else
-        {
-            FolderGapColumn.Width = new GridLength(0);
-            FolderColumn.Width = new GridLength(48);
-            Grid.SetColumn(FoldersPane, 0);
-            Grid.SetColumnSpan(FoldersPane, 1);
-            FoldersPane.Margin = new Thickness(0);
-            Grid.SetColumn(CenterSurface, 2);
-            Grid.SetColumnSpan(CenterSurface, 1);
-            CenterSurface.Margin = new Thickness(0);
-        }
+        Controls.WorkspaceMotion.UpdateLeftSidePane(
+            this,
+            MainArea.ActualWidth,
+            FolderColumn,
+            FolderGapColumn,
+            FoldersPane,
+            FoldersCollapsed,
+            FolderResize,
+            CenterSurface,
+            open,
+            ref lastFoldersOpen,
+            CurrentFolderWidth,
+            collapsedWidth: 48);
     }
 
     private object? ContextTarget(FrameworkElement owner, ContextRequestedEventArgs e)

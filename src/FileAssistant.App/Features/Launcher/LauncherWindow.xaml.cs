@@ -61,6 +61,7 @@ public sealed record LauncherRow(
     }
     public string Name => Item.Name;
     public string ShortName => StripProgramExtension(Item.Name);
+    public string SlotBadgeText => slotNumber;
     public string SlotDigit => slotNumber.StartsWith("Alt+", StringComparison.Ordinal) ? slotNumber[4..] : "";
     public Visibility SlotDigitVisibility => SlotDigit.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string RelativeTime => FormatRelativeTime(Item.File.Modified);
@@ -109,8 +110,6 @@ public sealed partial class LauncherWindow : Window
     private static readonly LauncherFilter[] Filters = Enum.GetValues<LauncherFilter>();
     private readonly LauncherSearch search;
     private readonly CancellationTokenSource lifetime = new();
-    private readonly Dictionary<string, WriteableBitmap> icons = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Task<WriteableBitmap?>> iconLoads = new(StringComparer.OrdinalIgnoreCase);
     private readonly Task loaded;
     private Task<LauncherItem[]>? shortcuts;
     private CancellationTokenSource? query, retention;
@@ -124,7 +123,9 @@ public sealed partial class LauncherWindow : Window
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer footerToastTimer;
     private int gridColumns = 8;
     private bool home;
-    private bool visible, previewing, released, picking, selecting;
+    private bool visible, previewing, released, picking, selecting, renaming;
+    private bool previewSelection, composingQuery;
+    private LauncherRow? renameTarget;
     private Flyout ScopeFlyout => (Flyout)FilterButton.Flyout;
     internal static string FilterLabel(LauncherFilter value) => value switch
     {
@@ -157,17 +158,32 @@ public sealed partial class LauncherWindow : Window
         for (int i = 0; i < 9; i++)
         {
             int slot = i;
-            var accelerator = new KeyboardAccelerator { Key = (VirtualKey)((int)VirtualKey.Number1 + i), Modifiers = VirtualKeyModifiers.Menu };
-            accelerator.Invoked += async (_, e) =>
+            var altAccel = new KeyboardAccelerator { Key = (VirtualKey)((int)VirtualKey.Number1 + i), Modifiers = VirtualKeyModifiers.Menu };
+            altAccel.Invoked += async (_, e) =>
             {
-                if (!home || ScopeFlyout.IsOpen || slot >= favorites.Length) return;
+                if (!home || renaming || ScopeFlyout.IsOpen || slot >= favorites.Length) return;
                 e.Handled = true;
                 await ActAsync(favorites[slot], "open");
             };
-            Surface.KeyboardAccelerators.Add(accelerator);
+            Surface.KeyboardAccelerators.Add(altAccel);
+
+            var ctrlAccel = new KeyboardAccelerator { Key = (VirtualKey)((int)VirtualKey.Number1 + i), Modifiers = VirtualKeyModifiers.Control };
+            ctrlAccel.Invoked += async (_, e) =>
+            {
+                if (home || renaming || ScopeFlyout.IsOpen || slot >= currentRows.Length) return;
+                e.Handled = true;
+                await ActAsync(currentRows[slot], "open");
+            };
+            Surface.KeyboardAccelerators.Add(ctrlAccel);
         }
         Surface.AddHandler(UIElement.DragOverEvent, new DragEventHandler(DragPrograms), true);
         Surface.AddHandler(UIElement.DropEvent, new DragEventHandler(DropPrograms), true);
+        Query.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => previewSelection = false), true);
+        Query.GotFocus += (_, _) => previewSelection = false;
+        Query.TextCompositionStarted += (_, _) => composingQuery = true;
+        Query.TextCompositionEnded += (_, _) => composingQuery = false;
+        foreach (var list in new ListViewBase[] { Results, FavoritesGrid, RecentList })
+            list.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(SelectPressedRow), true);
         loaded = search.LoadAsync();
         App.Preferences.Changed += ThemeChanged;
         ((FrameworkElement)App.Window.Content).ActualThemeChanged += MainThemeChanged;
@@ -195,12 +211,13 @@ public sealed partial class LauncherWindow : Window
         UpdateFooterActionLabels();
         FooterPreviewLabel.Text = T("预览", "Preview");
         FooterMoreLabel.Text = T("更多", "More");
+        RenameLabel.Text = T("原地改名", "Rename");
+        RenameConfirmBtn.Content = T("确认", "Apply");
+        RenameCancelBtn.Content = T("取消", "Cancel");
         FilterName.Text = FilterLabel(filter);
         FilterButton.ItemsSource = Filters.Select(value => new SelectionOption((int)value, FilterLabel(value))).ToArray();
         Settings.AppIconAssets.SetImage(Brand, App.Preferences.Current.AppIcon);
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        int dark = Surface.RequestedTheme == ElementTheme.Dark ? 1 : 0;
-        _ = DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+        NativeWindowChrome.SetDwmDarkMode(WinRT.Interop.WindowNative.GetWindowHandle(this), Surface.RequestedTheme == ElementTheme.Dark);
     }
 
     private MenuFlyout? activeMenu;
@@ -210,8 +227,8 @@ public sealed partial class LauncherWindow : Window
     {
         if (!visible || picking || menuOpen || draggedFavorite != null || e.WindowActivationState != WindowActivationState.Deactivated) return;
         // Allow a drag initiated in Explorer to reach the target before retiring it on focus loss.
-        while (visible && !released && GetAsyncKeyState(1) < 0) await Task.Delay(100);
-        if (visible && !picking && !menuOpen && draggedFavorite == null && GetForegroundWindow() != WinRT.Interop.WindowNative.GetWindowHandle(this)) HideSearch();
+        while (visible && !released && NativeWindowChrome.IsPrimaryMouseButtonDown()) await Task.Delay(100);
+        if (visible && !picking && !menuOpen && draggedFavorite == null && NativeWindowChrome.GetForeground() != WinRT.Interop.WindowNative.GetWindowHandle(this)) HideSearch();
     }
 
     internal void ShowSearch()
@@ -225,7 +242,7 @@ public sealed partial class LauncherWindow : Window
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         AppWindow.Show();
         Activate();
-        SetForegroundWindow(hwnd);
+        NativeWindowChrome.SetForeground(hwnd);
         Query.Focus(FocusState.Programmatic);
         StartQuery();
     }
@@ -246,6 +263,7 @@ public sealed partial class LauncherWindow : Window
     {
         if (!visible) return;
         visible = false;
+        CancelInlineRename(refocusQuery: false);
         EndFavoriteDrag();
         ClearFooterFeedback();
         if (ScopeFlyout.IsOpen) ScopeFlyout.Hide();
@@ -260,10 +278,8 @@ public sealed partial class LauncherWindow : Window
         favoriteCollection = [];
         favorites = recentRows = currentRows = [];
         selected = null;
-        shortcuts = null;
-        icons.Clear();
+        previewSelection = composingQuery = false;
         AppWindow.Hide();
-        _ = Task.Run(() => App.Index?.ReleaseIdleMemory());
         _ = RetireAsync();
     }
 
@@ -285,6 +301,7 @@ public sealed partial class LauncherWindow : Window
         if (released) return;
         released = true;
         visible = false;
+        CancelInlineRename(refocusQuery: false);
         EndFavoriteDrag();
         footerToastTimer.Stop();
         if (ScopeFlyout.IsOpen) ScopeFlyout.Hide();
@@ -303,7 +320,6 @@ public sealed partial class LauncherWindow : Window
         shortcuts = null;
         CloseActions();
         activeMenu = null;
-        icons.Clear();
         Content = null;
         Close();
         Released?.Invoke();
@@ -312,10 +328,13 @@ public sealed partial class LauncherWindow : Window
     private void QueryChanged(object sender, TextChangedEventArgs e) { if (visible) StartQuery(); }
     private void StartQuery()
     {
+        CancelInlineRename(refocusQuery: false);
         EndFavoriteDrag();
         query?.Cancel();
         CloseActions();
+        SetContentProgress("");
         ClearFooterFeedback();
+        previewSelection = false;
         Select(null);
         Results.ItemsSource = null;
         FavoritesGrid.ItemsSource = null;
@@ -323,9 +342,23 @@ public sealed partial class LauncherWindow : Window
         favoriteCollection = [];
         favorites = recentRows = currentRows = [];
         home = string.IsNullOrWhiteSpace(Query.Text);
+        var parsedPrefix = LauncherCatalog.ParsePrefixedQuery(filter, Query.Text);
+        bool contentSearch = parsedPrefix.PrefixTag == LauncherCatalog.ContentPrefix || SearchRules.MayContainContentFilter(parsedPrefix.Text);
+        FilterName.Text = contentSearch
+            ? T("正文", "Contents")
+            : parsedPrefix.PrefixTag is not null
+            ? $"{FilterLabel(parsedPrefix.Filter)} ({parsedPrefix.PrefixTag})"
+            : FilterLabel(filter);
         HomePanel.Visibility = home ? Visibility.Visible : Visibility.Collapsed;
         ResultsHost.Visibility = home ? Visibility.Collapsed : Visibility.Visible;
-        Status.Text = "";
+        if (contentSearch && parsedPrefix.Text.Length == 0)
+        {
+            Status.Text = T("输入要查找的正文关键词", "Enter text to find inside files");
+            FitWindow();
+            return;
+        }
+        Status.Text = contentSearch ? T("正在查找文档正文…", "Searching file contents…") : "";
+        if (contentSearch) FitWindow();
         Refresh();
     }
 
@@ -362,6 +395,8 @@ public sealed partial class LauncherWindow : Window
                 return;
             }
             var text = Query.Text;
+            var parsed = LauncherCatalog.ParsePrefixedQuery(filter, text);
+            bool contentSearch = parsed.PrefixTag == LauncherCatalog.ContentPrefix || SearchRules.MayContainContentFilter(parsed.Text);
             var quick = LauncherQuickInput.TryEvaluate(text);
             var quickRow = BuildQuickRow(quick);
             if (quickRow is not null)
@@ -369,22 +404,46 @@ public sealed partial class LauncherWindow : Window
                 Show([], quickRow);
                 if (quick!.Kind == LauncherQuickKind.Calculator) return;
             }
-            await Task.Delay(70, cancel.Token);
-            shortcuts ??= Task.Run(() => LauncherShortcuts.Discover(lifetime.Token), lifetime.Token);
-            var links = await shortcuts.WaitAsync(cancel.Token);
+            await Task.Delay(contentSearch ? 250 : 70, cancel.Token);
+            LauncherItem[] links = [];
+            if (!contentSearch)
+            {
+                shortcuts ??= Task.Run(() => LauncherShortcuts.Discover(lifetime.Token), lifetime.Token);
+                links = await shortcuts.WaitAsync(cancel.Token);
+            }
+            bool acceptingProgress = true;
+            var progress = contentSearch ? new Progress<SearchProgress>(update =>
+            {
+                if (!acceptingProgress || query != cancel || cancel.IsCancellationRequested || update.ContentMatchesFound is not { } found) return;
+                if (update.ContentPreview is { } hits)
+                    Show(hits.Select(file => new LauncherItem(file)).ToArray(), quickRow);
+                SetContentProgress(string.Format(T("正文 · 扫描 {0:N0} · 命中 {1:N0}", "Contents · {0:N0} checked · {1:N0} found"), update.Examined, found));
+            }) : null;
             var result = await search.QueryAsync(text, filter, links, App.Preferences.Current, provisional =>
             {
                 // History alone can omit a just-unpinned file while its index lookup is in flight.
                 if (selected is null || selected == quickRow || provisional.Any(i => string.Equals(i.Path, selected.Item.Path, StringComparison.OrdinalIgnoreCase)))
                     Show(provisional, quickRow);
-            }, cancel.Token);
+            }, cancel.Token, progress);
             cancel.Token.ThrowIfCancellationRequested();
+            acceptingProgress = false;
+            SetContentProgress("");
             Show(result.Items, quickRow);
+            if (contentSearch && result.Items.Length == 0)
+                Status.Text = result.Partial ? T("部分位置还在建索引…", "Some locations are still being indexed…")
+                    : T("已索引的文件正文中没有找到匹配项", "No matches in indexed file contents");
             if (result.Partial) { await Task.Delay(1200, cancel.Token); Refresh(); }
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
-        catch (Exception error) { if (visible && !cancel.IsCancellationRequested) Status.Text = error.Message; }
-        finally { if (query == cancel) query = null; }
+        catch (Exception error) { if (visible && !cancel.IsCancellationRequested) ShowLauncherError(error.Message); }
+        finally
+        {
+            if (query == cancel)
+            {
+                query = null;
+                SetContentProgress("");
+            }
+        }
 
         void Show(LauncherItem[] items, LauncherRow? leading)
         {
@@ -535,8 +594,9 @@ public sealed partial class LauncherWindow : Window
                 .FirstOrDefault(p => label.Contains(p, StringComparison.OrdinalIgnoreCase) && peers[item.Name].Any(other =>
                     !other.Parent.Split('\\').Contains(p, StringComparer.OrdinalIgnoreCase))) : null;
             int at = part is null ? -1 : label.LastIndexOf(part, StringComparison.OrdinalIgnoreCase);
+            var slotLabel = favorites && i < 9 ? $"Alt+{i + 1}" : hits && i < 9 ? $"Ctrl+{i + 1}" : "";
             return new LauncherRow(item, search.IsPinned(item.Path), at < 0 ? label : label[..at], part ?? "",
-                at < 0 ? "" : label[(at + part!.Length)..], favorites && i < 9 ? $"Alt+{i + 1}" : "", hits);
+                at < 0 ? "" : label[(at + part!.Length)..], slotLabel, hits);
         }).ToArray();
     }
 
@@ -584,37 +644,72 @@ public sealed partial class LauncherWindow : Window
         MoreButton.IsEnabled = fileRow;
     }
 
-    private void FlashFooterFeedback(string message, string? accessibilityText = null)
+    private void FlashFooterFeedback(string message, string? accessibilityText = null, bool isError = false)
     {
+        var theme = Surface.ActualTheme;
+        FooterToast.Background = WorkspaceMaterials.ThemeBrush(theme, isError ? "WorkspaceSubtleBrush" : "OpSuccessSoftBrush");
+        FooterToastText.Foreground = WorkspaceMaterials.ThemeBrush(theme, isError ? "WorkspaceTextBrush" : "WorkspaceSuccessBrush");
         AutomationProperties.SetHelpText(PathLabel, accessibilityText ?? message);
         FooterToastText.Text = message;
-        PathLabel.Visibility = Visibility.Collapsed;
         FooterToast.Visibility = Visibility.Visible;
+        UpdateFooterContents();
         WorkspaceMotion.PlayPopBounce(FooterToast, 1.06f);
         footerToastTimer.Stop();
         footerToastTimer.Start();
+    }
+
+    private void ShowLauncherError(string message)
+    {
+        if (currentRows.Length == 0) Status.Text = message;
+        else FlashFooterFeedback(message, isError: true);
     }
 
     private void ClearFooterFeedback()
     {
         footerToastTimer.Stop();
         if (FooterToast is not null) FooterToast.Visibility = Visibility.Collapsed;
-        if (PathLabel is not null) PathLabel.Visibility = Visibility.Visible;
+        UpdateFooterContents();
+    }
+
+    private void SetContentProgress(string text)
+    {
+        ContentProgress.Text = text;
+        ToolTipService.SetToolTip(ContentProgress, text.Length == 0 ? null : text);
+        UpdateFooterContents();
+    }
+
+    private void UpdateFooterContents()
+    {
+        if (PathLabel is null || ContentProgress is null || FooterToast is null) return;
+        bool toast = FooterToast.Visibility == Visibility.Visible;
+        bool progress = ContentProgress.Text.Length > 0;
+        PathLabel.Visibility = toast || progress ? Visibility.Collapsed : Visibility.Visible;
+        ContentProgress.Visibility = !toast && progress ? Visibility.Visible : Visibility.Collapsed;
     }
     private void Selected(object sender, SelectionChangedEventArgs e)
     {
-        if (!selecting && e.AddedItems.FirstOrDefault() is LauncherRow row) Choose(row);
+        if (!selecting && e.AddedItems.FirstOrDefault() is LauncherRow row) Choose(row, userInitiated: true);
     }
-    private void FavoriteSelected(object sender, SelectionChangedEventArgs e)
+
+    private void SelectPressedRow(object sender, PointerRoutedEventArgs e)
     {
-        if (!selecting && e.AddedItems.FirstOrDefault() is LauncherRow row) Choose(row);
+        if (sender is UIElement list && e.GetCurrentPoint(list).Properties.IsLeftButtonPressed &&
+            RowFromSource(e.OriginalSource, list) is { } row)
+            previewSelection = ReferenceEquals(selected, row);
     }
-    private void RecentSelected(object sender, SelectionChangedEventArgs e)
+
+    private static LauncherRow? RowFromSource(object? source, DependencyObject list)
     {
-        if (!selecting && e.AddedItems.FirstOrDefault() is LauncherRow row) Choose(row);
+        var element = source as DependencyObject;
+        while (element is not null && element != list && element is not ListViewItem && element is not GridViewItem)
+            element = VisualTreeHelper.GetParent(element);
+        return (element as Microsoft.UI.Xaml.Controls.Primitives.SelectorItem)?.Content as LauncherRow;
     }
-    private void Choose(LauncherRow? row)
+
+    private void Choose(LauncherRow? row, bool userInitiated = false)
     {
+        previewSelection = row is not null && (userInitiated || previewSelection &&
+            string.Equals(row.Item.Path, selected?.Item.Path, StringComparison.OrdinalIgnoreCase));
         selecting = true;
         if (home)
         {
@@ -632,70 +727,6 @@ public sealed partial class LauncherWindow : Window
         }
         Select(row);
         selecting = false;
-        UpdateGlideHighlight(row);
-    }
-
-    private void UpdateGlideHighlight(LauncherRow? row)
-    {
-        if (home)
-        {
-            ResultsGlidePill.Visibility = Visibility.Collapsed;
-            SyncGlidePill(RecentList, RecentHost, RecentGlidePill, RecentGlideTransform, row is not null && Array.IndexOf(recentRows, row) >= 0 ? row : null);
-        }
-        else
-        {
-            RecentGlidePill.Visibility = Visibility.Collapsed;
-            SyncGlidePill(Results, ResultsHost, ResultsGlidePill, ResultsGlideTransform, row);
-        }
-    }
-
-    private void SyncGlidePill(ListView list, FrameworkElement host, Border pill, TranslateTransform transform, LauncherRow? row)
-    {
-        if (row is null || host.Visibility != Visibility.Visible)
-        {
-            pill.Visibility = Visibility.Collapsed;
-            return;
-        }
-        void MoveToRow()
-        {
-            if (list.ContainerFromItem(row) is not FrameworkElement container || container.ActualHeight <= 0)
-            {
-                pill.Visibility = Visibility.Collapsed;
-                return;
-            }
-            try
-            {
-                var pt = container.TransformToVisual(host).TransformPoint(new Windows.Foundation.Point(0, 0));
-                if (pt.Y < -2 || pt.Y > host.ActualHeight)
-                {
-                    pill.Visibility = Visibility.Collapsed;
-                    return;
-                }
-                bool firstShow = pill.Visibility != Visibility.Visible;
-                pill.Visibility = Visibility.Visible;
-                if (firstShow || !Controls.WorkspaceMotion.Enabled)
-                {
-                    transform.Y = pt.Y;
-                }
-                else
-                {
-                    var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
-                    var anim = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
-                    {
-                        To = pt.Y,
-                        Duration = TimeSpan.FromMilliseconds(165),
-                        EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut }
-                    };
-                    Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(anim, transform);
-                    Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(anim, "Y");
-                    sb.Children.Add(anim);
-                    sb.Begin();
-                }
-            }
-            catch (Exception) { }
-        }
-        if (list.ContainerFromItem(row) is FrameworkElement) MoveToRow();
-        else DispatcherQueue.TryEnqueue(MoveToRow);
     }
 
     private void LoadIcon(object sender, RoutedEventArgs e) => SetIcon((Image)sender);
@@ -703,36 +734,7 @@ public sealed partial class LauncherWindow : Window
     private async void SetIcon(Image image)
     {
         if (!visible || image.DataContext is not LauncherRow row || row.IsCalculator) { image.Source = null; return; }
-        var path = row.Item.Path;
-        try
-        {
-            if (!icons.TryGetValue(path, out var source))
-            {
-                image.Source = null;
-                if (!iconLoads.TryGetValue(path, out var pending)) iconLoads[path] = pending = ReadIconAsync(path);
-                try { source = await pending; }
-                finally
-                {
-                    if (iconLoads.TryGetValue(path, out var current) && current == pending) iconLoads.Remove(path);
-                }
-                if (source == null || !visible || !ReferenceEquals(image.DataContext, row)) return;
-            }
-            image.Source = source;
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception error) when (error is COMException or IOException) { App.LogWarning("Launcher.Icon", error); }
-    }
-
-    private async Task<WriteableBitmap?> ReadIconAsync(string path)
-    {
-        var data = await Task.Run(() => ShellFileIcon.Read(path), lifetime.Token);
-        if (data == null || !visible) return null;
-        var bitmap = new WriteableBitmap(data.Width, data.Height);
-        using (var bytes = bitmap.PixelBuffer.AsStream()) bytes.Write(data.Bgra);
-        bitmap.Invalidate();
-        if (icons.Count >= 128) icons.Clear();
-        icons[path] = bitmap;
-        return bitmap;
+        await ShellIconLoader.LoadIntoAsync(image, row.Item.Path, () => visible && ReferenceEquals(image.DataContext, row), lifetime.Token);
     }
 
     private void ConfigureScopeMenu()
@@ -779,7 +781,7 @@ public sealed partial class LauncherWindow : Window
             var files = await picker.PickMultipleFilesAsync();
             if (files.Count > 0) await AddPrograms(files.Select(f => f.Path));
         }
-        catch (Exception error) { if (!released) Status.Text = error.Message; }
+        catch (Exception error) { if (!released) ShowLauncherError(error.Message); }
         finally { picking = false; if (visible) { Activate(); Query.Focus(FocusState.Programmatic); } }
     }
     internal async Task AddPrograms(IEnumerable<string> paths)
@@ -819,17 +821,19 @@ public sealed partial class LauncherWindow : Window
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var deferral = e.GetDeferral();
         try { e.Handled = true; await AddPrograms((await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().Select(f => f.Path)); }
-        catch (Exception error) { if (visible) Status.Text = error.Message; }
+        catch (Exception error) { if (visible) ShowLauncherError(error.Message); }
         finally { deferral.Complete(); }
     }
 
     private async void OnKey(object sender, KeyRoutedEventArgs e)
     {
-        if (previewing || picking || ScopeFlyout.IsOpen) return;
+        if (previewing || picking || ScopeFlyout.IsOpen || renaming || composingQuery) return;
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
         if (e.Key == VirtualKey.Escape)
         { e.Handled = true; if (menuOpen) CloseActions(); else HideSearch(); return; }
         if (ctrl && e.Key == VirtualKey.K) { e.Handled = true; ToggleActions(); return; }
+        if (e.Key == VirtualKey.F2 && !menuOpen && selected is { IsCalculator: false } target)
+        { e.Handled = true; BeginInlineRename(target); return; }
         if (menuOpen) return;
         if (e.Key == VirtualKey.Tab)
         {
@@ -845,7 +849,7 @@ public sealed partial class LauncherWindow : Window
             {
                 int step = e.Key == VirtualKey.Right ? 1 : -1;
                 e.Handled = true;
-                Choose(favorites[Math.Clamp(favIdx + step, 0, favorites.Length - 1)]);
+                Choose(favorites[Math.Clamp(favIdx + step, 0, favorites.Length - 1)], userInitiated: true);
                 return;
             }
         }
@@ -859,24 +863,26 @@ public sealed partial class LauncherWindow : Window
                 int favIdx = selected is null ? -1 : Array.IndexOf(favorites, selected);
                 if (favIdx >= 0)
                 {
-                    int target = favIdx + step * Math.Max(1, gridColumns);
-                    if (target >= 0 && target < favorites.Length) Choose(favorites[target]);
-                    else if (step > 0 && recentRows.Length > 0) Choose(recentRows[0]);
-                    else if (step > 0 && favIdx < favorites.Length - 1) Choose(favorites[^1]);
+                    int nextFav = favIdx + step * Math.Max(1, gridColumns);
+                    if (nextFav >= 0 && nextFav < favorites.Length) Choose(favorites[nextFav], userInitiated: true);
+                    else if (step > 0 && recentRows.Length > 0) Choose(recentRows[0], userInitiated: true);
+                    else if (step > 0 && favIdx < favorites.Length - 1) Choose(favorites[^1], userInitiated: true);
+                    else previewSelection = selected is not null;
                 }
                 else
                 {
                     int recIdx = selected is null ? -1 : Array.IndexOf(recentRows, selected);
-                    if (recIdx < 0) Choose(currentRows[0]);
-                    else if (recIdx + step >= 0 && recIdx + step < recentRows.Length) Choose(recentRows[recIdx + step]);
-                    else if (step < 0 && favorites.Length > 0) Choose(favorites[^1]);
+                    if (recIdx < 0) Choose(currentRows[0], userInitiated: true);
+                    else if (recIdx + step >= 0 && recIdx + step < recentRows.Length) Choose(recentRows[recIdx + step], userInitiated: true);
+                    else if (step < 0 && favorites.Length > 0) Choose(favorites[^1], userInitiated: true);
+                    else previewSelection = selected is not null;
                 }
                 return;
             }
             var rows = currentRows;
             if (rows.Length == 0) return;
             e.Handled = true;
-            Choose(rows[Math.Clamp(Array.IndexOf(rows, selected!) + step, 0, rows.Length - 1)]);
+            Choose(rows[Math.Clamp(Array.IndexOf(rows, selected!) + step, 0, rows.Length - 1)], userInitiated: true);
             return;
         }
         if (selected is null) return;
@@ -884,7 +890,7 @@ public sealed partial class LauncherWindow : Window
         var action = e.Key switch
         {
             VirtualKey.Enter => ctrl ? "reveal" : "open",
-            VirtualKey.Space when !selected.IsCalculator => "preview",
+            VirtualKey.Space when previewSelection && !ctrl && !selected.IsCalculator => "preview",
             VirtualKey.P when ctrl => "pin",
             VirtualKey.S when ctrl => "stage",
             VirtualKey.C when ctrl => "copy",
@@ -905,7 +911,7 @@ public sealed partial class LauncherWindow : Window
             activeMenu = null;
             menu.Hide();
         }
-        if (visible && !released && GetForegroundWindow() == WinRT.Interop.WindowNative.GetWindowHandle(this))
+        if (visible && !released && NativeWindowChrome.GetForeground() == WinRT.Interop.WindowNative.GetWindowHandle(this))
             Query.Focus(FocusState.Programmatic);
     }
 
@@ -929,6 +935,7 @@ public sealed partial class LauncherWindow : Window
 
         foreach (var (label, key, action) in new[] {
             (T("打开 / 启动", "Open / Launch"), "↵", "open"),
+            (T("原地改名", "Rename"), "F2", "rename"),
             (row.StarName, "Ctrl+P", "pin"),
             (T("快速预览", "Quick Look"), "Space", "preview"),
             (T("在资源管理器中定位", "Show in Explorer"), "Ctrl+↵", "reveal"),
@@ -955,7 +962,7 @@ public sealed partial class LauncherWindow : Window
                 activeMenu = null;
                 menuOpen = false;
             }
-            if (visible && !released && GetForegroundWindow() == WinRT.Interop.WindowNative.GetWindowHandle(this))
+            if (visible && !released && NativeWindowChrome.GetForeground() == WinRT.Interop.WindowNative.GetWindowHandle(this))
                 Query.Focus(FocusState.Programmatic);
         };
 
@@ -976,9 +983,7 @@ public sealed partial class LauncherWindow : Window
 
     private void ShowMenu(UIElement sender, ContextRequestedEventArgs e)
     {
-        var element = e.OriginalSource as DependencyObject;
-        while (element is not null && element != sender && element is not ListViewItem && element is not GridViewItem) element = VisualTreeHelper.GetParent(element);
-        if (element is Microsoft.UI.Xaml.Controls.Primitives.SelectorItem { Content: LauncherRow row }) Choose(row);
+        if (RowFromSource(e.OriginalSource, sender) is { } row) Choose(row, userInitiated: true);
         if (selected is not null)
         {
             var anchor = sender as FrameworkElement ?? WindowBody;
@@ -1015,6 +1020,9 @@ public sealed partial class LauncherWindow : Window
             }
             switch (action)
             {
+                case "rename":
+                    BeginInlineRename(row);
+                    break;
                 case "pin":
                     await search.ChangeAsync(row.Item.Path, true);
                     if (visible)
@@ -1032,9 +1040,17 @@ public sealed partial class LauncherWindow : Window
                     if (visible) FlashFooterFeedback(T("已加入暂存区 ✓", "Added to Staging ✓"), summary);
                     break;
                 case "preview":
+                    if (previewing) return;
+                    var previewQuery = ContentPreviewQuery.FromRequest(LauncherCatalog.Request(filter, Query.Text) with
+                    { ContentLimitMB = App.Preferences.Current.ContentLimitMB });
+                    var previousBounds = ExpandForPreview();
                     previewing = true;
-                    try { await Preview.QuickLookDialog.ShowAsync(Surface, [row.Item.File]); }
-                    finally { previewing = false; }
+                    try { await Preview.QuickLookDialog.ShowAsync(Surface, [row.Item.File], contentQuery: previewQuery); }
+                    finally
+                    {
+                        previewing = false;
+                        if (!released) RestoreAfterPreview(previousBounds);
+                    }
                     break;
                 case "reveal": new WindowsFileInteraction().Reveal(row.Item.File); HideSearch(); break;
                 default:
@@ -1044,17 +1060,109 @@ public sealed partial class LauncherWindow : Window
                     break;
             }
         }
-        catch (Exception error) { if (visible) Status.Text = error.Message; else App.ReportFailure(error); }
+        catch (Exception error) { if (visible) ShowLauncherError(error.Message); else App.ReportFailure(error); }
     }
 
-    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
-    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
-    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
-    [DllImport("gdi32.dll")] private static extern nint CreateRoundRectRgn(int x1, int y1, int x2, int y2, int w, int h);
-    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
-    [DllImport("user32.dll")] private static extern int SetWindowRgn(nint hwnd, nint region, bool redraw);
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint window, int index);
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern int SetWindowLong(nint window, int index, int value);
-    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
+    private void BeginInlineRename(LauncherRow row)
+    {
+        if (row.IsCalculator) return;
+        if (!File.Exists(row.Item.Path) && !Directory.Exists(row.Item.Path))
+        {
+            FlashFooterFeedback(T("找不到目标文件或目录", "Item no longer exists"));
+            return;
+        }
+        CloseActions();
+        renaming = true;
+        renameTarget = row;
+        RenameLabel.Text = T("F2 改名", "Rename");
+        RenameConfirmBtn.Content = T("保存", "Save");
+        RenameCancelBtn.Content = T("取消", "Cancel");
+        RenameBox.Text = row.Name;
+        RenameOverlay.Visibility = Visibility.Visible;
+        RenameBox.Focus(FocusState.Programmatic);
+        int dot = row.Item.File.IsFolder ? -1 : row.Name.LastIndexOf('.');
+        RenameBox.Select(0, dot > 0 ? dot : row.Name.Length);
+    }
+
+    private void CancelInlineRename(bool refocusQuery = true)
+    {
+        if (!renaming) return;
+        renaming = false;
+        renameTarget = null;
+        RenameOverlay.Visibility = Visibility.Collapsed;
+        if (refocusQuery && visible && !released)
+            Query.Focus(FocusState.Programmatic);
+    }
+
+    private void RenameCancel_Click(object sender, RoutedEventArgs e) => CancelInlineRename();
+    private void RenameConfirm_Click(object sender, RoutedEventArgs e) => CommitInlineRename();
+
+    private void RenameBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            CancelInlineRename();
+        }
+        else if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            CommitInlineRename();
+        }
+    }
+
+    private void CommitInlineRename()
+    {
+        if (!renaming || renameTarget is not { } target) return;
+        var nextName = (RenameBox.Text ?? "").Trim();
+        if (nextName.Length == 0 || nextName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || nextName is "." or "..")
+        {
+            FlashFooterFeedback(T("文件名包含无效字符", "Invalid file name"));
+            return;
+        }
+        if (string.Equals(nextName, target.Name, StringComparison.Ordinal))
+        {
+            CancelInlineRename();
+            return;
+        }
+        var parent = Path.GetDirectoryName(target.Item.Path);
+        if (string.IsNullOrEmpty(parent)) { CancelInlineRename(); return; }
+        var destination = Path.Combine(parent, nextName);
+        bool sameCaseInsensitive = string.Equals(target.Item.Path, destination, StringComparison.OrdinalIgnoreCase);
+        if (!sameCaseInsensitive && (File.Exists(destination) || Directory.Exists(destination)))
+        {
+            FlashFooterFeedback(T("目标名称已存在", "A file with that name already exists"));
+            return;
+        }
+        try
+        {
+            if (target.Item.File.IsFolder)
+            {
+                if (sameCaseInsensitive)
+                {
+                    var temp = Path.Combine(parent, ".filekite-rename-" + Guid.NewGuid().ToString("N"));
+                    Directory.Move(target.Item.Path, temp);
+                    Directory.Move(temp, destination);
+                }
+                else Directory.Move(target.Item.Path, destination);
+            }
+            else
+            {
+                if (sameCaseInsensitive)
+                {
+                    var temp = Path.Combine(parent, ".filekite-rename-" + Guid.NewGuid().ToString("N"));
+                    File.Move(target.Item.Path, temp);
+                    File.Move(temp, destination);
+                }
+                else File.Move(target.Item.Path, destination);
+            }
+            CancelInlineRename();
+            Refresh();
+            FlashFooterFeedback(T($"已改名为「{nextName}」✓", $"Renamed to \"{nextName}\" ✓"));
+        }
+        catch (Exception error)
+        {
+            FlashFooterFeedback(T("改名失败：", "Rename failed: ") + error.Message);
+        }
+    }
 }

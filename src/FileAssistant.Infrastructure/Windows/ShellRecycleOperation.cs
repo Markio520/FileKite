@@ -18,6 +18,23 @@ internal static class ShellRecycleOperation
     private const int CopyEngineCancelled = unchecked((int)0x80270000);
     private const int StopOperation = unchecked((int)0x80004005);
 
+    public static Task<T> RunOnStaAsync<T>(Func<T> action, string threadName)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var worker = new Thread(() =>
+        {
+            try { completion.SetResult(action()); }
+            catch (Exception error) { completion.SetException(error); }
+        })
+        {
+            IsBackground = true,
+            Name = threadName
+        };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        return completion.Task;
+    }
+
     public static void CheckAvailability(string root)
     {
         var info = new RecycleBinInfo { Size = (uint)Marshal.SizeOf<RecycleBinInfo>() };

@@ -10,14 +10,20 @@ namespace FileAssistant.Indexing.Windows;
 internal sealed class WindowsIndexFiles : IIndexFileSystem
 {
     public SpaceEntry? Read(string path) => IndexEntryReader.Read(path);
+    public SpaceEntry? ReadTrustedParentChild(string path) => IndexEntryReader.ReadTrustedParentChild(path);
     public IEnumerable<ListedSpaceFile> Names(string directory) => IndexEntryReader.Names(directory);
+    public void CheckDirectoryAncestors(string directory) => IndexEntryReader.CheckAncestors(directory);
 
-    public bool TryReadNamedFile(string path, out SpaceEntry entry)
+    public bool TryReadNamedFile(string path, out SpaceEntry entry) => TryReadNamedFileCore(path, checkAncestors: true, out entry);
+    public bool TryReadNamedFileTrustedParent(string path, out SpaceEntry entry) => TryReadNamedFileCore(path, checkAncestors: false, out entry);
+
+    private bool TryReadNamedFileCore(string path, bool checkAncestors, out SpaceEntry entry)
     {
         entry = default;
         // Read performs the same no-reparse ancestor and file checks as a full reconciliation.
         // The directory lookup also requires list access and returns the on-disk long spelling.
-        if (Read(path) is not { IsDirectory: false } item) return false;
+        var itemOrNull = checkAncestors ? Read(path) : ReadTrustedParentChild(path);
+        if (itemOrNull is not { IsDirectory: false } item) return false;
         var extended = path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
         using var found = FindFirstFileExW(extended, 1, out var data, 0, 0, 0);
         if (found.IsInvalid || !string.Equals(data.Name, item.Name, StringComparison.Ordinal)) return false;

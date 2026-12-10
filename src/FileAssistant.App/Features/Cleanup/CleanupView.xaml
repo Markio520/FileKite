@@ -42,11 +42,41 @@
                 <TextBlock Text="{x:Bind Detail}" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" />
             </StackPanel>
         </DataTemplate>
+        <Style x:Key="ShredTileButtonStyle" TargetType="Button">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Padding" Value="8,11" />
+            <Setter Property="MinHeight" Value="74" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="BorderThickness" Value="1.2" />
+            <Setter Property="Background" Value="{ThemeResource WorkspaceSubtleBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource WorkspaceBorderBrush}" />
+            <Setter Property="Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+        </Style>
         <DataTemplate x:Key="LockTemplate" x:DataType="local:CleanupLockRow">
-            <StackPanel Spacing="4" Padding="4,6">
-                <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                <TextBlock Text="{x:Bind Detail}" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" />
-            </StackPanel>
+            <Border CornerRadius="8" Background="{ThemeResource WorkspaceSurfaceBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="8,6" Margin="0,2" ToolTipService.ToolTip="{x:Bind Detail}">
+                <Grid ColumnSpacing="7">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="22" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="20" Height="20" VerticalAlignment="Center">
+                        <FontIcon Glyph="{x:Bind FallbackGlyph}" FontSize="13" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Image Tag="{x:Bind ExecutablePath}" Width="18" Height="18" Stretch="Uniform" Loaded="LockIcon_Loaded" />
+                    </Grid>
+                    <TextBlock Grid.Column="1" Text="{x:Bind ProcessName}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <Border Grid.Column="2" CornerRadius="99" Padding="7,1.5" Background="{ThemeResource WorkspaceSubtleBrush}" VerticalAlignment="Center">
+                        <TextBlock Text="{x:Bind PidText}" FontSize="10.5" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                    </Border>
+                    <Border Grid.Column="3" CornerRadius="99" Padding="7,1.5" Background="#28C77D1A" Visibility="{x:Bind ProtectedVisibility}" VerticalAlignment="Center">
+                        <TextBlock controls:WorkspaceLocalization.Text="系统保护" FontSize="10.5" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                    </Border>
+                </Grid>
+            </Border>
         </DataTemplate>
     </UserControl.Resources>
 
@@ -57,7 +87,7 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <ToggleButton x:Name="SoftwareTab" controls:WorkspaceLocalization.Content="软件卸载" IsChecked="True" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="SoftwareTab_Click" />
-                <ToggleButton x:Name="FilesTab" controls:WorkspaceLocalization.Content="文件清理" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="FilesTab_Click" />
+                <ToggleButton x:Name="FilesTab" controls:WorkspaceLocalization.Content="文件粉碎" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="FilesTab_Click" />
             </StackPanel>
             <Grid Grid.Column="1">
                 <controls:FilterSearchBox x:Name="Search" Margin="0" VerticalAlignment="Center" controls:WorkspaceLocalization.Placeholder="搜索软件名称或发布者" controls:WorkspaceLocalization.Name="筛选当前列表" MinWidth="180" SeparateFields="True" />
@@ -160,7 +190,15 @@
                                         </Grid>
                                     </Border>
                                     <ListView x:Name="SoftwareList" Grid.Row="1" SelectionMode="Single" Margin="4" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}" ItemTemplate="{StaticResource SoftwareTemplate}" SelectionChanged="Software_SelectionChanged" controls:WorkspaceLocalization.Name="已安装软件" />
-                                    <TextBlock x:Name="SoftwareEmpty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource WorkspaceCaptionStyle}" />
+                                    <Border x:Name="SoftwareEmpty" Grid.Row="1" MaxWidth="420" Padding="32,26" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                                        <StackPanel Spacing="10" HorizontalAlignment="Center">
+                                            <Border Width="44" Height="44" CornerRadius="22" Background="{ThemeResource WorkspaceSubtleBrush}" HorizontalAlignment="Center">
+                                                <FontIcon x:Name="SoftwareListEmptyIcon" Glyph="&#xE74C;" FontSize="19" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <TextBlock x:Name="SoftwareListEmptyTitle" controls:WorkspaceLocalization.Text="没有匹配的软件" FontSize="15.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            <TextBlock x:Name="SoftwareListEmptyHint" controls:WorkspaceLocalization.Text="可调整搜索关键词或点击右上角刷新列表。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" TextAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
                                 </Grid>
 
                                 <Grid x:Name="FilesArea" Visibility="Collapsed" Background="Transparent">
@@ -180,8 +218,8 @@
                                             <Border Width="42" Height="42" CornerRadius="21" Background="{ThemeResource WorkspaceSubtleBrush}" HorizontalAlignment="Center">
                                                 <FontIcon Glyph="&#xE74D;" FontSize="18" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
-                                            <TextBlock x:Name="FilesEmptyTitle" controls:WorkspaceLocalization.Text="将文件或文件夹拖到这里" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                            <TextBlock x:Name="FilesEmptyHint" controls:WorkspaceLocalization.Text="也可点击右上角添加文件，或从暂存区导入；清理前会先核对清单与占用。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" TextAlignment="Center" />
+                                            <TextBlock x:Name="FilesEmptyTitle" controls:WorkspaceLocalization.Text="将需要粉碎或无法删除的文件拖到这里" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            <TextBlock x:Name="FilesEmptyHint" controls:WorkspaceLocalization.Text="支持占用解锁、提权接管与防恢复覆写粉碎；也可点击右上角添加或从暂存区导入。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" TextAlignment="Center" />
                                         </StackPanel>
                                     </Border>
                                 </Grid>
@@ -259,7 +297,7 @@
                                             <TextBlock x:Name="FreedBytesValue" Grid.Column="1" FontSize="15" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceSuccessBrush}" VerticalAlignment="Center" />
                                         </Grid>
                                     </Border>
-                                    <Button x:Name="Details" controls:WorkspaceLocalization.Content="查看处理详情" FontSize="12" Padding="9,4" Click="Details_Click" HorizontalAlignment="Left" Visibility="Collapsed" />
+                                    <Button x:Name="Details" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="查看处理详情" FontSize="12" Padding="10,4" Click="Details_Click" HorizontalAlignment="Left" Visibility="Collapsed" />
                                     <Border x:Name="UninstallResultCard" Style="{StaticResource WorkspaceBentoCardStyle}" Visibility="Collapsed">
                                         <StackPanel Spacing="10">
                                             <Grid HorizontalAlignment="Left">
@@ -333,30 +371,144 @@
                                         </Expander>
                                     </StackPanel>
 
-                                    <Border x:Name="LocksPanel" Style="{StaticResource WorkspaceBentoCardStyle}" BorderBrush="{ThemeResource WorkspaceAccentBrush}" Visibility="Collapsed">
+                                    <Border x:Name="LocksPanel" Style="{StaticResource WorkspaceBentoCardStyle}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" Visibility="Collapsed">
+                                        <StackPanel Spacing="9">
+                                            <TextBlock controls:WorkspaceLocalization.Text="检测到占用程序" FontSize="13" FontWeight="SemiBold" />
+                                            <ListView x:Name="LocksList" MaxHeight="220" SelectionMode="Multiple" ItemTemplate="{StaticResource LockTemplate}" SelectionChanged="Locks_SelectionChanged" controls:WorkspaceLocalization.Name="占用程序">
+                                                <ListView.ItemContainerStyle>
+                                                    <Style TargetType="ListViewItem">
+                                                        <Setter Property="Padding" Value="0" />
+                                                        <Setter Property="Margin" Value="0,1" />
+                                                        <Setter Property="MinHeight" Value="0" />
+                                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                    </Style>
+                                                </ListView.ItemContainerStyle>
+                                            </ListView>
+                                            <Grid x:Name="LocksSystemHint" ColumnSpacing="6" Visibility="Collapsed">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <FontIcon Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                                                <TextBlock Grid.Column="1" controls:WorkspaceLocalization.Text="受系统保护的进程请手动关闭，或使用下方登记重启删除。" Style="{StaticResource WorkspaceCaptionStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" TextWrapping="Wrap" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Button x:Name="CloseLocks" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="关闭程序" Click="CloseLocks_Click" HorizontalAlignment="Stretch" />
+                                                <Button x:Name="TerminateLocks" Grid.Column="1" controls:WorkspaceLocalization.Content="结束进程" Click="TerminateLocks_Click" HorizontalAlignment="Stretch" MinHeight="32" CornerRadius="6" FontSize="12" FontWeight="SemiBold" Background="{ThemeResource SystemFillColorCriticalBackgroundBrush}" BorderBrush="{ThemeResource SystemFillColorCriticalBrush}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" BorderThickness="1" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border x:Name="RebootDeletePanel" Style="{StaticResource WorkspaceBentoCardStyle}" Visibility="Collapsed">
                                         <StackPanel Spacing="8">
-                                            <TextBlock controls:WorkspaceLocalization.Text="检测到占用程序" FontWeight="SemiBold" />
-                                            <ListView x:Name="LocksList" MaxHeight="240" SelectionMode="Multiple" ItemTemplate="{StaticResource LockTemplate}" SelectionChanged="Locks_SelectionChanged" controls:WorkspaceLocalization.Name="占用程序" />
-                                            <Button x:Name="CloseLocks" controls:WorkspaceLocalization.Content="关闭选中程序后重试…" Click="CloseLocks_Click" HorizontalAlignment="Stretch" />
-                                            <Button x:Name="TerminateLocks" controls:WorkspaceLocalization.Content="结束选中进程…" Click="TerminateLocks_Click" HorizontalAlignment="Stretch" />
+                                            <TextBlock controls:WorkspaceLocalization.Text="顽固占用兜底" FontSize="13" FontWeight="SemiBold" />
+                                            <TextBlock controls:WorkspaceLocalization.Text="若占用句柄无法释放，可登记在下次重启时由系统自动清理（仅删除，不覆写）。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" />
+                                            <Button x:Name="RebootDeleteButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="加入重启时删除…" Click="RebootDelete_Click" HorizontalAlignment="Stretch" />
                                         </StackPanel>
                                     </Border>
 
                                     <Border x:Name="CleanupOptions" Style="{StaticResource WorkspaceBentoCardStyle}">
-                                        <StackPanel Spacing="8">
-                                            <TextBlock controls:WorkspaceLocalization.Text="文件处理方式" Style="{StaticResource WorkspaceSectionLabelStyle}" />
-                                            <controls:SelectionDropDown x:Name="Method" controls:WorkspaceLocalization.Options="True" HorizontalAlignment="Stretch" SelectionCommitted="Options_Changed" controls:WorkspaceLocalization.Name="文件处理方式" />
-                                            <TextBlock x:Name="MethodNote" controls:WorkspaceLocalization.Text="移入回收站，支持时可通过系统恢复。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" />
-                                            <Button controls:WorkspaceLocalization.Content="权限与高级设置" FontSize="12" Padding="9,4" HorizontalAlignment="Left">
-                                                <Button.Flyout>
-                                                    <Flyout Placement="Left">
-                                                        <StackPanel Width="248" Spacing="8">
-                                                            <CheckBox x:Name="Administrator" controls:WorkspaceLocalization.Content="以管理员权限处理" Checked="Options_Checked" Unchecked="Options_Checked" />
-                                                            <TextBlock controls:WorkspaceLocalization.Text="权限不足时再启用。无法解除的占用会明确报告。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" />
-                                                        </StackPanel>
-                                                    </Flyout>
-                                                </Button.Flyout>
-                                            </Button>
+                                        <StackPanel Spacing="10">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="CleanupOptionsHeading" controls:WorkspaceLocalization.Text="粉碎强度" Style="{StaticResource WorkspaceSectionLabelStyle}" VerticalAlignment="Center" />
+                                                <Border x:Name="RecoverabilityBadge" Grid.Column="1" CornerRadius="99" Padding="8,2" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="RecoverabilityText" FontSize="11" FontWeight="SemiBold" />
+                                                </Border>
+                                            </Grid>
+
+                                            <!-- 2x2 Shredder intensity tiles (Files mode) -->
+                                            <Grid x:Name="ShredMethodGrid" ColumnSpacing="8" RowSpacing="8">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+
+                                                <Button x:Name="TileShredQuick" Tag="2" Style="{StaticResource ShredTileButtonStyle}" Click="MethodTile_Click">
+                                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                                        <FontIcon x:Name="TileShredQuickIcon" Glyph="&#xE945;" FontSize="17" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="快速粉碎" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="1 遍覆写 · 推荐" FontSize="10.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+
+                                                <Button x:Name="TileShredStandard" Grid.Column="1" Tag="3" Style="{StaticResource ShredTileButtonStyle}" Click="MethodTile_Click">
+                                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                                        <FontIcon x:Name="TileShredStandardIcon" Glyph="&#xEA18;" FontSize="17" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="深度粉碎" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="3 遍覆写 · 高敏" FontSize="10.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+
+                                                <Button x:Name="TilePermanent" Grid.Row="1" Tag="1" Style="{StaticResource ShredTileButtonStyle}" Click="MethodTile_Click">
+                                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                                        <FontIcon x:Name="TilePermanentIcon" Glyph="&#xE74D;" FontSize="17" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="永久删除" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="不覆写 · 快速" FontSize="10.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+
+                                                <Button x:Name="TileRecycle" Grid.Row="1" Grid.Column="1" Tag="0" Style="{StaticResource ShredTileButtonStyle}" Click="MethodTile_Click">
+                                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                                        <FontIcon x:Name="TileRecycleIcon" Glyph="&#xE72C;" FontSize="17" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="移入回收站" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="可恢复" FontSize="10.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+
+                                            <!-- 1x2 Safe Residue cleanup tiles (Software residue mode only) -->
+                                            <Grid x:Name="ResidueMethodGrid" ColumnSpacing="8" Visibility="Collapsed">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Button x:Name="TileResidueRecycle" Tag="0" Style="{StaticResource ShredTileButtonStyle}" MinHeight="66" Click="MethodTile_Click">
+                                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                                        <FontIcon x:Name="TileResidueRecycleIcon" Glyph="&#xE72C;" FontSize="16" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="移入回收站" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="可恢复" FontSize="10.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button x:Name="TileResiduePermanent" Grid.Column="1" Tag="1" Style="{StaticResource ShredTileButtonStyle}" MinHeight="66" Click="MethodTile_Click">
+                                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                                        <FontIcon x:Name="TileResiduePermanentIcon" Glyph="&#xE74D;" FontSize="16" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="永久删除" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                        <TextBlock controls:WorkspaceLocalization.Text="不可恢复" FontSize="10.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </Grid>
+
+                                            <!-- Single-line concise status strip + (?) help flyout -->
+                                            <Border CornerRadius="8" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="9,6">
+                                                <Grid ColumnSpacing="6">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <FontIcon x:Name="MethodStatusIcon" Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource WorkspaceSecondaryBrush}" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="MethodNote" Grid.Column="1" controls:WorkspaceLocalization.Text="随机覆写并混淆文件名 · SSD 防常规恢复" FontSize="11.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                                                    <Button x:Name="MethodHelpButton" Grid.Column="2" Style="{StaticResource WorkspaceIconButtonStyle}" Width="22" Height="22" MinWidth="22" MinHeight="22" Padding="0" controls:WorkspaceLocalization.Name="粉碎原理与安全说明" controls:WorkspaceLocalization.Tip="查看详细说明">
+                                                        <FontIcon Glyph="&#xE897;" FontSize="12" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                        <Button.Flyout>
+                                                            <Flyout Placement="Left">
+                                                                <StackPanel Width="280" Spacing="8">
+                                                                    <TextBlock controls:WorkspaceLocalization.Text="粉碎覆写与硬件说明" FontSize="13" FontWeight="SemiBold" />
+                                                                    <TextBlock x:Name="MethodHelpDetail" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" LineHeight="18" />
+                                                                    <Border Height="1" Background="{ThemeResource WorkspaceBorderBrush}" />
+                                                                    <TextBlock controls:WorkspaceLocalization.Text="遇到“拒绝访问”时可接管目录/文件所有权并补齐权限；本工具不含内核驱动级强删，顽固占用可登记重启时删除。" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" LineHeight="18" />
+                                                                </StackPanel>
+                                                            </Flyout>
+                                                        </Button.Flyout>
+                                                    </Button>
+                                                </Grid>
+                                            </Border>
+
+                                            <!-- Direct Permission Switches -->
+                                            <Border Height="1" Background="{ThemeResource WorkspaceBorderBrush}" Opacity="0.7" Margin="0,2,0,0" />
+                                            <StackPanel Spacing="6">
+                                                <TextBlock controls:WorkspaceLocalization.Text="执行权限" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                <Grid x:Name="TakeOwnershipRow" ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <TextBlock controls:WorkspaceLocalization.Text="自动接管所有权" FontSize="12.5" VerticalAlignment="Center" />
+                                                    <ToggleSwitch x:Name="TakeOwnershipSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Margin="0,-4,-10,-4" controls:WorkspaceLocalization.Name="自动接管所有权" />
+                                                </Grid>
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <TextBlock controls:WorkspaceLocalization.Text="以管理员权限执行" FontSize="12.5" VerticalAlignment="Center" />
+                                                    <ToggleSwitch x:Name="AdministratorSwitch" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Margin="0,-4,-10,-4" controls:WorkspaceLocalization.Name="以管理员权限执行" />
+                                                </Grid>
+                                            </StackPanel>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>

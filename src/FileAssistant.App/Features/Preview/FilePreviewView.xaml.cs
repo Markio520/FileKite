@@ -11,9 +11,15 @@ namespace FileAssistant.App.Features.Preview;
 public sealed partial class FilePreviewView : UserControl
 {
     private CancellationTokenSource? loading;
+    private string? loadedText;
+    private string? loadedTextPath;
+    private IReadOnlyList<string>? loadedTerms;
     public static readonly DependencyProperty FileProperty = DependencyProperty.Register(nameof(File), typeof(SearchFile),
         typeof(FilePreviewView), new PropertyMetadata(null, (owner, _) => ((FilePreviewView)owner).Refresh()));
     public SearchFile? File { get => (SearchFile?)GetValue(FileProperty); set => SetValue(FileProperty, value); }
+    public static readonly DependencyProperty ContentQueryProperty = DependencyProperty.Register(nameof(ContentQuery), typeof(ContentPreviewQuery),
+        typeof(FilePreviewView), new PropertyMetadata(null, (owner, _) => ((FilePreviewView)owner).Refresh()));
+    public ContentPreviewQuery? ContentQuery { get => (ContentPreviewQuery?)GetValue(ContentQueryProperty); set => SetValue(ContentQueryProperty, value); }
     public static readonly DependencyProperty GlyphProperty = DependencyProperty.Register(nameof(Glyph), typeof(string),
         typeof(FilePreviewView), new PropertyMetadata("\uE8A5", (owner, e) => ((FilePreviewView)owner).FallbackIcon.Glyph = (string)e.NewValue));
     public string Glyph { get => (string)GetValue(GlyphProperty); set => SetValue(GlyphProperty, value); }
@@ -34,7 +40,12 @@ public sealed partial class FilePreviewView : UserControl
     {
         InitializeComponent();
         Loaded += (_, _) => Refresh();
-        Unloaded += (_, _) => { SetSkeleton(false); loading?.Cancel(); PreviewImage.Source = null; };
+        Unloaded += (_, _) => { SetSkeleton(false); loading?.Cancel(); ClearPreview(); };
+        ActualThemeChanged += (_, _) =>
+        {
+            if (loadedText is not null && TextViewport.Visibility == Visibility.Visible)
+                SearchTextPreview.Render(TextPreview, TextViewport, loadedText, loadedTextPath!, ActualTheme, 12, loadedTerms);
+        };
     }
 
     private bool skeletonRunning;
@@ -55,24 +66,24 @@ public sealed partial class FilePreviewView : UserControl
         loading?.Cancel();
         loading = null;
         if (!IsLoaded) return;
-        PreviewImage.Source = null; TextPreview.Text = string.Empty;
+        ClearPreview();
         TextViewport.Visibility = StatusPanel.Visibility = Visibility.Collapsed;
         FallbackIcon.Visibility = Visibility.Visible;
-        if (File is null) { SetSkeleton(false); return; }
+        if (File is not { } file) { SetSkeleton(false); return; }
+        var contentQuery = ContentQuery;
         using var cancellation = new CancellationTokenSource();
         loading = cancellation;
         FallbackIcon.Visibility = Visibility.Collapsed;
         SetSkeleton(true);
         try
         {
-            var result = await App.FileProcessing.PreviewAsync(File.FullPath, 700, cancellation.Token);
+            var matchText = await SearchTextPreview.ReadAsync(file, contentQuery, cancellation.Token);
+            var result = matchText is not null ? new PreviewResult(PreviewKind.Text, Text: matchText)
+                : await App.FileProcessing.PreviewAsync(file.FullPath, 700, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             if (result.Png is { } png)
             {
-                using var stream = new InMemoryRandomAccessStream();
-                await stream.WriteAsync(png.AsBuffer()); stream.Seek(0);
-                var bitmap = new BitmapImage();
-                await bitmap.SetSourceAsync(stream);
+                var (bitmap, _) = await PngImageSizing.DecodeBitmapAsync(png, 640, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 SetSkeleton(false);
                 PreviewImage.Source = bitmap; FallbackIcon.Visibility = Visibility.Collapsed;
@@ -81,7 +92,11 @@ public sealed partial class FilePreviewView : UserControl
             else if (result.Kind == PreviewKind.Text)
             {
                 SetSkeleton(false);
-                TextPreview.Text = result.Text; TextViewport.Visibility = Visibility.Visible; FallbackIcon.Visibility = Visibility.Collapsed;
+                loadedText = result.Text ?? string.Empty;
+                loadedTextPath = file.FullPath;
+                loadedTerms = matchText is not null ? contentQuery!.Terms : null;
+                TextViewport.Visibility = Visibility.Visible; FallbackIcon.Visibility = Visibility.Collapsed;
+                SearchTextPreview.Render(TextPreview, TextViewport, loadedText, file.FullPath, ActualTheme, 12, loadedTerms);
                 Controls.WorkspaceMotion.PlayFadeScaleSettle(TextViewport, 180);
             }
             else
@@ -101,5 +116,15 @@ public sealed partial class FilePreviewView : UserControl
             { loading = null; SetSkeleton(false); }
         }
     }
+
+    private void ClearPreview()
+    {
+        PreviewImage.Source = null;
+        TextPreview.TextHighlighters.Clear();
+        TextPreview.Blocks.Clear();
+        loadedText = loadedTextPath = null;
+        loadedTerms = null;
+    }
+
     private void ShowStatus(string message) { StatusText.Text = message; StatusPanel.Visibility = Visibility.Visible; }
 }

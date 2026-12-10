@@ -39,13 +39,15 @@ internal sealed class ExactReadBudget(CancellationToken token, bool adaptive)
         if (limiting)
         {
             long now = Stopwatch.GetTimestamp(), deadline;
+            int creditDivisor = adaptive ? 32 : 128;
+            int minDelayMs = adaptive ? 16 : 4;
             lock (this)
             {
-                due = Math.Max(due, now - Stopwatch.Frequency / 128) + target.Length * Stopwatch.Frequency / rate;
+                due = Math.Max(due, now - Stopwatch.Frequency / creditDivisor) + target.Length * Stopwatch.Frequency / rate;
                 deadline = due;
             }
             int delay = (int)((deadline - now) * 1000 / Stopwatch.Frequency);
-            if (delay >= 4)
+            if (delay >= minDelayMs)
             {
                 bool stopped = token.WaitHandle.WaitOne(delay);
                 Interlocked.Add(ref waitTicks, Stopwatch.GetTimestamp() - now);
@@ -68,7 +70,7 @@ internal sealed class ExactReadBudget(CancellationToken token, bool adaptive)
         lock (this)
         {
             long now = Stopwatch.GetTimestamp();
-            if (elapsed >= Stopwatch.Frequency / 80)
+            if (elapsed >= Stopwatch.Frequency / 40)
             {
                 rate = QuietRate;
                 holdUntil = now + Stopwatch.Frequency;

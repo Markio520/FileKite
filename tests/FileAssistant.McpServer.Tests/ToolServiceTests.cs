@@ -8,7 +8,7 @@ public sealed class ToolServiceTests
     private sealed class UnusedWindow : IWorkbenchWindow
     {
         public bool IsOpen => false;
-        public Task ShowAsync(object initial, CancellationToken token = default) => throw new InvalidOperationException();
+        public Task ShowAsync(object initial, Action opening, CancellationToken token = default) => throw new InvalidOperationException();
         public void Dispose() { }
     }
 

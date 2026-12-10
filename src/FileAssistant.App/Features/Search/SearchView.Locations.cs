@@ -23,7 +23,8 @@ public sealed partial class SearchView
         if (e.PropertyName is nameof(SearchViewModel.ScopeIndex) or nameof(SearchViewModel.Folder)) QueueLocationSelection();
         if (e.PropertyName is nameof(SearchViewModel.ScopeIndex) or nameof(SearchViewModel.Folder) or
             nameof(SearchViewModel.IsBusy) or nameof(SearchViewModel.Total) or
-            nameof(SearchViewModel.SizeIndex) or nameof(SearchViewModel.DateIndex) or nameof(SearchViewModel.MatchPath)) UpdateSearchChrome();
+            nameof(SearchViewModel.SizeIndex) or nameof(SearchViewModel.DateIndex) or
+            nameof(SearchViewModel.MatchPath) or nameof(SearchViewModel.SearchContent)) UpdateSearchChrome();
     }
 
     private void UpdateSearchChrome()
@@ -31,7 +32,7 @@ public sealed partial class SearchView
         if (RefreshButton is null) return;
         RefreshButton.Visibility = ViewModel.IsBusy ? Visibility.Collapsed : Visibility.Visible;
         CancelButton.Visibility = ViewModel.IsBusy ? Visibility.Visible : Visibility.Collapsed;
-        var activeFilters = (ViewModel.SizeIndex > 0 ? 1 : 0) + (ViewModel.DateIndex > 0 ? 1 : 0) + (ViewModel.MatchPath ? 1 : 0);
+        var activeFilters = (ViewModel.SizeIndex > 0 ? 1 : 0) + (ViewModel.DateIndex > 0 ? 1 : 0) + (ViewModel.MatchPath ? 1 : 0) + (ViewModel.SearchContent ? 1 : 0);
         Controls.WorkspaceLocalization.SetContent(FiltersButton, activeFilters > 0 ? $"筛选 · {activeFilters}" : "筛选");
         var crumbs = LocationTrail(ViewModel.IsFolderScope ? ViewModel.Folder : "");
         parentLocation = crumbs.Length > 1 ? crumbs[^2].Path : null;

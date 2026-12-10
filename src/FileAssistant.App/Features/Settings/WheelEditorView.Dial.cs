@@ -245,23 +245,11 @@ public sealed partial class WheelEditorView
         var geometry = new PathGeometry(); geometry.Figures.Add(figure); return geometry;
     }
 
-    private (double Inner,double Outer,double Gap) Dimensions() => wheel.Style switch
-    {
-        WheelStyle.Disc => (48, 152, 1), WheelStyle.Minimal => (52, 154, 0.8),
-        WheelStyle.Cards => (50, 156, 0), _ => (54, 160, 4.4)
-    };
+    private (double Inner,double Outer,double Gap) Dimensions() =>
+        RadialWheelSettings.GetStyleDimensions(wheel.Style);
 
-    private (int Slot, bool Hub) Position(Point p)
-    {
-        double x = p.X - 180, y = p.Y - 180;
-        double distance = Math.Sqrt(x*x + y*y);
-        var (inner, outer, _) = Dimensions();
-        if (distance < inner - 4) return (-1, true);
-        if (distance < inner || distance > (wheel.Style == WheelStyle.Cards ? 175 : outer + 3)) return (-1, false);
-        double step = 360d / wheel.Count;
-        double deg = (Math.Atan2(y, x) * 180 / Math.PI + 450 + step / 2) % 360;
-        return ((int)(deg / step), false);
-    }
+    private (int Slot, bool Hub, int HubPage) Position(Point p) =>
+        RadialWheelSettings.HitTest(p.X - 180, p.Y - 180, wheel.Style, wheel.Count, wheel.Pages.Length);
 
     private static void Put(Canvas target, UIElement element, double x, double y)
     {
@@ -535,8 +523,11 @@ public sealed partial class WheelEditorView
             for (int p = 0; p < pageCount; p++)
             {
                 bool isCur = p == wheel.ActivePage;
+                bool isArcHover = !isCur && hoveredHubPage == p;
                 double centerDeg = p * arcStep + arcStep * 0.5;
-                AddRimArc(DialHub, progressR, centerDeg, arcStep - gapDeg, isCur ? pal.RimArc : border, isCur ? 2.4 : 1.4);
+                var arcBrush = isCur ? pal.RimArc : isArcHover ? pal.AccentText : border;
+                double arcThickness = isCur ? 2.4 : isArcHover ? 2.8 : 1.4;
+                AddRimArc(DialHub, progressR, centerDeg, arcStep - gapDeg, arcBrush, arcThickness);
             }
         }
 
@@ -550,6 +541,15 @@ public sealed partial class WheelEditorView
             title.Width = 76;
             Put(DialHub, title, hub.X - 38, hub.Y - 14);
             Caption(DialHub, T("拖曳可互换", "Drag to swap"), hub, 3, 9, 76, muted);
+        }
+        else if (hoveredHubPage >= 0 && hoveredHubPage != wheel.ActivePage && pageCount > 1)
+        {
+            var targetTitle = Text(PageName(hoveredHubPage), 12, pal.AccentText);
+            targetTitle.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            targetTitle.TextAlignment = TextAlignment.Center;
+            targetTitle.Width = 76;
+            Put(DialHub, targetTitle, hub.X - 38, hub.Y - 14);
+            Caption(DialHub, T("点击跳转", "Click to jump"), hub, 3, 9.5, 76, muted);
         }
         else if (hubHovered && pageCount > 1)
         {
@@ -597,8 +597,10 @@ public sealed partial class WheelEditorView
         if (pressed is >= 0 and var startSlot && inGesture && wheel.Pages[wheel.ActivePage].Slots[startSlot] is { } moving)
             ShowDragGhost(moving, e.GetCurrentPoint(this).Position);
         bool nextHub = hit.Hub && !IsDragActive;
-        bool hubChanged = nextHub != hubHovered;
+        int nextHubPage = nextHub ? hit.HubPage : -1;
+        bool hubChanged = nextHub != hubHovered || nextHubPage != hoveredHubPage;
         hubHovered = nextHub;
+        hoveredHubPage = nextHubPage;
         if (hovered != hit.Slot)
         {
             hovered = hit.Slot;
@@ -614,8 +616,9 @@ public sealed partial class WheelEditorView
     {
         if (!pointerId.HasValue && !libraryDragging && !externalDragging)
         {
-            bool needDraw = hubHovered || hovered != -1;
+            bool needDraw = hubHovered || hoveredHubPage != -1 || hovered != -1;
             hubHovered = false;
+            hoveredHubPage = -1;
             hovered = -1;
             UpdateHintText();
             if (needDraw) DrawWheel();
@@ -626,15 +629,20 @@ public sealed partial class WheelEditorView
         if (pointerId != e.Pointer.PointerId || pressed is not {} start) return;
         var end = e.GetCurrentPoint(Dial).Position;
         bool moved = inGesture;
-        pressed = null; pointerId = null; hovered = -1;
+        pressed = null; pointerId = null; hovered = -1; hoveredHubPage = -1;
         Dial.ReleasePointerCapture(e.Pointer); ClearDragGhost(); e.Handled = true;
         await CompleteGesture(start, moved, end);
     }
 
     private async Task CompleteGesture(int start, bool moved, Point end)
     {
-        var (target, hub) = Position(end);
-        if (hub && start == -1 && !moved) { await Flip(1); return; }
+        var (target, hub, hubPage) = Position(end);
+        if (hub && start == -1 && !moved)
+        {
+            if (hubPage >= 0 && hubPage != wheel.ActivePage) await JumpToPage(hubPage);
+            else await Flip(1);
+            return;
+        }
         if (target >= 0)
         {
             if (start == target && !moved) selected = selected == target ? -1 : target;
@@ -660,7 +668,7 @@ public sealed partial class WheelEditorView
 
     private async Task ClearAt(Point position)
     {
-        var (slot, _) = Position(position);
+        var (slot, _, _) = Position(position);
         if (slot < 0) return;
         int page = wheel.ActivePage; await save(w => w.Bind(page, slot, null));
     }

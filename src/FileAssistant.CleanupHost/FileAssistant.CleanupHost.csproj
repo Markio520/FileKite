@@ -20,6 +20,8 @@
     <Compile Include="../FileAssistant.Infrastructure/Cleanup/WindowsFileLocks.cs" Link="WindowsFileLocks.cs" />
     <Compile Include="../FileAssistant.Infrastructure/Cleanup/RegistryCleanup.cs" Link="RegistryCleanup.cs" />
     <Compile Include="../FileAssistant.Infrastructure/FileSystem/SpaceFileMetadata.cs" Link="SpaceFileMetadata.cs" />
+    <Compile Include="../FileAssistant.Infrastructure/FileSystem/Win32FileOperations.cs" Link="Win32FileOperations.cs" />
+    <Compile Include="../FileAssistant.Infrastructure/Processes/VerifiedChildPipe.cs" Link="VerifiedChildPipe.cs" />
     <Compile Include="../FileAssistant.Infrastructure/Windows/ShellRecycleOperation.cs" Link="ShellRecycleOperation.cs" />
   </ItemGroup>
 </Project>

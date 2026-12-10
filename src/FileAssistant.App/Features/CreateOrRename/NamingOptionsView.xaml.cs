@@ -16,22 +16,11 @@ public sealed partial class NamingOptionsView : UserControl
         InitializeComponent();
         Loaded += (_, _) =>
         {
-            AttachInteractiveMotion(this);
+            Controls.WorkspaceMotion.AttachButtonsInSubtree(this, 0.968f);
             Controls.WorkspaceMotion.AlignSingleLineInputs(this);
             ViewModel.PropertyChanged += SettingsChanged;
         };
         Unloaded += (_, _) => ViewModel.PropertyChanged -= SettingsChanged;
-    }
-
-    private static void AttachInteractiveMotion(DependencyObject root)
-    {
-        var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
-        for (var i = 0; i < count; i++)
-        {
-            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
-            if (child is ButtonBase btn) Controls.WorkspaceMotion.AttachTactilePress(btn, 0.968f);
-            else AttachInteractiveMotion(child);
-        }
     }
 
     private void RenameTab_Click(object sender, RoutedEventArgs e)
@@ -184,14 +173,6 @@ public sealed partial class NamingOptionsView : UserControl
 
     private async void HandoffToStaging_Click(object sender, RoutedEventArgs e)
     {
-        var files = ViewModel.OutputFiles;
-        if (files.Count == 0) return;
-        try
-        {
-            var bundle = Core.Features.FileCollections.FileCollectionBundle.FromFiles(files);
-            var report = await FileCollectionDialogs.ImportAsync(App.Workspace, bundle, this);
-            if (report is not null) ViewModel.Feedback = $"新文件已加入暂存区：{report.Summary}";
-        }
-        catch (Exception) { ViewModel.Feedback = "无法打开暂存区目录选择器，请稍后重试。"; }
+        await Controls.BatchOutputHandoffCard.ImportToStagingAsync(this, ViewModel.OutputFiles, msg => ViewModel.Feedback = msg);
     }
 }

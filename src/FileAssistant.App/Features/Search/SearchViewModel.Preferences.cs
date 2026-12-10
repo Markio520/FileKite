@@ -89,7 +89,7 @@ public partial class SearchViewModel
     private SearchConditions CaptureConditions() => new()
     {
         QueryText = QueryText, ScopeIndex = ScopeIndex, Folder = Folder, IncludeSubfolders = IncludeSubfolders,
-        MatchPath = MatchPath, KindIndex = KindIndex, SizeIndex = SizeIndex, CustomMinimum = CustomMinimum,
+        MatchPath = MatchPath, SearchContent = SearchContent, KindIndex = KindIndex, SizeIndex = SizeIndex, CustomMinimum = CustomMinimum,
         CustomMaximum = CustomMaximum, SizeUnitIndex = SizeUnitIndex, SizeConvention = FilterUnits, DateIndex = DateIndex,
         DateFrom = CustomDateFrom is { } from ? DateOnly.FromDateTime(from.Date) : null,
         DateThrough = CustomDateThrough is { } through ? DateOnly.FromDateTime(through.Date) : null, SortIndex = SortIndex
@@ -99,7 +99,7 @@ public partial class SearchViewModel
     {
         updatingConditions = true;
         QueryText = conditions.QueryText; ScopeIndex = conditions.ScopeIndex; Folder = conditions.Folder;
-        IncludeSubfolders = conditions.IncludeSubfolders; MatchPath = conditions.MatchPath; KindIndex = conditions.KindIndex;
+        IncludeSubfolders = conditions.IncludeSubfolders; MatchPath = conditions.MatchPath; SearchContent = conditions.SearchContent; KindIndex = conditions.KindIndex;
         SizeIndex = conditions.SizeIndex; CustomMinimum = conditions.CustomMinimum; CustomMaximum = conditions.CustomMaximum;
         SizeUnitIndex = conditions.SizeUnitIndex; DateIndex = conditions.DateIndex;
         if (conditions.SizeIndex > 0 && SizeFactor(1, conditions.SizeConvention) != SizeFactor(1, FilterUnits))

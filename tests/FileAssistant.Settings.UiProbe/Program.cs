@@ -63,8 +63,15 @@ internal sealed partial class Probe : MainApp
                     case "--drive-scan": extraMode = "drive-scan"; scanVolume = Absolute(args[++i]); break;
                     case "--repeat-scan": repeatScan = true; break;
                     case "--cleanup-drop": extraMode = "cleanup-drop"; break;
+                    case "--cleanup-navigation": extraMode = "cleanup-navigation"; break;
+                    case "--launcher-space": extraMode = "launcher-space"; break;
+                    case "--foreground-navigation": extraMode = "foreground-navigation"; break;
+                    case "--settings-audit": extraMode = "settings-audit"; break;
+                    case "--launcher-audit": extraMode = "launcher-audit"; break;
+                    case "--double-ctrl": extraMode = "double-ctrl"; break;
                     case "--uninstall-fallback": extraMode = "uninstall-fallback"; break;
                     case "--wave-memory": extraMode = "wave-memory"; break;
+                    case "--release-memory": extraMode = "release-memory"; break;
                     case "--localization": extraMode = "localization"; break;
                     case "--portability": extraMode = "portability"; break;
                     case "--selection-actions": extraMode = "selection-actions"; break;
@@ -86,7 +93,7 @@ internal sealed partial class Probe : MainApp
             Directory.CreateDirectory(profile);
             if (!File.Exists(marker))
             {
-                if (ModeName is not ("probe" or "branding" or "selection-actions" or "task-appearance" or "wave-one" or "wave-memory" or "launcher-chrome" or "tray-menu" or "focus-pause" or "wheel-native" or "wheel-editor" or "locksmith" or "similar-svg" or "staging-import" or "startup-update" or "dropdown-volumes" or "mcp-settings" or "wide-space" or "duplicate-perf" or "cleanup-drop" or "uninstall-fallback") || Directory.EnumerateFileSystemEntries(profile).Any()) return Refuse("Expected an empty fixture or a previously marked probe fixture.");
+                if (ModeName is not ("probe" or "branding" or "selection-actions" or "task-appearance" or "wave-one" or "wave-memory" or "release-memory" or "launcher-chrome" or "tray-menu" or "focus-pause" or "wheel-native" or "wheel-editor" or "locksmith" or "similar-svg" or "staging-import" or "startup-update" or "dropdown-volumes" or "mcp-settings" or "wide-space" or "duplicate-perf" or "cleanup-drop" or "cleanup-navigation" or "launcher-space" or "foreground-navigation" or "settings-audit" or "launcher-audit" or "double-ctrl" or "uninstall-fallback") || Directory.EnumerateFileSystemEntries(profile).Any()) return Refuse("Expected an empty fixture or a previously marked probe fixture.");
                 File.WriteAllText(marker, "FileAssistant native settings acceptance fixture");
             }
             Directory.CreateDirectory(output);
@@ -136,12 +143,15 @@ internal sealed partial class Probe : MainApp
         {
             string[] roots = ModeName == "drive-scan" ? [scanVolume] : ModeName is "wave-one" or "wave-memory" ? [await Task.Run(SeedWaveFiles)] : performanceRoot is not null ? [await Task.Run(() => SeedDuplicateWorkload(performanceRoot))] : [];
             if (ModeName == "tray-menu") roots = [Directory.CreateDirectory(Path.Join(profile, "tray-files")).FullName];
+            if (ModeName == "launcher-space") roots = [SeedLauncherSpaceFiles()];
+            if (ModeName == "launcher-audit") roots = [SeedLauncherAuditFiles()];
+            if (ModeName == "release-memory") roots = [Absolute(Environment.GetEnvironmentVariable("FILEKITE_RELEASE_FIXTURE")!)];
             await using var index = new SharedIndexEngine(Path.Combine(profile, "Indexes"), Path.Combine(profile, "no-elevated-helper"),
                 () => roots, interval: TimeSpan.FromMinutes(10));
             typeof(MainApp).GetField("indexRuntime", InstancePrivate)!.SetValue(this, index);
             var initialized = (Task)typeof(MainApp).GetMethod("InitializeWorkspaceAsync", InstancePrivate)!.Invoke(this, [profile, index, index])!;
             await initialized;
-            if (ModeName is "probe" or "selection-actions" or "task-appearance" or "wave-one" or "wave-memory" or "launcher-chrome" or "similar-svg" or "staging-import" or "startup-update" or "mcp-settings" or "wide-space")
+            if (ModeName is "probe" or "selection-actions" or "task-appearance" or "wave-one" or "wave-memory" or "release-memory" or "launcher-chrome" or "similar-svg" or "staging-import" or "startup-update" or "mcp-settings" or "wide-space")
                 await Preferences.UpdateAsync(s => s with { Language = InterfaceLanguage.SimplifiedChinese, PrewarmIndex = false,
                     StartupModule = ModeName == "selection-actions" ? "outputs" : s.StartupModule,
                     IndexedVolumes = [], CheckUpdatesAtStartup = false, ConfirmNonemptyGroup = true, MaxParallel = 0, ImageQuality = 85 });
@@ -154,8 +164,15 @@ internal sealed partial class Probe : MainApp
             if (extraMode == "duplicate-perf") await MeasureDuplicateWorkload(index, workspace, roots[0]);
             else if (extraMode == "drive-scan") await MeasureDriveScan(workspace);
             else if (extraMode == "cleanup-drop") await CheckCleanupDrop(root, workspace);
+            else if (extraMode == "cleanup-navigation") await CheckCleanupNavigation(workspace);
+            else if (extraMode == "launcher-space") await CheckLauncherSpace(index);
+            else if (extraMode == "foreground-navigation") await MeasureForegroundNavigation(workspace);
+            else if (extraMode == "settings-audit") await CheckSettingsAudit(root, workspace);
+            else if (extraMode == "launcher-audit") await CheckLauncherAudit(index, roots[0], workspace);
+            else if (extraMode == "double-ctrl") await CheckDoubleCtrlAsync();
             else if (extraMode == "uninstall-fallback") await CheckUninstallFallback(workspace);
             else if (extraMode == "wave-memory") await CheckIndexedMemory(index);
+            else if (extraMode == "release-memory") await CheckReleaseMemoryAsync(index, roots[0]);
             else if (extraMode == "wave-one") await CheckWaveOne(index, workspace, roots[0]);
             else if (extraMode == "launcher-chrome") await CheckLauncherChrome();
             else if (extraMode == "focus-pause") await CheckFocusPause(workspace);

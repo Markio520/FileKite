@@ -129,6 +129,7 @@ public interface IIndexedSpaceView : IReadOnlyList<SpaceEntry>, IDisposable
     string? Generation => null;
     bool HasFolders(int id);
     int[] Children(int id);
+    int[]? Descendants(int id) => null;
     SpaceFolderPage Folders(int parent, int offset, int limit, CancellationToken token, bool logical = false);
     int? Find(string path);
     string PathOf(int id);
@@ -212,8 +213,13 @@ public sealed class SpaceSnapshot : IDisposable
     {
         if (Entries is IIndexedSpaceView index)
         {
+            if (index.Descendants(folder) is { } bulk)
+            {
+                foreach (var id in bulk) yield return id;
+                yield break;
+            }
             var stack = new Stack<int>(index.Children(folder).Reverse());
-            while(stack.TryPop(out var child)) { yield return child; if(index[child].IsDirectory) foreach(var n in index.Children(child).Reverse()) stack.Push(n); }
+            while (stack.TryPop(out var child)) { yield return child; if (index[child].IsDirectory) foreach (var n in index.Children(child).Reverse()) stack.Push(n); }
             yield break;
         }
         var (firstChild, nextSibling, _) = tree.Value;

@@ -39,7 +39,7 @@ public sealed partial class IndexStore
             var lookup = new BootstrapLookup(root, Guid.NewGuid().ToString("N"));
             var (files, folders, issues) = WriteNames(db, excluded, token, preview ? PublishFirstPage : null, lookup);
             lookup.Finish(files + folders);
-            CommitNames(files, folders, issues.Count == 0 ? "" : $"{issues.Values.Sum():N0} 个目录未能完整读取", JsonSerializer.Serialize(issues), lookup.Generation);
+            CommitNames(files, folders, issues.Count == 0 ? "" : $"{issues.Values.Sum():N0} 个目录未能完整读取", JsonSerializer.Serialize(issues, FileAssistant.Core.Settings.SpaceDataJsonContext.Default.DictionarySpaceIssueKindInt32), lookup.Generation);
             Volatile.Write(ref bootstrapLookup, lookup);
             return true;
 

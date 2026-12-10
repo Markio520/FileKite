@@ -28,18 +28,8 @@ public static class DuplicateRecycler
     }
 
     private static Task<DuplicateRecycleResult> RunAsync(IReadOnlyList<DuplicateGroup> groups, HashSet<string>? selected,
-        nint owner, CancellationToken token)
-    {
-        var done = new TaskCompletionSource<DuplicateRecycleResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
-        {
-            try { done.SetResult(Run(groups, selected, owner, token)); }
-            catch (Exception error) { done.SetException(error); }
-        }) { IsBackground = true, Name = "FileKite duplicate recycle" };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return done.Task;
-    }
+        nint owner, CancellationToken token) =>
+        ShellRecycleOperation.RunOnStaAsync(() => Run(groups, selected, owner, token), "FileKite duplicate recycle");
 
     private static DuplicateRecycleResult Run(IReadOnlyList<DuplicateGroup> groups, HashSet<string>? selected, nint owner, CancellationToken token)
     {

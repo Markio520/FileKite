@@ -1,4 +1,4 @@
-using FileAssistant.Core.Features.Search;
+using FileAssistant.Core.Models;
 
 namespace FileAssistant.Core.Features.Duplicates;
 
@@ -49,21 +49,8 @@ public static class CleanupReview
 {
     public const long SmallLimit=100*1024;
     public const long LargeFileLimit=64L*1024*1024;
-    private static HashSet<string> Extensions(SearchKind kind) => SearchRules.Extensions(kind).Split(';').ToHashSet(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> Pictures=Extensions(SearchKind.Images), Videos=Extensions(SearchKind.Video),
-        Documents=Extensions(SearchKind.Documents), Packages=new(StringComparer.OrdinalIgnoreCase)
-        {"zip","7z","rar","tar","gz","bz2","xz","iso","cab","msi","msix","msixbundle","appx","appxbundle","exe","apk","dmg"};
-    public static bool IsPhoto(string path)=>Pictures.Contains(Path.GetExtension(path).TrimStart('.'));
-    internal static CleanupKind KindOf(DuplicateGroup g)
-    {
-        var path=g.Files[0].Path;
-        var ext=Path.GetExtension(path).TrimStart('.');
-        if(g.ImageSizes!=null || IsPhoto(path)) return CleanupKind.Photos;
-        if(Videos.Contains(ext)) return CleanupKind.Videos;
-        if(Packages.Contains(ext)) return CleanupKind.Archives;
-        if(Documents.Contains(ext)) return CleanupKind.Documents;
-        return g.Files[0].Size>=LargeFileLimit ? CleanupKind.LargeFiles : CleanupKind.Other;
-    }
+    public static bool IsPhoto(string path) => FileCategoryCatalog.IsPhoto(path);
+    internal static CleanupKind KindOf(DuplicateGroup g) => FileCategoryCatalog.CleanupKindOf(g, LargeFileLimit);
     public static CleanupGroup[] Prepare(IReadOnlyList<DuplicateGroup> groups,bool small,OriginalRule rule,IReadOnlyList<string> priorities,CancellationToken token)
     {
         var visible=new List<CleanupGroup>(groups.Count);

@@ -70,10 +70,11 @@ public partial class SearchViewModel : ObservableObject
         if (paths.Length == 0) search.InvalidateFolder(); else search.InvalidatePaths(paths);
         if (changes?.Any(change => change.IsDirectory) == true || removed?.Count > 0) InvalidateLocations();
         if (pending is not null) { Cancel(); IsCancelled = false; }
-        if (paths.Length > 0) UpdateChangedRows(changes ?? [], removed ?? []);
+        var map = NamingRulesEngine.CreatePathMapper(changes ?? []);
+        if (paths.Length > 0) UpdateChangedRows(map, removed ?? []);
         if (IsFolderScope && changes is { Count: > 0 } && Folder.Length > 0)
         {
-            var mapped = NamingRulesEngine.MapPath(Folder, changes);
+            var mapped = map(Folder);
             if (mapped != Folder) { UseFolder(mapped); return; }
         }
         if (ScopeIndex != (int)SearchScope.Batch && completedRequest != null && completedRequest == Request())
@@ -89,18 +90,18 @@ public partial class SearchViewModel : ObservableObject
         NotifyResultActions();
     }
 
-    private void UpdateChangedRows(IReadOnlyList<PathChange> changes, IReadOnlyList<string> removed)
+    private void UpdateChangedRows(Func<string, string> map, IReadOnlyList<string> removed)
     {
         if (Results.Count == 0) return;
         var comparer = PathComparer((SearchScope)ScopeIndex);
-        var moves = Results.Select(row => (Row: row, Path: NamingRulesEngine.MapPath(row.FullPath, changes)))
+        var moves = Results.Select(row => (Row: row, Path: map(row.FullPath)))
             .Where(item => item.Path != item.Row.FullPath).ToDictionary(item => item.Row, item => item.Path);
         var destinations = moves.Values.ToHashSet(comparer);
-        var folder = IsFolderScope ? NamingRulesEngine.MapPath(Folder, changes) : null;
+        var folder = IsFolderScope ? map(Folder) : null;
         var excluded = new SearchDirectoryFilter(appliedPreferences?.ExcludedDirectories ?? []);
         var rule = completedRequest == null ? null : SearchRules.Compile(completedRequest with { PinyinSearch = appliedPreferences?.PinyinSearch == true });
         // Content stays with the file on a rename. The live query verifies compound content rules and metadata.
-        bool hasContent = rule?.Groups.SelectMany(group => group).Any(term => term.Condition.Field == SearchField.Content) == true;
+        bool hasContent = rule?.Groups.SelectMany(group => group).Any(term => term.Condition.Field is SearchField.Content or SearchField.NameOrContent) == true;
         int count = Results.Count;
         IndexRowsChanging?.Invoke();
         try
@@ -169,6 +170,8 @@ public partial class SearchViewModel : ObservableObject
     [ObservableProperty] public partial string Folder { get; set; } = string.Empty;
     [ObservableProperty] public partial bool IncludeSubfolders { get; set; } = true;
     [ObservableProperty] public partial bool MatchPath { get; set; }
+    [ObservableProperty] public partial bool SearchContent { get; set; }
+    [ObservableProperty] public partial ContentPreviewQuery? PreviewContent { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(KindLabel))] public partial int KindIndex { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(SizeLabel), nameof(IsCustomSize))] public partial int SizeIndex { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(DateLabel), nameof(IsCustomDate))] public partial int DateIndex { get; set; }
@@ -226,6 +229,7 @@ public partial class SearchViewModel : ObservableObject
     partial void OnFolderChanged(string value) => Schedule();
     partial void OnIncludeSubfoldersChanged(bool value) => Schedule();
     partial void OnMatchPathChanged(bool value) => Schedule();
+    partial void OnSearchContentChanged(bool value) => Schedule();
     partial void OnKindIndexChanged(int value) => Schedule();
     partial void OnSizeIndexChanged(int value) => Schedule();
     partial void OnDateIndexChanged(int value) => Schedule();
@@ -250,14 +254,16 @@ public partial class SearchViewModel : ObservableObject
 
     public bool ReleaseCachedResults()
     {
-        if (IsBusy || Results.Count == 0 && SelectedItem is null) return false;
+        if (IsBusy || Results.Count == 0 && SelectedItem is null && completedBatch is null) return false;
         CancelIndexRefresh();
         Results = [];
         fetched = 0;
         Total = 0;
         SelectedItem = null;
         SelectionCount = 0;
+        PreviewContent = null;
         completedRequest = null;
+        completedBatch = null;
         needsSearch = true;
         NotifyResultActions();
         return true;
@@ -296,14 +302,15 @@ public partial class SearchViewModel : ObservableObject
         pending = null;
         IsCancelled = true;
         Status = IsLoadingMore ? "已停止加载，已加载文件仍可使用" : Results.Count > 0
-            ? "搜索已取消 · 列表保留上次结果，可刷新重试" : "已取消搜索 · 可修改条件或刷新";
+            ? completedRequest is null ? "搜索已取消 · 列表保留已找到的匹配" : "搜索已取消 · 列表保留上次结果，可刷新重试"
+            : "已取消搜索 · 可修改条件或刷新";
         IsBusy = false;
         IsLoadingMore = false;
     }
     [RelayCommand] private void ResetFilters()
     {
         updatingConditions = true;
-        QueryText = string.Empty; KindIndex = 0; SizeIndex = 0; DateIndex = 0; MatchPath = false;
+        QueryText = string.Empty; KindIndex = 0; SizeIndex = 0; DateIndex = 0; MatchPath = false; SearchContent = false;
         CustomMinimum = string.Empty; CustomMaximum = string.Empty; CustomDateFrom = null; CustomDateThrough = null;
         updatingConditions = false;
         Schedule();
@@ -348,7 +355,7 @@ public partial class SearchViewModel : ObservableObject
         return new()
         {
             Text = QueryText, Scope = (SearchScope)ScopeIndex, Folder = Folder, AllowPartialIndex = true, IncludeDirectoryUsage = true,
-            ContentLimitMB = preferences?.Invoke().ContentLimitMB,
+            ContentLimitMB = preferences?.Invoke().ContentLimitMB, SearchContent = SearchContent,
             IncludeSubfolders = IncludeSubfolders, MatchPath = MatchPath, Kind = (SearchKind)KindIndex,
             MinimumSize = minimum, MaximumSize = maximum,
             ModifiedFrom = DateIndex switch { 1 => DateTimeOffset.Now.Date, 2 => DateTimeOffset.Now.Date.AddDays(-6), 3 => DateTimeOffset.Now.Date.AddDays(-29), 4 => from, _ => null },
@@ -383,6 +390,7 @@ public partial class SearchViewModel : ObservableObject
         if (!HasSearchSource)
         {
             Results = []; fetched = 0; Total = 0; SelectedItem = null; SelectionCount = 0; completedRequest = null; completedBatch = null;
+            PreviewContent = null;
             pending = null; IsBusy = false; Status = "选择文件夹以查看内容";
             OnPropertyChanged(nameof(ShowEmpty));
             return;
@@ -395,7 +403,7 @@ public partial class SearchViewModel : ObservableObject
                 // Merge changes posted in one UI turn without making every indexed keystroke
                 // wait for a timer. Give filesystem walks and content scans time to settle.
                 var indexedNames = request.Scope == SearchScope.Everything &&
-                    !request.Text.Contains("content:", StringComparison.OrdinalIgnoreCase);
+                    !request.SearchContent && !SearchRules.MayContainContentFilter(request.Text);
                 if (indexedNames && InputDispatcher is { } dispatcher)
                 {
                     var nextTurn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -406,11 +414,31 @@ public partial class SearchViewModel : ObservableObject
             }
             if (version != generation || token.IsCancellationRequested) return;
             var stopwatch = Stopwatch.StartNew();
+            var previewContent = append ? PreviewContent : ContentPreviewQuery.FromRequest(request);
+            bool showingContentPreview = false;
             var progress = new ThrottledSearchProgress(new Progress<SearchProgress>(p =>
             {
-                if (version == generation && !token.IsCancellationRequested && IsBusy)
-                    Status = (!append && Results.Count > 0 ? "正在更新搜索（列表为上次结果） · " : string.Empty)
-                        + (p.Message ?? $"正在扫描 · 已发现 {p.Examined:N0} 项");
+                if (version != generation || token.IsCancellationRequested || !IsBusy) return;
+                if (p.ContentMatchesFound is { } found)
+                {
+                    if (!append && p.ContentPreview is { } hits)
+                    {
+                        if (!showingContentPreview)
+                        {
+                            completedRequest = null;
+                            completedBatch = null;
+                            SelectedItem = null;
+                            SelectionCount = 0;
+                            PreviewContent = previewContent;
+                            Results = new(hits.Select(file => new SearchResultItem(file, ColumnWidths)));
+                            showingContentPreview = true;
+                        }
+                        else ReconcileRows(hits, PathComparer(request.Scope));
+                    }
+                    Status = $"正在查找正文 · 已扫描 {p.Examined:N0} 项，找到 {found:N0} 项";
+                }
+                else Status = (!append && Results.Count > 0 ? "正在更新搜索（列表为上次结果） · " : string.Empty)
+                    + (p.Message ?? $"正在扫描 · 已发现 {p.Examined:N0} 项");
             }));
             var batchFiles = request.Scope == SearchScope.Batch ? batch().ToArray() : Array.Empty<SearchFile>();
             var page = await search.SearchAsync(request, batchFiles, progress, token);
@@ -432,9 +460,15 @@ public partial class SearchViewModel : ObservableObject
             }
             else
             {
-                // Publish a complete page once: typing and waiting never empty the visible list.
-                Results = new(page.Items.DistinctBy(file => file.FullPath, PathComparer(request.Scope)).Select(file => new SearchResultItem(file, ColumnWidths)));
-                fetched = page.Items.Count; SelectedItem = null; SelectionCount = 0;
+                if (showingContentPreview) ReconcileRows(page.Items, PathComparer(request.Scope));
+                else
+                {
+                    SelectedItem = null;
+                    SelectionCount = 0;
+                    PreviewContent = previewContent;
+                    Results = new(page.Items.DistinctBy(file => file.FullPath, PathComparer(request.Scope)).Select(file => new SearchResultItem(file, ColumnWidths)));
+                }
+                fetched = page.Items.Count;
             }
             resultGeneration = page.IndexGeneration;
             resultSource = SourceLabel(page);
@@ -495,8 +529,8 @@ public partial class SearchViewModel : ObservableObject
             var token = refresh.Token;
             try
             {
-                // A fixed window also makes progress while the disk changes continuously.
-                await Task.Delay(IsPartialIndex ? 150 : refreshDelayMs, token);
+                // Throttle background partial-index refreshes so UI queries do not contend with the cold-build writer.
+                await Task.Delay(IsPartialIndex ? 1500 : refreshDelayMs, token);
                 indexDirty = false;
                 var request = completedRequest;
                 if (request is null || request != Request()) return;

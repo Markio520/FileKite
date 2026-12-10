@@ -219,7 +219,7 @@ public sealed partial class NamingCreationPreviewView
     {
         if (sender is Control control)
         {
-            control.Background = active ? ThemeBrush("WorkspaceAccentSubtleBrush") : new SolidColorBrush(Colors.Transparent);
+            control.Background = active ? ThemeBrush("WorkspaceAccentSubtleBrush") : TransparentBrush;
             control.BorderBrush = active ? ThemeBrush("WorkspaceSuccessBrush") : ThemeBrush("WorkspaceBorderBrush");
         }
     }
@@ -240,8 +240,8 @@ public sealed partial class NamingCreationPreviewView
         else
         {
             var isSelected = selectedRows.Contains(row);
-            row.Root.Background = isSelected ? ThemeBrush("WorkspaceAccentSubtleBrush") : new SolidColorBrush(Colors.Transparent);
-            row.Root.BorderBrush = isSelected ? ThemeBrush("WorkspaceBorderBrush") : new SolidColorBrush(Colors.Transparent);
+            row.Root.Background = isSelected ? ThemeBrush("WorkspaceAccentSubtleBrush") : TransparentBrush;
+            row.Root.BorderBrush = isSelected ? ThemeBrush("WorkspaceBorderBrush") : TransparentBrush;
         }
     }
 

@@ -20,7 +20,7 @@ public partial class CopyViewModel : ObservableObject
     private readonly ProcessingJobsViewModel jobs;
     private CancellationTokenSource? cancellation;
     private int revision, lastTask;
-    private string identity = "";
+    private int identity;
     private CopyReport? retryBase;
     private TaskCompletionSource? idle;
     private string outputTaskName = "";
@@ -76,7 +76,7 @@ public partial class CopyViewModel : ObservableObject
         Input = input;
         this.outputs = outputs;
         this.jobs = jobs;
-        identity = InputIdentity;
+        identity = input.EffectiveInputRevision;
         hadInputs = input.SearchEntries.Count > 0;
         input.PropertyChanged += InputChanged;
         input.VisibleFilesRefreshed += (_, _) => UpdateFilePreviews();
@@ -223,7 +223,6 @@ public partial class CopyViewModel : ObservableObject
     public bool HasResultItems => ResultItems.Count > 0;
     public bool HasDecision => !IsBusy && SelectedPlanItem?.NeedsDecision == true;
     public bool CanApproveOverwrite => HasDecision && SelectedPlanItem?.CanOverwrite == true;
-    public string InputIdentity => $"{Input.CurrentFolderId}:{Input.CollectionRevision}:" + string.Join('\0', Input.EffectiveEntries.Select(x => x.FullPath));
 
     public int HiddenSelectedCount => Math.Max(0, Input.SelectionCount - Input.VisibleSelectedCount);
     public bool HasHiddenSelectionWarning => ShowSettings && Input.SelectionCount > 0 && HiddenSelectedCount > 0;
@@ -320,7 +319,7 @@ public partial class CopyViewModel : ObservableObject
         }
         if (e.PropertyName is nameof(WorkspaceViewModel.EffectiveEntries) or nameof(WorkspaceViewModel.CollectionRevision) or nameof(WorkspaceViewModel.IsLoading) or nameof(WorkspaceViewModel.BatchSummary))
         {
-            var next = InputIdentity;
+            var next = Input.EffectiveInputRevision;
             if (identity != next) { identity = next; Invalidate(); }
             NotifyState();
         }

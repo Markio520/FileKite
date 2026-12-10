@@ -182,7 +182,6 @@
                     </Setter>
                 </Style>
 
-                <!-- Clean 38px/40px Single-Line Row Container (No external indicator bar) -->
                 <Style x:Key="CompactHit" TargetType="ListViewItem">
                     <Setter Property="Height" Value="38" />
                     <Setter Property="MinHeight" Value="38" />
@@ -195,7 +194,8 @@
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="ListViewItem">
-                                <Border x:Name="RowRoot" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border x:Name="RowRoot" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
+                                        BorderThickness="1" BorderBrush="Transparent">
                                     <VisualStateManager.VisualStateGroups>
                                         <VisualStateGroup x:Name="CommonStates">
                                             <VisualState x:Name="Normal" />
@@ -211,22 +211,33 @@
                                             </VisualState>
                                             <VisualState x:Name="Selected">
                                                 <VisualState.Setters>
-                                                    <Setter Target="RowRoot.Background" Value="Transparent" />
+                                                    <Setter Target="RowRoot.Background" Value="{ThemeResource LauncherSelectedBrush}" />
+                                                    <Setter Target="RowRoot.BorderBrush" Value="{ThemeResource LauncherSelectedBorderBrush}" />
+                                                    <Setter Target="RowSelection.Visibility" Value="Visible" />
                                                 </VisualState.Setters>
                                             </VisualState>
                                             <VisualState x:Name="PointerOverSelected">
                                                 <VisualState.Setters>
-                                                    <Setter Target="RowRoot.Background" Value="Transparent" />
+                                                    <Setter Target="RowRoot.Background" Value="{ThemeResource LauncherSelectedBrush}" />
+                                                    <Setter Target="RowRoot.BorderBrush" Value="{ThemeResource LauncherSelectedBorderBrush}" />
+                                                    <Setter Target="RowSelection.Visibility" Value="Visible" />
                                                 </VisualState.Setters>
                                             </VisualState>
                                             <VisualState x:Name="PressedSelected">
                                                 <VisualState.Setters>
-                                                    <Setter Target="RowRoot.Background" Value="Transparent" />
+                                                    <Setter Target="RowRoot.Background" Value="{ThemeResource LauncherSelectedBrush}" />
+                                                    <Setter Target="RowRoot.BorderBrush" Value="{ThemeResource LauncherSelectedBorderBrush}" />
+                                                    <Setter Target="RowSelection.Visibility" Value="Visible" />
                                                 </VisualState.Setters>
                                             </VisualState>
                                         </VisualStateGroup>
                                     </VisualStateManager.VisualStateGroups>
-                                    <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                                    <Grid>
+                                        <Border x:Name="RowSelection" Width="3" Height="16" CornerRadius="1.5" Margin="2,0,0,0"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"
+                                                Background="{ThemeResource WorkspaceAccentBrush}" Visibility="Collapsed" />
+                                        <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                                    </Grid>
                                 </Border>
                             </ControlTemplate>
                         </Setter.Value>
@@ -274,11 +285,12 @@
 
                 <!-- Compact Single-Line Template for Search Hits -->
                 <DataTemplate x:Key="CompactRow" x:DataType="local:LauncherRow">
-                    <Grid Padding="10,0,8,0" Height="38" ColumnSpacing="10" ToolTipService.ToolTip="{x:Bind Detail}">
+                    <Grid Padding="10,0,8,0" Height="38" ColumnSpacing="8" ToolTipService.ToolTip="{x:Bind Detail}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="18" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
@@ -298,7 +310,11 @@
                             <TextBlock Text="{x:Bind BadgeText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{ThemeResource LauncherSecondaryBrush}" />
                         </Border>
 
-                        <Button Grid.Column="4" Visibility="{x:Bind StarVisibility}" AutomationProperties.Name="{x:Bind StarName}" ToolTipService.ToolTip="{x:Bind StarName}" Style="{StaticResource Plain}" Padding="5" MinHeight="24" Click="StarClicked">
+                        <Border Grid.Column="4" Style="{StaticResource Cap}" VerticalAlignment="Center" Visibility="{x:Bind NumberVisibility, Mode=OneWay}">
+                            <TextBlock Text="{x:Bind SlotBadgeText, Mode=OneWay}" FontSize="9.5" FontFamily="Consolas" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{ThemeResource LauncherMutedBrush}" />
+                        </Border>
+
+                        <Button Grid.Column="5" Visibility="{x:Bind StarVisibility}" AutomationProperties.Name="{x:Bind StarName}" ToolTipService.ToolTip="{x:Bind StarName}" Style="{StaticResource Plain}" Padding="5" MinHeight="24" Click="StarClicked">
                             <Grid>
                                 <FontIcon Glyph="&#xE734;" FontSize="12.5" Foreground="{ThemeResource LauncherMutedBrush}" />
                                 <FontIcon Glyph="&#xE735;" FontSize="12.5" Visibility="{x:Bind Gold}" Foreground="{ThemeResource FavoriteGold}" />
@@ -376,7 +392,7 @@
                                 DragStarting="Favorite_DragStarting"
                                 DragItemsStarting="FavoritesGrid_DragItemsStarting" DragItemsCompleted="FavoritesGrid_DragItemsCompleted"
                                 ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                SelectionChanged="FavoriteSelected" DoubleTapped="OpenSelected" ContextRequested="ShowMenu" SizeChanged="FavoritesGrid_SizeChanged">
+                                SelectionChanged="Selected" DoubleTapped="OpenSelected" ContextRequested="ShowMenu" SizeChanged="FavoritesGrid_SizeChanged">
                                 <GridView.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <ItemsWrapGrid x:Name="FavoritesWrapGrid" Orientation="Horizontal" ItemWidth="78" ItemHeight="74" />
@@ -398,32 +414,15 @@
                             <TextBlock x:Name="RecentHeading" Text="最近启动" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource LauncherMutedBrush}" />
                         </Grid>
 
-                        <Grid x:Name="RecentHost">
-                            <Border x:Name="RecentGlidePill" VerticalAlignment="Top" HorizontalAlignment="Stretch" Height="38" Margin="0,1"
-                                    CornerRadius="8" Background="{ThemeResource LauncherSelectedBrush}" BorderBrush="{ThemeResource LauncherSelectedBorderBrush}"
-                                    BorderThickness="1" IsHitTestVisible="False" Visibility="Collapsed">
-                                <Border.RenderTransform><TranslateTransform x:Name="RecentGlideTransform" /></Border.RenderTransform>
-                                <Border Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0"
-                                        Background="{ThemeResource WorkspaceAccentBrush}" />
-                            </Border>
-                            <ListView x:Name="RecentList" ItemTemplate="{StaticResource RecentRow}" ItemContainerStyle="{StaticResource CompactHit}"
-                                SelectionMode="Single" ScrollViewer.VerticalScrollMode="Disabled"
-                                SelectionChanged="RecentSelected" DoubleTapped="OpenSelected" ContextRequested="ShowMenu" />
-                        </Grid>
+                        <ListView x:Name="RecentList" ItemTemplate="{StaticResource RecentRow}" ItemContainerStyle="{StaticResource CompactHit}"
+                            SelectionMode="Single" ScrollViewer.VerticalScrollMode="Disabled"
+                            SelectionChanged="Selected" DoubleTapped="OpenSelected" ContextRequested="ShowMenu" />
 
                         <TextBlock x:Name="RecentEmpty" Text="暂无最近启动记录" FontSize="11.5" Foreground="{ThemeResource LauncherMutedBrush}" Margin="8,2,8,6" Visibility="Collapsed" />
                     </StackPanel>
                 </ScrollViewer>
 
-                <!-- Search Results View: Compact Single-Line List with Smooth Gliding Selection Pill -->
                 <Grid x:Name="ResultsHost" Visibility="Collapsed">
-                    <Border x:Name="ResultsGlidePill" VerticalAlignment="Top" HorizontalAlignment="Stretch" Height="38" Margin="0,1"
-                            CornerRadius="8" Background="{ThemeResource LauncherSelectedBrush}" BorderBrush="{ThemeResource LauncherSelectedBorderBrush}"
-                            BorderThickness="1" IsHitTestVisible="False" Visibility="Collapsed">
-                        <Border.RenderTransform><TranslateTransform x:Name="ResultsGlideTransform" /></Border.RenderTransform>
-                        <Border Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0"
-                                Background="{ThemeResource WorkspaceAccentBrush}" />
-                    </Border>
                     <ListView x:Name="Results" ItemTemplate="{StaticResource CompactRow}" ItemContainerStyle="{StaticResource CompactHit}" SelectionChanged="Selected" DoubleTapped="OpenSelected" ContextRequested="ShowMenu">
                         <ListView.ItemsPanel>
                             <ItemsPanelTemplate><ItemsStackPanel CacheLength="0.25" /></ItemsPanelTemplate>
@@ -432,6 +431,24 @@
                 </Grid>
 
                 <TextBlock x:Name="Status" IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource LauncherMutedBrush}" AutomationProperties.LiveSetting="Polite" />
+
+                <!-- Inline F2 Quick Rename Bar -->
+                <Border x:Name="RenameOverlay" Visibility="Collapsed" VerticalAlignment="Bottom" Margin="4,0,4,4" Padding="10,7" CornerRadius="9"
+                        Background="{ThemeResource LauncherPillBrush}" BorderBrush="{ThemeResource WorkspaceAccentBrush}" BorderThickness="1.5">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="RenameLabel" Text="F2 改名" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource LauncherSecondaryBrush}" />
+                        <TextBox Grid.Column="1" x:Name="RenameBox" FontSize="13" MinHeight="28" Padding="8,4" CornerRadius="6"
+                                 VerticalContentAlignment="Center" PreviewKeyDown="RenameBox_PreviewKeyDown" AutomationProperties.Name="原地改名" />
+                        <Button Grid.Column="2" x:Name="RenameConfirmBtn" Content="保存" Style="{StaticResource Plain}" Padding="9,3" FontSize="12" FontWeight="SemiBold" Click="RenameConfirm_Click" />
+                        <Button Grid.Column="3" x:Name="RenameCancelBtn" Content="取消" Style="{StaticResource Plain}" Padding="7,3" FontSize="12" Foreground="{ThemeResource LauncherSecondaryBrush}" Click="RenameCancel_Click" />
+                    </Grid>
+                </Border>
             </Grid>
 
             <!-- 3. Bottom Minimal Status & Keycap Action Bar (Distinct Warm Sand Footer) -->
@@ -446,6 +463,8 @@
                 <Image x:Name="Brand" Width="15" Height="15" Stretch="Uniform" AutomationProperties.Name="纸鸢" />
                 <Grid Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock x:Name="PathLabel" FontSize="11" FontFamily="Consolas" VerticalAlignment="Center" Foreground="{ThemeResource LauncherMutedBrush}" TextTrimming="CharacterEllipsis" SizeChanged="PathLabel_SizeChanged" />
+                    <TextBlock x:Name="ContentProgress" Visibility="Collapsed" FontSize="11" VerticalAlignment="Center"
+                               Foreground="{ThemeResource LauncherMutedBrush}" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
                     <Border x:Name="FooterToast" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center"
                             Padding="8,2" CornerRadius="6" Background="{ThemeResource OpSuccessSoftBrush}">
                         <TextBlock x:Name="FooterToastText" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceSuccessBrush}" TextTrimming="CharacterEllipsis" />

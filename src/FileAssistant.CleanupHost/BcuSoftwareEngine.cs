@@ -266,8 +266,13 @@ internal sealed partial class BcuSoftwareEngine
         return ScanCandidates(selected, all, progress, token);
     }
 
+    private static readonly Type[] JunkScannerTypes = typeof(IJunkCreator).Assembly.GetTypes()
+        .Where(type => typeof(IJunkCreator).IsAssignableFrom(type) && type.IsClass && !type.IsAbstract)
+        .OrderBy(type => type.FullName, StringComparer.Ordinal)
+        .ToArray();
+
     private static CleanupResponse ScanCandidates(InstalledSoftware selected, List<ApplicationUninstallerEntry> all,
-        IProgress<CleanupProgress> progress, CancellationToken token)
+        IProgress<CleanupProgress> progress, CancellationToken token, int minConfidence = 0)
     {
         var target = new ApplicationUninstallerEntry
         {
@@ -276,8 +281,12 @@ internal sealed partial class BcuSoftwareEngine
             UninstallString = selected.UninstallString,
             UninstallerKind = Enum.TryParse<UninstallerType>(selected.InstallerType, out var kind) ? kind : UninstallerType.Unknown
         };
-        var scanners = typeof(IJunkCreator).Assembly.GetTypes().Where(type => typeof(IJunkCreator).IsAssignableFrom(type) && type.IsClass && !type.IsAbstract)
-            .OrderBy(type => type.FullName, StringComparer.Ordinal).ToArray();
+        var scanners = JunkScannerTypes;
+        var otherInstallLocations = all
+            .Select(other => other.InstallLocation)
+            .Where(loc => !string.IsNullOrWhiteSpace(loc))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray()!;
         var warnings = new List<string>();
         var candidates = new Dictionary<string, CleanupResidue>(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < scanners.Length; index++)
@@ -292,6 +301,8 @@ internal sealed partial class BcuSoftwareEngine
                 {
                     token.ThrowIfCancellationRequested();
                     if (candidates.Count >= 500) { warnings.Add("残留清单已达 500 项，请分批清理后重新扫描。"); break; }
+                    var confidence = junk.Confidence.GetRawConfidence();
+                    if (confidence < minConfidence) continue;
                     ResidueKind type; string path; string? value = null;
                     switch (junk)
                     {
@@ -305,12 +316,10 @@ internal sealed partial class BcuSoftwareEngine
                         if (type is ResidueKind.File or ResidueKind.Directory)
                         {
                             path = CleanupPathPolicy.Check(path);
-                            if (all.Any(other => !string.IsNullOrWhiteSpace(other.InstallLocation) &&
-                                (CleanupPathPolicy.Within(other.InstallLocation, path) || CleanupPathPolicy.Within(path, other.InstallLocation))))
+                            if (otherInstallLocations.Any(loc => CleanupPathPolicy.Within(loc, path) || CleanupPathPolicy.Within(path, loc)))
                                 throw new IOException("仍有已安装软件使用此目录，已排除。");
                         }
                         var id = RegistryCleanup.Hash(new { type, path = path.ToUpperInvariant(), value });
-                        var confidence = junk.Confidence.GetRawConfidence();
                         if (candidates.TryGetValue(id, out var previous) && previous.Confidence >= confidence) continue;
                         candidates[id] = new(id, type, path, value, confidence, scanner.CategoryName,
                             RegistryCleanup.Fingerprint(type, path, value, token), selected.Id);

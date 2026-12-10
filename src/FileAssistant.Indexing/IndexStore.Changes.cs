@@ -7,27 +7,35 @@ namespace FileAssistant.Indexing;
 public interface IIndexFileSystem
 {
     SpaceEntry? Read(string path);
+    SpaceEntry? ReadTrustedParentChild(string path) => Read(path);
     IEnumerable<ListedSpaceFile> Names(string directory);
     IEnumerable<string> HardLinks(string path);
+    void CheckDirectoryAncestors(string directory) { }
     // Return true only when the stored spelling and the current directory entry agree exactly.
     bool TryReadNamedFile(string path, out SpaceEntry entry) { entry = default; return false; }
+    bool TryReadNamedFileTrustedParent(string path, out SpaceEntry entry) => TryReadNamedFile(path, out entry);
 }
 
 public sealed partial class IndexStore
 {
-    public IndexInfo ApplyChanges(IndexInfo expected, IReadOnlyList<JournalChange> records, IReadOnlyList<string> notifications, JournalCursor? end, string excludedDirectory, IIndexFileSystem files, CancellationToken token, bool checkpointIdle = false)
+    public IndexInfo ApplyChanges(IndexInfo expected, IReadOnlyList<JournalChange> records, IReadOnlyList<string> notifications, JournalCursor? end, string excludedDirectory, IIndexFileSystem files, CancellationToken token, bool checkpointIdle = false, bool rebuildNamePages = true)
     {
         token.ThrowIfCancellationRequested();
         using var db = Open(path, true);
         using var stop = InterruptOnCancel(db, token);
         try
         {
+            using (var boost = db.CreateCommand())
+            {
+                boost.CommandText = "PRAGMA cache_size=-16384;";
+                boost.ExecuteNonQuery();
+            }
             using var tx = db.BeginTransaction();
             bool compact = CheckVersion(db, tx) == SchemaVersion;
             var info = ReadInfo(db, tx) ?? throw new InvalidDataException("索引尚未建立。");
             if (info.Generation != expected.Generation)
                 throw new IndexGenerationChangedException();
-            var patch = new LivePatch(db, tx, root, excludedDirectory, files, token, compact);
+            using var patch = new LivePatch(db, tx, root, excludedDirectory, files, token, compact);
             patch.Collect(records, notifications);
             var changed = patch.Reconcile();
             if (!changed && !checkpointIdle)
@@ -37,7 +45,9 @@ public sealed partial class IndexStore
             if (changed)
             {
                 patch.Publish();
-                using var dirty = Command(db, tx, "SELECT 1 FROM live_dirty LIMIT 1 OFFSET 8191");
+                // Rebuild compact name pages once a burst settles, or immediately if dirty backlog exceeds 65k rows.
+                var threshold = rebuildNamePages ? 8191 : 65535;
+                using var dirty = Command(db, tx, "SELECT 1 FROM live_dirty LIMIT 1 OFFSET $p0", threshold);
                 if (dirty.ExecuteScalar() is not null)
                 {
                     Run(db, tx, "DELETE FROM name_pages");
@@ -49,6 +59,11 @@ public sealed partial class IndexStore
             var result = ReadInfo(db, tx)!;
             token.ThrowIfCancellationRequested();
             tx.Commit();
+            using (var shrink = db.CreateCommand())
+            {
+                shrink.CommandText = "PRAGMA shrink_memory;";
+                shrink.ExecuteNonQuery();
+            }
             return result;
         }
         catch (SqliteException) when (token.IsCancellationRequested)
@@ -57,7 +72,7 @@ public sealed partial class IndexStore
         }
     }
 
-    private sealed class LivePatch(SqliteConnection db, SqliteTransaction tx, string root, string excluded, IIndexFileSystem source, CancellationToken token, bool compact)
+    private sealed class LivePatch(SqliteConnection db, SqliteTransaction tx, string root, string excluded, IIndexFileSystem source, CancellationToken token, bool compact) : IDisposable
     {
         private readonly Dictionary<string, Targets> targets = new(StringComparer.Ordinal);
         private readonly Queue<(int Id, string Path)> newDirectories = new();
@@ -67,8 +82,21 @@ public sealed partial class IndexStore
         private readonly HashSet<string> observedBoundaries = new(StringComparer.Ordinal);
         private readonly Queue<string> pendingBoundaries = new();
         private readonly HashSet<int> addedFolders = [];
+        private SqliteCommand? dirIdCmd, entryByIdCmd, deleteCmd, updateDirCmd, updateFileCmd, lookupChildCmd, insertEntryCmd, insertDirCmd;
         private int next;
         private bool changed;
+
+        public void Dispose()
+        {
+            dirIdCmd?.Dispose();
+            entryByIdCmd?.Dispose();
+            deleteCmd?.Dispose();
+            updateDirCmd?.Dispose();
+            updateFileCmd?.Dispose();
+            lookupChildCmd?.Dispose();
+            insertEntryCmd?.Dispose();
+            insertDirCmd?.Dispose();
+        }
         private sealed class Targets
         {
             public HashSet<string> Names { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -181,6 +209,7 @@ public sealed partial class IndexStore
             Exec("CREATE TEMP TABLE journal_ids(low INTEGER,high INTEGER,role INTEGER,PRIMARY KEY(low,high)) WITHOUT ROWID");
             using (var insert = Cmd("INSERT INTO journal_ids VALUES($p0,$p1,$p2)", 0L, 0L, 0))
             {
+                insert.Prepare();
                 foreach (var (id, role) in identities)
                 {
                     token.ThrowIfCancellationRequested();
@@ -513,13 +542,21 @@ public sealed partial class IndexStore
                 group.Names.Any(name => !group.Indexed.ContainsKey(name)) ||
                 !group.Ids.IsSubsetOf(group.Indexed.Values.Select(row => (row.Entry.Stamp.Identity.Low, row.Entry.Stamp.Identity.High))))
                 return false;
+            try
+            {
+                source.CheckDirectoryAncestors(directory);
+            }
+            catch (Exception ex) when (Denied(ex) || Missing(ex))
+            {
+                return false;
+            }
             foreach (var (name, row) in group.Indexed)
             {
                 token.ThrowIfCancellationRequested();
                 if (row.Entry.Parent != parent || row.Entry.IsDirectory || row.Entry.IsSkipped) return false;
                 try
                 {
-                    if (!source.TryReadNamedFile(Path.Join(directory, name), out var item) ||
+                    if (!source.TryReadNamedFileTrustedParent(Path.Join(directory, name), out var item) ||
                         item.IsDirectory || item.IsSkipped || item.Stamp.Identity != row.Entry.Stamp.Identity ||
                         item.Stamp.Links != row.Entry.Stamp.Links)
                         return false;
@@ -538,7 +575,7 @@ public sealed partial class IndexStore
         {
             try
             {
-                if (source.Read(path) is not { } e) return null;
+                if (source.ReadTrustedParentChild(path) is not { } e) return null;
                 // Both names may be new and the only recorded notification may be redacted.
                 if (locateLinks.Count != 0) FindLinks(path, e, link => discoveredLinks.Add(link));
                 return e with { Name = child.Name, Parent = parent };
@@ -557,9 +594,14 @@ public sealed partial class IndexStore
         {
             if (source.Read(path) is not { IsDirectory: true } item)
                 return;
-            using var q = Cmd("SELECT " + Columns + " FROM entries WHERE id=$p0", id);
+            if (entryByIdCmd is null)
+            {
+                entryByIdCmd = Cmd("SELECT " + Columns + " FROM entries WHERE id=$p0", 0);
+                entryByIdCmd.Prepare();
+            }
+            entryByIdCmd.Parameters[0].Value = id;
             SpaceEntry old;
-            using (var row = q.ExecuteReader())
+            using (var row = entryByIdCmd.ExecuteReader())
             {
                 if (!row.Read())
                     return;
@@ -575,8 +617,13 @@ public sealed partial class IndexStore
         private static bool Denied(Exception e) => e is UnauthorizedAccessException or Win32Exception { NativeErrorCode: 5 or 32 };
         private int? DirectoryId(string path)
         {
-            using var q = Cmd("SELECT id FROM live_dirs WHERE (own_flags&18)=0 AND path=$p0 COLLATE WINORD ORDER BY path=$p0 COLLATE BINARY DESC LIMIT 1", path);
-            return q.ExecuteScalar() is long value ? checked((int)value) : null;
+            if (dirIdCmd is null)
+            {
+                dirIdCmd = Cmd("SELECT id FROM live_dirs WHERE (own_flags&18)=0 AND path=$p0 COLLATE WINORD ORDER BY path=$p0 COLLATE BINARY DESC LIMIT 1", "");
+                dirIdCmd.Prepare();
+            }
+            dirIdCmd.Parameters[0].Value = path;
+            return dirIdCmd.ExecuteScalar() is long value ? checked((int)value) : null;
         }
 
         private void MarkUnreadable(int id)
@@ -584,7 +631,7 @@ public sealed partial class IndexStore
             using var q = Cmd("SELECT own_flags FROM live_dirs WHERE id=$p0", id);
             if (q.ExecuteScalar() is not long flags || (flags & (int)SpaceEntryFlags.AccessDenied) != 0)
                 return;
-            Exec("UPDATE live_dirs SET own_flags=own_flags|$p1 WHERE id=$p0; INSERT OR IGNORE INTO affected VALUES($p0)", id, (int)(SpaceEntryFlags.Partial | SpaceEntryFlags.AccessDenied));
+            Exec("UPDATE live_dirs SET own_flags=own_flags|$p1 WHERE id=$p0; INSERT OR IGNORE INTO affected VALUES($p0)", id, (int)(SpaceEntryFlags.AccessDenied | SpaceEntryFlags.Partial));
             changed = true;
         }
 
@@ -595,7 +642,15 @@ public sealed partial class IndexStore
                 RemoveBranch(db, tx, id);
             }
             else
-                Exec("DELETE FROM entries WHERE id=$p0", id);
+            {
+                if (deleteCmd is null)
+                {
+                    deleteCmd = Cmd("DELETE FROM entries WHERE id=$p0", 0);
+                    deleteCmd.Prepare();
+                }
+                deleteCmd.Parameters[0].Value = id;
+                deleteCmd.ExecuteNonQuery();
+            }
             changed = true;
         }
 
@@ -612,7 +667,17 @@ public sealed partial class IndexStore
             {
                 if (old.Stamp == item.Stamp)
                     return;
-                Exec("UPDATE entries SET modified=$p0,changed=$p1,attrs=$p2,links=$p3 WHERE id=$p4", item.Stamp.Modified, item.Stamp.Changed, (int)item.Stamp.Attributes, (long)item.Stamp.Links, id);
+                if (updateDirCmd is null)
+                {
+                    updateDirCmd = Cmd("UPDATE entries SET modified=$p0,changed=$p1,attrs=$p2,links=$p3 WHERE id=$p4", 0L, 0L, 0, 0L, 0);
+                    updateDirCmd.Prepare();
+                }
+                updateDirCmd.Parameters[0].Value = item.Stamp.Modified;
+                updateDirCmd.Parameters[1].Value = item.Stamp.Changed;
+                updateDirCmd.Parameters[2].Value = (int)item.Stamp.Attributes;
+                updateDirCmd.Parameters[3].Value = (long)item.Stamp.Links;
+                updateDirCmd.Parameters[4].Value = id;
+                updateDirCmd.ExecuteNonQuery();
             }
             else
             {
@@ -626,11 +691,24 @@ public sealed partial class IndexStore
                 // The same identity at the same name keeps its row and cached name-page position.
                 // A shared file's charge will be chosen across all aliases after reconciliation.
                 var counted = item.Stamp.Links != 1 && item.Stamp.Identity.IsKnown ? old.CountedBytes : item.CountedBytes;
-                Exec("""
-                    UPDATE entries SET modified=$p0,changed=$p1,attrs=$p2,links=$p3,
-                        logical=$p4,allocated=$p5,counted=$p6,flags=$p7 WHERE id=$p8
-                    """, item.Stamp.Modified, item.Stamp.Changed, (int)item.Stamp.Attributes, (long)item.Stamp.Links,
-                    item.LogicalBytes, item.AllocatedBytes, counted, (int)item.Flags, id);
+                if (updateFileCmd is null)
+                {
+                    updateFileCmd = Cmd("""
+                        UPDATE entries SET modified=$p0,changed=$p1,attrs=$p2,links=$p3,
+                            logical=$p4,allocated=$p5,counted=$p6,flags=$p7 WHERE id=$p8
+                        """, 0L, 0L, 0, 0L, 0L, 0L, 0L, 0, 0);
+                    updateFileCmd.Prepare();
+                }
+                updateFileCmd.Parameters[0].Value = item.Stamp.Modified;
+                updateFileCmd.Parameters[1].Value = item.Stamp.Changed;
+                updateFileCmd.Parameters[2].Value = (int)item.Stamp.Attributes;
+                updateFileCmd.Parameters[3].Value = (long)item.Stamp.Links;
+                updateFileCmd.Parameters[4].Value = item.LogicalBytes;
+                updateFileCmd.Parameters[5].Value = item.AllocatedBytes;
+                updateFileCmd.Parameters[6].Value = counted;
+                updateFileCmd.Parameters[7].Value = (int)item.Flags;
+                updateFileCmd.Parameters[8].Value = id;
+                updateFileCmd.ExecuteNonQuery();
             }
 
             changed = true;
@@ -639,10 +717,16 @@ public sealed partial class IndexStore
         private void Add(SpaceEntry entry, string path)
         {
             // A redacted journal notification can identify the new occupant of a name without mentioning the displaced file.
-            using var lookup = Cmd("SELECT " + Columns + " FROM entries WHERE parent=$p0 AND name=$p1 COLLATE WINORD AND name=$p1 COLLATE BINARY", entry.Parent, entry.Name);
+            if (lookupChildCmd is null)
+            {
+                lookupChildCmd = Cmd("SELECT " + Columns + " FROM entries WHERE parent=$p0 AND name=$p1 COLLATE WINORD AND name=$p1 COLLATE BINARY", 0, "");
+                lookupChildCmd.Prepare();
+            }
+            lookupChildCmd.Parameters[0].Value = entry.Parent;
+            lookupChildCmd.Parameters[1].Value = entry.Name;
             int? previous = null;
             SpaceEntry prior = default;
-            using (var row = lookup.ExecuteReader())
+            using (var row = lookupChildCmd.ExecuteReader())
                 if (row.Read())
                 {
                     previous = row.GetInt32(0);
@@ -664,10 +748,25 @@ public sealed partial class IndexStore
             Insert(id, entry);
             if (entry.IsDirectory)
             {
+                if (insertDirCmd is null)
+                {
+                    insertDirCmd = compact
+                        ? Cmd("INSERT INTO live_dirs(id,path,own_flags) VALUES($p0,$p1,$p2)", 0, "", 0)
+                        : Cmd("INSERT INTO live_dirs(id,path,prefix,own_flags) VALUES($p0,$p1,$p2,$p3)", 0, "", "", 0);
+                    insertDirCmd.Prepare();
+                }
+                insertDirCmd.Parameters[0].Value = id;
+                insertDirCmd.Parameters[1].Value = path;
                 if (compact)
-                    Exec("INSERT INTO live_dirs(id,path,own_flags) VALUES($p0,$p1,$p2)", id, path, (int)entry.Flags);
+                {
+                    insertDirCmd.Parameters[2].Value = (int)entry.Flags;
+                }
                 else
-                    Exec("INSERT INTO live_dirs(id,path,prefix,own_flags) VALUES($p0,$p1,$p2,$p3)", id, path, path + Path.DirectorySeparatorChar, (int)entry.Flags);
+                {
+                    insertDirCmd.Parameters[2].Value = path + Path.DirectorySeparatorChar;
+                    insertDirCmd.Parameters[3].Value = (int)entry.Flags;
+                }
+                insertDirCmd.ExecuteNonQuery();
                 if (!entry.IsSkipped)
                 {
                     addedFolders.Add(id);
@@ -678,10 +777,35 @@ public sealed partial class IndexStore
             changed = true;
         }
 
-        private void Insert(int id, SpaceEntry e) => Exec($"""
-            INSERT INTO entries(id,parent,name,{(compact ? "upper_override" : "name_key")},volume,file_low,file_high,modified,changed,attrs,links,logical,allocated,counted,flags,kind)
-            VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9,$p10,$p11,$p12,$p13,$p14,$p15)
-            """, id, e.Parent, e.Name, compact ? UpperOverride(e.Name) : e.Name.ToUpperInvariant(), unchecked((long)e.Stamp.Identity.Volume), unchecked((long)e.Stamp.Identity.Low), unchecked((long)e.Stamp.Identity.High), e.Stamp.Modified, e.Stamp.Changed, (int)e.Stamp.Attributes, (long)e.Stamp.Links, e.LogicalBytes, e.AllocatedBytes, e.CountedBytes, (int)e.Flags, (int)SpaceKinds.Of(e));
+        private void Insert(int id, SpaceEntry e)
+        {
+            if (insertEntryCmd is null)
+            {
+                insertEntryCmd = Cmd($"""
+                    INSERT INTO entries(id,parent,name,{(compact ? "upper_override" : "name_key")},volume,file_low,file_high,modified,changed,attrs,links,logical,allocated,counted,flags,kind)
+                    VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9,$p10,$p11,$p12,$p13,$p14,$p15)
+                    """, 0, 0, "", DBNull.Value, 0L, 0L, 0L, 0L, 0L, 0, 0L, 0L, 0L, 0L, 0, 0);
+                insertEntryCmd.Prepare();
+            }
+            var overrideVal = compact ? UpperOverride(e.Name) : e.Name.ToUpperInvariant();
+            insertEntryCmd.Parameters[0].Value = id;
+            insertEntryCmd.Parameters[1].Value = e.Parent;
+            insertEntryCmd.Parameters[2].Value = e.Name;
+            insertEntryCmd.Parameters[3].Value = (object?)overrideVal ?? DBNull.Value;
+            insertEntryCmd.Parameters[4].Value = unchecked((long)e.Stamp.Identity.Volume);
+            insertEntryCmd.Parameters[5].Value = unchecked((long)e.Stamp.Identity.Low);
+            insertEntryCmd.Parameters[6].Value = unchecked((long)e.Stamp.Identity.High);
+            insertEntryCmd.Parameters[7].Value = e.Stamp.Modified;
+            insertEntryCmd.Parameters[8].Value = e.Stamp.Changed;
+            insertEntryCmd.Parameters[9].Value = (int)e.Stamp.Attributes;
+            insertEntryCmd.Parameters[10].Value = (long)e.Stamp.Links;
+            insertEntryCmd.Parameters[11].Value = e.LogicalBytes;
+            insertEntryCmd.Parameters[12].Value = e.AllocatedBytes;
+            insertEntryCmd.Parameters[13].Value = e.CountedBytes;
+            insertEntryCmd.Parameters[14].Value = (int)e.Flags;
+            insertEntryCmd.Parameters[15].Value = (int)SpaceKinds.Of(e);
+            insertEntryCmd.ExecuteNonQuery();
+        }
         internal static void NormalizeBaseline(SqliteConnection db, SqliteTransaction tx, string? excluded, CancellationToken token)
         {
             Run(db, tx, Tracking);
@@ -778,6 +902,7 @@ public sealed partial class IndexStore
                           coalesce(max(CASE WHEN flags&22 OR (file_low=0 AND file_high=0) THEN 16 ELSE 0 END),0)
                         FROM entries WHERE parent=$p0) WHERE id=$p0;
                     """, 0);
+                update.Prepare();
                 foreach (var parent in parents)
                 {
                     token.ThrowIfCancellationRequested();

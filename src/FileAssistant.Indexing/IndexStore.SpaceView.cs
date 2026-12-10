@@ -18,6 +18,7 @@ public sealed partial class IndexStore
             using var stop = InterruptOnCancel(db, token);
             var info = ReadInfo(db, tx) ?? throw new InvalidDataException("索引尚未建立。");
             if (info.Method == NameIndexMethod) throw new InvalidOperationException("正在核对空间占用。");
+            PrepareDirectoryLookup(db, tx, info.Root);
             var view = new SpaceDatabaseView(db, tx, info, requestedRoot, token, indexCacheBytes);
             _ = view[0];
             return view.Metadata.WithEntries(view);
@@ -46,6 +47,10 @@ public sealed partial class IndexStore
         private readonly object sync = new();
         private readonly ConcurrentDictionary<int, (SpaceEntry Entry, string Path)> cache = new();
         private readonly Queue<int> recent = [];
+        private SqliteCommand? rowCmd;
+        private SqliteCommand? hasFoldersCmd;
+        private SqliteCommand? childrenCmd;
+        private SqliteCommand? findCmd;
         private volatile bool disposed;
         public SpaceScanMetadata Metadata { get; }
         public string Generation { get; }
@@ -216,8 +221,13 @@ public sealed partial class IndexStore
             return Read(() =>
             {
                 if (cache.TryGetValue(id, out var saved)) return saved;
-                using var cmd = Cmd("SELECT " + Columns + ",(SELECT prefix FROM live_dirs WHERE live_dirs.id=entries.parent) FROM entries WHERE id=$p0", Internal(id));
-                using var r = cmd.ExecuteReader();
+                if (rowCmd is null)
+                {
+                    rowCmd = Cmd("SELECT " + Columns + ",(SELECT prefix FROM live_dirs WHERE live_dirs.id=entries.parent) FROM entries WHERE id=$p0", 0);
+                    rowCmd.Prepare();
+                }
+                rowCmd.Parameters[0].Value = Internal(id);
+                using var r = rowCmd.ExecuteReader();
                 if (!r.Read()) throw new InvalidDataException("文件记录不存在。");
                 var entry = GetEntry(r);
                 var value = (entry with { Parent = id == 0 ? -1 : External(entry.Parent) }, id == 0 ? root : r.GetString(14) + entry.Name);
@@ -234,17 +244,66 @@ public sealed partial class IndexStore
         public string PathOf(int id) => Row(id).Path;
         public bool HasFolders(int id) => Read(() =>
         {
-            using var c = Cmd("SELECT 1 FROM entries WHERE parent=$p0 AND kind=1 LIMIT 1", Internal(id));
-            return c.ExecuteScalar() != null;
+            if (hasFoldersCmd is null)
+            {
+                hasFoldersCmd = Cmd("SELECT 1 FROM entries WHERE parent=$p0 AND kind=1 LIMIT 1", 0);
+                hasFoldersCmd.Prepare();
+            }
+            hasFoldersCmd.Parameters[0].Value = Internal(id);
+            return hasFoldersCmd.ExecuteScalar() != null;
         });
         public int[] Children(int id) => Read(() =>
         {
-            using var c = Cmd("SELECT id FROM entries WHERE parent=$p0 ORDER BY id", Internal(id));
-            using var r = c.ExecuteReader();
+            if (childrenCmd is null)
+            {
+                childrenCmd = Cmd("SELECT id FROM entries WHERE parent=$p0 ORDER BY id", 0);
+                childrenCmd.Prepare();
+            }
+            childrenCmd.Parameters[0].Value = Internal(id);
+            using var r = childrenCmd.ExecuteReader();
             var found = new List<int>();
             while (r.Read())
                 found.Add(External(r.GetInt32(0)));
             return found.ToArray();
+        });
+        public int[]? Descendants(int id) => Read<int[]?>(() =>
+        {
+            int rootId = Internal(id);
+            using var c = Cmd("""
+                WITH RECURSIVE dirs(id) AS (
+                    SELECT $p0
+                    UNION ALL
+                    SELECT e.id FROM entries e JOIN dirs d ON e.parent=d.id WHERE e.kind=1
+                )
+                SELECT e.id,e.parent,e.kind FROM dirs d JOIN entries e ON e.parent=d.id ORDER BY e.parent,e.id
+                """, rootId);
+            using var r = c.ExecuteReader();
+            var byParent = new Dictionary<int, List<(int Id, bool IsDir)>>();
+            int totalCount = 0;
+            while (r.Read())
+            {
+                int childDbId = r.GetInt32(0);
+                int parentDbId = r.GetInt32(1);
+                bool isDir = r.GetInt32(2) == 1;
+                if (!byParent.TryGetValue(parentDbId, out var list))
+                    byParent[parentDbId] = list = [];
+                list.Add((childDbId, isDir));
+                totalCount++;
+            }
+            if (totalCount == 0) return [];
+            var result = new List<int>(totalCount);
+            var stack = new Stack<(int Id, bool IsDir)>();
+            if (byParent.TryGetValue(rootId, out var rootChildren))
+                for (int i = rootChildren.Count - 1; i >= 0; i--)
+                    stack.Push(rootChildren[i]);
+            while (stack.TryPop(out var current))
+            {
+                result.Add(External(current.Id));
+                if (current.IsDir && byParent.TryGetValue(current.Id, out var grandChildren))
+                    for (int i = grandChildren.Count - 1; i >= 0; i--)
+                        stack.Push(grandChildren[i]);
+            }
+            return result.ToArray();
         });
         public SpaceFolderPage Folders(int parent, int offset, int limit, CancellationToken token, bool logical = false) => Read(() =>
         {
@@ -272,11 +331,17 @@ public sealed partial class IndexStore
                 return 0;
             if (!Within(path, root))
                 return null;
-            using var c = Cmd("""
-                SELECT e.id FROM live_dirs d JOIN entries e ON e.parent=d.id WHERE d.path=$p0 COLLATE WINORD
-                    AND e.name=$p1 COLLATE WINORD ORDER BY d.path=$p0 COLLATE BINARY DESC,e.name=$p1 COLLATE BINARY DESC LIMIT 1
-                """, Path.GetDirectoryName(path), Path.GetFileName(path));
-            if (c.ExecuteScalar() is not long v)
+            if (findCmd is null)
+            {
+                findCmd = Cmd("""
+                    SELECT e.id FROM live_dirs d JOIN entries e ON e.parent=d.id WHERE d.path=$p0 COLLATE WINORD
+                        AND e.name=$p1 COLLATE WINORD ORDER BY d.path=$p0 COLLATE BINARY DESC,e.name=$p1 COLLATE BINARY DESC LIMIT 1
+                    """, "", "");
+                findCmd.Prepare();
+            }
+            findCmd.Parameters[0].Value = (object?)Path.GetDirectoryName(path) ?? DBNull.Value;
+            findCmd.Parameters[1].Value = Path.GetFileName(path);
+            if (findCmd.ExecuteScalar() is not long v)
                 return null;
             int id = External((int)v);
             return id >= 0 ? id : null;
@@ -389,6 +454,10 @@ public sealed partial class IndexStore
                 if (disposed)
                     return;
                 disposed = true;
+                rowCmd?.Dispose();
+                hasFoldersCmd?.Dispose();
+                childrenCmd?.Dispose();
+                findCmd?.Dispose();
                 cache.Clear();
                 recent.Clear();
                 tx.Dispose();

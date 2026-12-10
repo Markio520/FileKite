@@ -36,10 +36,9 @@ public sealed partial class FileInputView
         {
             Controls.WorkspaceMotion.CancelWidthAnimation(this);
             FolderSidebar.Opacity = 1;
-            FoldersColumn.Width = new GridLength(0);
-            FoldersGapColumn.Width = new GridLength(0);
-            ResetFoldersOverlap();
-            FolderSidebar.Visibility = CollapsedFolders.Visibility = FoldersResizeHandle.Visibility = Visibility.Collapsed;
+            Controls.WorkspaceMotion.ApplyLeftSidePaneRestingGeometry(
+                FoldersColumn, FoldersGapColumn, FolderSidebar, CollapsedFolders, FoldersResizeHandle, FilesContentHost,
+                open: false, expandedWidth: 0, collapsedWidth: 0, showCollapsedRail: false);
             DetailsHost.MinimumContentWidth = MinimumFilesWidth;
             return;
         }
@@ -48,66 +47,24 @@ public sealed partial class FileInputView
         foldersOpen = open;
         if (FolderDrawerToggle is not null) FolderDrawerToggle.IsChecked = open;
 
-        var toggled = lastFoldersOpen is not null && lastFoldersOpen != open;
-        lastFoldersOpen = open;
-        var collapsedRailWidth = ShowAlternateContent ? 48d : 0d;
-        var rail = open ? DesiredFoldersWidth : collapsedRailWidth;
+        var showRail = ShowAlternateContent;
+        var rail = open ? DesiredFoldersWidth : (showRail ? 48d : 0d);
         DetailsHost.MinimumContentWidth = MinimumFilesWidth + (rail > 0 ? FilePaneSpacing + rail : 0);
 
-        if (toggled && IsLoaded && InputSurface.ActualWidth > 0)
-        {
-            Controls.WorkspaceMotion.AnimateSidePaneToggle(
-                this,
-                FoldersColumn,
-                FoldersGapColumn,
-                FolderSidebar,
-                CollapsedFolders,
-                FoldersResizeHandle,
-                FilesContentHost,
-                opening: open,
-                expandedWidth: CurrentFoldersWidth,
-                collapsedWidth: collapsedRailWidth,
-                applyRestingGeometry: () => ApplyFoldersRestingGeometry(open));
-            return;
-        }
-
-        Controls.WorkspaceMotion.CancelWidthAnimation(this);
-        FolderSidebar.Opacity = 1;
-        ApplyFoldersRestingGeometry(open);
-    }
-
-    private void ResetFoldersOverlap()
-    {
-        Grid.SetColumn(FolderSidebar, 0);
-        Grid.SetColumnSpan(FolderSidebar, 1);
-        FolderSidebar.Margin = new Thickness(0);
-        Grid.SetColumn(FilesContentHost, 2);
-        Grid.SetColumnSpan(FilesContentHost, 1);
-        FilesContentHost.Margin = new Thickness(0);
-    }
-
-    private void ApplyFoldersRestingGeometry(bool open)
-    {
-        FolderSidebar.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        CollapsedFolders.Visibility = !open && ShowAlternateContent ? Visibility.Visible : Visibility.Collapsed;
-        FoldersResizeHandle.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-
-        if (!open)
-        {
-            FoldersGapColumn.Width = new GridLength(0);
-            ResetFoldersOverlap();
-            FoldersColumn.Width = new GridLength(ShowAlternateContent ? 48 : 0);
-            return;
-        }
-
-        FoldersGapColumn.Width = new GridLength(Controls.ResizeHandle.HitTargetThickness);
-        FoldersColumn.Width = new GridLength(Math.Max(0, CurrentFoldersWidth - Controls.ResizeHandle.HitTargetOverlap));
-        Grid.SetColumn(FolderSidebar, 0);
-        Grid.SetColumnSpan(FolderSidebar, 2);
-        FolderSidebar.Margin = new Thickness(0, 0, Controls.ResizeHandle.HitTargetOverlap, 0);
-        Grid.SetColumn(FilesContentHost, 1);
-        Grid.SetColumnSpan(FilesContentHost, 2);
-        FilesContentHost.Margin = new Thickness(Controls.ResizeHandle.HitTargetOverlap, 0, 0, 0);
+        Controls.WorkspaceMotion.UpdateLeftSidePane(
+            this,
+            InputSurface.ActualWidth,
+            FoldersColumn,
+            FoldersGapColumn,
+            FolderSidebar,
+            CollapsedFolders,
+            FoldersResizeHandle,
+            FilesContentHost,
+            open,
+            ref lastFoldersOpen,
+            CurrentFoldersWidth,
+            collapsedWidth: 48,
+            showCollapsedRail: showRail);
     }
 
     private void Folders_ResizeRequested(object? sender, double delta)

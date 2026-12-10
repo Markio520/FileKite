@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
@@ -35,54 +36,61 @@ internal static class MediaDateReader
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         var limit = (int)Math.Min(stream.Length, 128 * 1024);
         if (limit < 12) return null;
-        var buffer = new byte[limit];
-        var read = stream.Read(buffer, 0, limit);
-        var span = buffer.AsSpan(0, read);
-
-        if (ext.Equals(".tif", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase))
-            return ParseTiffExif(span);
-
-        if (ext.Equals(".webp", StringComparison.OrdinalIgnoreCase))
+        var buffer = ArrayPool<byte>.Shared.Rent(limit);
+        try
         {
-            if (span.Length < 20 || !span[..4].SequenceEqual("RIFF"u8) || !span.Slice(8, 4).SequenceEqual("WEBP"u8))
-                return null;
-            var pos = 12;
-            while (pos + 8 <= span.Length)
+            var read = stream.Read(buffer, 0, limit);
+            var span = buffer.AsSpan(0, read);
+
+            if (ext.Equals(".tif", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase))
+                return ParseTiffExif(span);
+
+            if (ext.Equals(".webp", StringComparison.OrdinalIgnoreCase))
             {
-                var chunkId = span.Slice(pos, 4);
-                var chunkSize = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(pos + 4, 4));
-                if (chunkSize < 0 || pos + 8 + chunkSize > span.Length) break;
-                if (chunkId.SequenceEqual("EXIF"u8))
+                if (span.Length < 20 || !span[..4].SequenceEqual("RIFF"u8) || !span.Slice(8, 4).SequenceEqual("WEBP"u8))
+                    return null;
+                var pos = 12;
+                while (pos + 8 <= span.Length)
                 {
-                    var payload = span.Slice(pos + 8, chunkSize);
-                    if (payload.Length >= 6 && payload[..6].SequenceEqual("Exif\0\0"u8))
-                        payload = payload[6..];
-                    return ParseTiffExif(payload);
+                    var chunkId = span.Slice(pos, 4);
+                    var chunkSize = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(pos + 4, 4));
+                    if (chunkSize < 0 || pos + 8 + chunkSize > span.Length) break;
+                    if (chunkId.SequenceEqual("EXIF"u8))
+                    {
+                        var payload = span.Slice(pos + 8, chunkSize);
+                        if (payload.Length >= 6 && payload[..6].SequenceEqual("Exif\0\0"u8))
+                            payload = payload[6..];
+                        return ParseTiffExif(payload);
+                    }
+                    pos += 8 + chunkSize + (chunkSize & 1);
                 }
-                pos += 8 + chunkSize + (chunkSize & 1);
+                return null;
+            }
+
+            // JPEG APP1 Exif
+            if (span.Length < 4 || span[0] != 0xFF || span[1] != 0xD8) return null;
+            var offset = 2;
+            while (offset + 4 <= span.Length && span[offset] == 0xFF)
+            {
+                var marker = span[offset + 1];
+                if (marker == 0xDA || marker == 0xD9) break;
+                if (marker is 0x00 or 0xFF) { offset++; continue; }
+                var segLen = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(offset + 2, 2));
+                if (segLen < 2 || offset + 2 + segLen > span.Length) break;
+                if (marker == 0xE1 && segLen >= 8)
+                {
+                    var seg = span.Slice(offset + 4, segLen - 2);
+                    if (seg.Length >= 6 && seg[..6].SequenceEqual("Exif\0\0"u8))
+                        return ParseTiffExif(seg[6..]);
+                }
+                offset += 2 + segLen;
             }
             return null;
         }
-
-        // JPEG APP1 Exif
-        if (span.Length < 4 || span[0] != 0xFF || span[1] != 0xD8) return null;
-        var offset = 2;
-        while (offset + 4 <= span.Length && span[offset] == 0xFF)
+        finally
         {
-            var marker = span[offset + 1];
-            if (marker == 0xDA || marker == 0xD9) break;
-            if (marker is 0x00 or 0xFF) { offset++; continue; }
-            var segLen = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(offset + 2, 2));
-            if (segLen < 2 || offset + 2 + segLen > span.Length) break;
-            if (marker == 0xE1 && segLen >= 8)
-            {
-                var seg = span.Slice(offset + 4, segLen - 2);
-                if (seg.Length >= 6 && seg[..6].SequenceEqual("Exif\0\0"u8))
-                    return ParseTiffExif(seg[6..]);
-            }
-            offset += 2 + segLen;
+            ArrayPool<byte>.Shared.Return(buffer);
         }
-        return null;
     }
 
     private static long? ParseTiffExif(ReadOnlySpan<byte> tiff)
@@ -161,19 +169,18 @@ internal static class MediaDateReader
     private static long? ReadMp4CreationUtcTicks(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        var header = new byte[16];
+        Span<byte> header = stackalloc byte[20];
         long pos = 0;
         while (pos + 8 <= stream.Length)
         {
             stream.Position = pos;
-            if (stream.Read(header, 0, 8) < 8) break;
-            long boxSize = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0, 4));
-            var type = header.AsSpan(4, 4);
+            if (stream.Read(header[..8]) < 8) break;
+            long boxSize = BinaryPrimitives.ReadUInt32BigEndian(header[..4]);
             var headerLen = 8;
             if (boxSize == 1)
             {
-                if (stream.Read(header, 8, 8) < 8) break;
-                boxSize = BinaryPrimitives.ReadInt64BigEndian(header.AsSpan(8, 8));
+                if (stream.Read(header.Slice(8, 8)) < 8) break;
+                boxSize = BinaryPrimitives.ReadInt64BigEndian(header.Slice(8, 8));
                 headerLen = 16;
             }
             else if (boxSize == 0)
@@ -182,24 +189,23 @@ internal static class MediaDateReader
             }
             if (boxSize < headerLen || pos + boxSize > stream.Length) break;
 
-            if (type.SequenceEqual("moov"u8))
+            if (header.Slice(4, 4).SequenceEqual("moov"u8))
             {
                 var moovEnd = pos + boxSize;
                 var inner = pos + headerLen;
                 while (inner + 8 <= moovEnd)
                 {
                     stream.Position = inner;
-                    if (stream.Read(header, 0, 8) < 8) break;
-                    long subSize = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0, 4));
+                    if (stream.Read(header[..8]) < 8) break;
+                    long subSize = BinaryPrimitives.ReadUInt32BigEndian(header[..4]);
                     if (subSize < 8 || inner + subSize > moovEnd) break;
-                    if (header.AsSpan(4, 4).SequenceEqual("mvhd"u8) && subSize >= 20)
+                    if (header.Slice(4, 4).SequenceEqual("mvhd"u8) && subSize >= 20)
                     {
-                        var mvhd = new byte[20];
-                        if (stream.Read(mvhd, 0, 20) < 12) return null;
-                        var version = mvhd[0];
+                        if (stream.Read(header) < 12) return null;
+                        var version = header[0];
                         ulong secondsSince1904 = version == 1
-                            ? BinaryPrimitives.ReadUInt64BigEndian(mvhd.AsSpan(4, 8))
-                            : BinaryPrimitives.ReadUInt32BigEndian(mvhd.AsSpan(4, 4));
+                            ? BinaryPrimitives.ReadUInt64BigEndian(header.Slice(4, 8))
+                            : BinaryPrimitives.ReadUInt32BigEndian(header.Slice(4, 4));
                         if (secondsSince1904 == 0) return null;
                         var epoch1904 = new DateTime(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc);
                         if (secondsSince1904 > (ulong)(DateTime.MaxValue - epoch1904).TotalSeconds) return null;

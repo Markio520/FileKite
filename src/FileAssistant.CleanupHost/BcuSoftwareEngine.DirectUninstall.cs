@@ -16,7 +16,7 @@ internal sealed partial class BcuSoftwareEngine
         var plan = PrepareDirectPlan(selected, entries, token);
         var others = entries.Where(other => !string.Equals(other.RegistryPath, selected.Id, StringComparison.OrdinalIgnoreCase)).ToList();
         var otherLocations = others.SelectMany(RegisteredLocations).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var scan = ScanCandidates(selected with { InstallLocation = plan.InstallPath }, others, progress, token);
+        var scan = ScanCandidates(selected with { InstallLocation = plan.InstallPath }, others, progress, token, minConfidence: 2);
         bool uniqueName = !others.Any(other => string.Equals(other.DisplayName, selected.Name, StringComparison.OrdinalIgnoreCase));
         // Direct directory and Steam plans have already checked every other registered location.
         var exclusivePath = !plan.UseWindowsInstaller || plan.InstallPath.Length > 0 &&

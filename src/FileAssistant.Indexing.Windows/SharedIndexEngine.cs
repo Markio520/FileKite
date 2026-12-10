@@ -162,16 +162,18 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         }
     }
 
-    private async Task RefreshChangedPathsAsync(CancellationToken token)
+    private async Task RefreshChangedPathsAsync(CancellationToken token, bool waitForWriter = true)
     {
-        await pathGate.WaitAsync(token).ConfigureAwait(false);
+        if (waitForWriter) await pathGate.WaitAsync(token).ConfigureAwait(false);
+        else if (!pathGate.Wait(0, token)) return;
         string[] paths = [];
         try
         {
             TrackedLocation[] scopes;
             lock (sync)
             {
-                if (changedPaths.Count == 0) return;
+                // Large batches and busy writers belong to the monitor. Searches can read the latest commit.
+                if (changedPaths.Count == 0 || !waitForWriter && changedPaths.Count > 64) return;
                 paths = changedPaths.ToArray();
                 changedPaths.Clear();
                 scopes = locations.Values.Where(scope => scope.IsInitialized && IsSelected(scope.Root)).ToArray();
@@ -182,7 +184,8 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
                 {
                     var relevant = paths.Where(path => IndexStore.Within(path, scope.Root) &&
                         !string.Equals(path, scope.Root, StringComparison.OrdinalIgnoreCase)).ToArray();
-                    await scope.RefreshPathsAsync(relevant, token).ConfigureAwait(false);
+                    if (!await scope.RefreshPathsAsync(relevant, token, waitForWriter).ConfigureAwait(false))
+                        lock (sync) changedPaths.UnionWith(relevant);
                 }
             }, token).ConfigureAwait(false);
         }
@@ -216,7 +219,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         _ = SearchRules.Compile(request);
         if (request.Scope == SearchScope.Batch)
             return await Task.Run(() => LocalSearchFiles.Filter(batch, request, "文件暂存区", token), token).ConfigureAwait(false);
-        await RefreshChangedPathsAsync(token).ConfigureAwait(false);
+        await RefreshChangedPathsAsync(token, waitForWriter: false).ConfigureAwait(false);
         if (request.Scope == SearchScope.Folder)
             return await SearchFolderAsync(request, progress, token).ConfigureAwait(false);
         await WaitForVolumesAsync(progress, token, request.AllowPartialIndex).ConfigureAwait(false);
@@ -227,7 +230,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         {
             available = online.Where(p => readyVolumes.Contains(p) && IsSelected(p)).Select(p => locations[p]).ToArray();
             var notes = online.Where(errors.ContainsKey).Select(p => p + " " + errors[p]).ToList();
-            incomplete = available.Length != online.Length;
+            incomplete = available.Length != online.Length || available.Any(scope => scope.HasSearchNames);
             int building = online.Count(path => !readyVolumes.Contains(path) && !errors.ContainsKey(path));
             if (building > 0)
                 notes.Add($"{building} 个位置正在建库");
@@ -238,7 +241,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
             return new([], 0, "未选择索引卷");
         if (available.Length == 0)
             throw new SearchException(string.IsNullOrEmpty(notice) ? "没有可查询的在线磁盘。" : notice);
-        var page = await Task.Run(() => IndexedFileSearch.Query(available.Select(s => s.Store), request, token, notice), token).ConfigureAwait(false);
+        var page = await Task.Run(() => IndexedFileSearch.Query(available.Select(s => s.Store), request, token, notice, null, progress), token).ConfigureAwait(false);
         return page with { IsPartialIndex = incomplete || page.IsPartialIndex };
     }
 
@@ -253,6 +256,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
             bootstrap = initialization;
         if (bootstrap != null)
             await bootstrap.WaitAsync(token).ConfigureAwait(false);
+        await RefreshChangedPathsAsync(token).ConfigureAwait(false);
         await Task.Run(() => RefreshVolumesAsync(token, explicitRequest: true), token).ConfigureAwait(false);
     }
 
@@ -315,7 +319,8 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
                 known.Add(info);
         lock (sync)
             return (known.Sum(info => (long)info.Files + info.Folders),
-                known.Count(info => !info.IsBuildingNames && selected.Contains(info.Root) && readyVolumes.Contains(info.Root)), selected.Count,
+                known.Count(info => !info.IsBuildingNames && selected.Contains(info.Root) && readyVolumes.Contains(info.Root) &&
+                    locations[info.Root].IsInitialized), selected.Count,
                 UpdatingLocked());
     }
 
@@ -379,8 +384,8 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var ordered = active.OrderByDescending(p => File.Exists(catalog.ForRoot(p).DatabasePath))
             .ThenByDescending(p => IndexStore.Within(profile, p)).ToArray();
-        var workers = new ParallelOptions { CancellationToken = token,
-            MaxDegreeOfParallelism = !fast && ordered.Length > 1 && ordered.All(IsFixedDriveRoot) ? 2 : 1 };
+        // Serialize volume builds (system/profile volume first) so multi-drive machines never saturate disk I/O or double peak RAM.
+        var workers = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 1 };
         var fastScanner = fast ? explicitScanner.ForVolumeBatch() : null;
         await Parallel.ForEachAsync(ordered, workers, async (path, run) =>
         {
@@ -403,6 +408,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
                 await scope.UpdateAsync(accelerate ? fastScanner! : ordinary, progress, run, force: true, preferPrecision: accelerate,
                     publish: () => MarkAvailable(scope, changed: true)).ConfigureAwait(false);
                 MarkAvailable(scope, changed: true);
+                ReleaseIdleMemory();
             }
             else await UpdateSafeAsync(scope, progress, run, stream: true).ConfigureAwait(false);
         }).ConfigureAwait(false);
@@ -644,21 +650,30 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         finally
         {
             // A settings rebuild or explicit sync may be running independently of initialization.
-            await volumeGate.WaitAsync().ConfigureAwait(false);
-            volumeGate.Release();
-            await pathGate.WaitAsync().ConfigureAwait(false);
-            pathGate.Release();
+            if (await volumeGate.WaitAsync(TimeSpan.FromSeconds(4)).ConfigureAwait(false))
+                volumeGate.Release();
+            if (await pathGate.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false))
+                pathGate.Release();
             TrackedLocation[] scopes;
             lock (sync)
                 scopes = locations.Values.ToArray();
             try
             {
                 await Task.WhenAll(scopes.Select(location => location.DisposeAsync().AsTask())).ConfigureAwait(false);
-                // Windows can stall live reads for seconds while applying NTFS compression.
-                // Existing databases get this flag after close. New files inherit it at creation.
+                // New files already inherit NTFS compression from Indexes directory; avoid blocking
+                // shutdown for tens of seconds recompressing multi-hundred-MB legacy files.
                 if (MaintainIndexStorage)
                     foreach (var scope in scopes)
-                        IndexStorageAllocation.TryCompressDatabase(scope.Store.DatabasePath);
+                    {
+                        var dbPath = scope.Store.DatabasePath;
+                        try
+                        {
+                            var fi = new FileInfo(dbPath);
+                            if (fi.Exists && (fi.Attributes & FileAttributes.Compressed) == 0 && fi.Length <= 64L * 1024 * 1024)
+                                IndexStorageAllocation.TryCompressDatabase(dbPath);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    }
             }
             finally
             {

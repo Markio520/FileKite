@@ -45,9 +45,12 @@ public sealed class McpClientIntegrator
 
     public IReadOnlyList<McpClientInfo> InspectAll() =>
     [
+        Inspect(McpClientId.Dsh),
         Inspect(McpClientId.Antigravity),
-        Inspect(McpClientId.Codex),
         Inspect(McpClientId.ClaudeCode),
+        Inspect(McpClientId.Codex),
+        Inspect(McpClientId.Trae),
+        Inspect(McpClientId.WorkBuddy),
         Inspect(McpClientId.GeminiCli),
         Inspect(McpClientId.Cursor),
         Inspect(McpClientId.Windsurf),
@@ -55,50 +58,64 @@ public sealed class McpClientIntegrator
         Inspect(McpClientId.ClaudeDesktop)
     ];
 
-    public McpClientInfo Inspect(McpClientId id) => id switch
+    public McpClientInfo Inspect(McpClientId id) => Inspect(id, detectUnconfigured: true);
+
+    private McpClientInfo Inspect(McpClientId id, bool detectUnconfigured) => id switch
     {
-        McpClientId.Antigravity => InspectAntigravity(),
-        McpClientId.Codex => InspectCodex(),
+        McpClientId.Dsh => InspectDsh(detectUnconfigured),
+        McpClientId.Antigravity => InspectAntigravity(detectUnconfigured),
+        McpClientId.Codex => InspectCodex(detectUnconfigured),
         McpClientId.ClaudeCode => InspectJsonClient(
             id, "Claude Code",
             Path.Combine(env.UserProfile, ".claude.json"),
             rootKey: "mcpServers",
-            detected: File.Exists(Path.Combine(env.UserProfile, ".claude.json"))
-                || Directory.Exists(Path.Combine(env.UserProfile, ".claude"))
-                || env.CommandExists("claude")),
+            detect: () => detectUnconfigured && (Directory.Exists(Path.Combine(env.UserProfile, ".claude"))
+                || env.CommandExists("claude"))),
+        McpClientId.Trae => InspectTrae(detectUnconfigured),
+        McpClientId.WorkBuddy => InspectJsonClient(
+            id, "WorkBuddy",
+            Path.Combine(env.UserProfile, ".workbuddy", "mcp.json"),
+            rootKey: "mcpServers",
+            detect: () => detectUnconfigured && (Directory.Exists(Path.Combine(env.UserProfile, ".workbuddy"))
+                || Directory.Exists(Path.Combine(env.AppData, "WorkBuddy"))
+                || Directory.Exists(Path.Combine(env.LocalAppData, "Programs", "WorkBuddy"))
+                || env.IsAppInstalled("WorkBuddy"))),
         McpClientId.GeminiCli => InspectJsonClient(
             id, "Gemini CLI",
             Path.Combine(env.UserProfile, ".gemini", "settings.json"),
             rootKey: "mcpServers",
-            detected: File.Exists(Path.Combine(env.UserProfile, ".gemini", "settings.json"))
-                || env.CommandExists("gemini")),
+            detect: () => detectUnconfigured && env.CommandExists("gemini")),
         McpClientId.Cursor => InspectJsonClient(
             id, "Cursor",
             Path.Combine(env.UserProfile, ".cursor", "mcp.json"),
             rootKey: "mcpServers",
-            detected: Directory.Exists(Path.Combine(env.UserProfile, ".cursor"))
+            detect: () => detectUnconfigured && (Directory.Exists(Path.Combine(env.UserProfile, ".cursor"))
                 || Directory.Exists(Path.Combine(env.LocalAppData, "Programs", "cursor"))
-                || env.CommandExists("cursor")),
+                || env.CommandExists("cursor")
+                || env.IsAppInstalled("Cursor"))),
         McpClientId.Windsurf => InspectJsonClient(
             id, "Windsurf",
             Path.Combine(env.UserProfile, ".codeium", "windsurf", "mcp_config.json"),
             rootKey: "mcpServers",
-            detected: Directory.Exists(Path.Combine(env.UserProfile, ".codeium", "windsurf"))
+            detect: () => detectUnconfigured && (Directory.Exists(Path.Combine(env.UserProfile, ".codeium", "windsurf"))
                 || Directory.Exists(Path.Combine(env.LocalAppData, "Programs", "Windsurf"))
-                || env.CommandExists("windsurf")),
+                || env.CommandExists("windsurf")
+                || env.IsAppInstalled("Windsurf"))),
         McpClientId.VsCode => InspectJsonClient(
             id, "VS Code",
             Path.Combine(env.AppData, "Code", "User", "mcp.json"),
             rootKey: "servers",
-            detected: Directory.Exists(Path.Combine(env.AppData, "Code", "User"))
+            detect: () => detectUnconfigured && (Directory.Exists(Path.Combine(env.AppData, "Code", "User"))
                 || Directory.Exists(Path.Combine(env.LocalAppData, "Programs", "Microsoft VS Code"))
-                || env.CommandExists("code")),
+                || env.CommandExists("code")
+                || env.IsAppInstalled("Visual Studio Code"))),
         McpClientId.ClaudeDesktop => InspectJsonClient(
             id, "Claude Desktop",
             Path.Combine(env.AppData, "Claude", "claude_desktop_config.json"),
             rootKey: "mcpServers",
-            detected: Directory.Exists(Path.Combine(env.AppData, "Claude"))
-                || Directory.Exists(Path.Combine(env.LocalAppData, "AnthropicClaude"))),
+            detect: () => detectUnconfigured && (Directory.Exists(Path.Combine(env.AppData, "Claude"))
+                || Directory.Exists(Path.Combine(env.LocalAppData, "AnthropicClaude"))
+                || env.IsAppInstalled("Claude"))),
         _ => throw new ArgumentOutOfRangeException(nameof(id), id, null)
     };
 
@@ -109,9 +126,12 @@ public sealed class McpClientIntegrator
 
         return id switch
         {
+            McpClientId.Dsh => InstallDshClient(),
             McpClientId.Antigravity => InstallAntigravity(),
             McpClientId.Codex => InstallCodex(),
             McpClientId.ClaudeCode => InstallJsonClient(id, Path.Combine(env.UserProfile, ".claude.json"), "mcpServers", includeStdioType: true),
+            McpClientId.Trae => InstallJsonClient(id, ResolveTraeConfigPath(), "mcpServers", includeStdioType: false),
+            McpClientId.WorkBuddy => InstallJsonClient(id, Path.Combine(env.UserProfile, ".workbuddy", "mcp.json"), "mcpServers", includeStdioType: false),
             McpClientId.GeminiCli => InstallJsonClient(id, Path.Combine(env.UserProfile, ".gemini", "settings.json"), "mcpServers", includeStdioType: false),
             McpClientId.Cursor => InstallJsonClient(id, Path.Combine(env.UserProfile, ".cursor", "mcp.json"), "mcpServers", includeStdioType: false),
             McpClientId.Windsurf => InstallJsonClient(id, Path.Combine(env.UserProfile, ".codeium", "windsurf", "mcp_config.json"), "mcpServers", includeStdioType: false),
@@ -123,9 +143,12 @@ public sealed class McpClientIntegrator
 
     public McpClientMutationResult Remove(McpClientId id) => id switch
     {
+        McpClientId.Dsh => RemoveDshClient(),
         McpClientId.Antigravity => RemoveAntigravity(),
         McpClientId.Codex => RemoveCodex(),
         McpClientId.ClaudeCode => RemoveJsonClient(id, Path.Combine(env.UserProfile, ".claude.json"), "mcpServers"),
+        McpClientId.Trae => RemoveJsonClient(id, ResolveTraeConfigPath(), "mcpServers"),
+        McpClientId.WorkBuddy => RemoveJsonClient(id, Path.Combine(env.UserProfile, ".workbuddy", "mcp.json"), "mcpServers"),
         McpClientId.GeminiCli => RemoveJsonClient(id, Path.Combine(env.UserProfile, ".gemini", "settings.json"), "mcpServers"),
         McpClientId.Cursor => RemoveJsonClient(id, Path.Combine(env.UserProfile, ".cursor", "mcp.json"), "mcpServers"),
         McpClientId.Windsurf => RemoveJsonClient(id, Path.Combine(env.UserProfile, ".codeium", "windsurf", "mcp_config.json"), "mcpServers"),
@@ -139,7 +162,7 @@ public sealed class McpClientIntegrator
         var results = new List<McpClientMutationResult>();
         foreach (var item in InspectAll())
         {
-            if (item.IsDetected && item.Status is McpClientStatus.NotConfigured or McpClientStatus.UpdateAvailable)
+            if (item.IsDetected && item.Status is McpClientStatus.NotConfigured or McpClientStatus.UpdateAvailable or McpClientStatus.NeedsRepair)
                 results.Add(InstallOrUpdate(item.Id));
         }
         return results;
@@ -149,25 +172,35 @@ public sealed class McpClientIntegrator
     {
         if (!File.Exists(executablePath)) return [];
         var results = new List<McpClientMutationResult>();
-        foreach (var item in InspectAll())
+        foreach (var id in Enum.GetValues<McpClientId>())
         {
-            if (item.Status == McpClientStatus.UpdateAvailable)
+            var item = Inspect(id, detectUnconfigured: false);
+            if (item.Status is McpClientStatus.UpdateAvailable or McpClientStatus.NeedsRepair)
                 results.Add(InstallOrUpdate(item.Id));
         }
         return results;
     }
 
+    public static string BuildDshPatchSnippet(string executable, string profile) =>
+        DshYamlConfig.BuildPatchSnippet(executable, profile);
+
     public string FindDefaultDshYamlPath()
     {
+        var desktopDir = Path.Combine(env.UserProfile, ".dsh", "profiles", "desktop");
+        var desktopPatch = Path.Combine(desktopDir, "cordis.patch.yml");
+        if (File.Exists(desktopPatch) || Directory.Exists(desktopDir))
+            return desktopPatch;
+
         string[] candidates =
         [
+            Path.Combine(env.UserProfile, ".dsh", "cordis.patch.yml"),
+            Path.Combine(env.UserProfile, ".dsh", "profiles", "default", "cordis.patch.yml"),
             Path.Combine(env.UserProfile, ".dsh", "cordis.yml"),
-            Path.Combine(env.UserProfile, ".dsh", "profiles", "default", "cordis.yml"),
-            Path.Combine(env.AppData, "dsh", "cordis.yml")
+            Path.Combine(env.AppData, "dsh", "cordis.patch.yml")
         ];
         foreach (var path in candidates)
             if (File.Exists(path)) return path;
-        return candidates[0];
+        return desktopPatch;
     }
 
     public DshYamlInstallResult InstallDshYaml(string? cordisYamlPath = null)
@@ -180,9 +213,98 @@ public sealed class McpClientIntegrator
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
         var existing = File.Exists(fullPath) ? File.ReadAllText(fullPath, Encoding.UTF8) : string.Empty;
         string? backup = BackupIfExists(fullPath);
-        var (updated, replaced) = DshYamlConfig.Upsert(existing, executablePath, profileDirectory);
+        var (updated, replaced) = DshYamlConfig.Upsert(existing, executablePath, profileDirectory, preferPatchInsert: true);
         WriteFileAtomic(fullPath, updated);
         return new DshYamlInstallResult(fullPath, backup, replaced);
+    }
+
+    public async Task<McpServerProbeResult> LaunchTestWindowAsync(CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(executablePath))
+            return new McpServerProbeResult(false, null, null, 0, 0, "FileKite.McpServer.exe was not found.");
+
+        var sw = Stopwatch.StartNew();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = timeoutCts.Token;
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = executablePath,
+            WorkingDirectory = Path.GetDirectoryName(executablePath) ?? AppContext.BaseDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = Utf8NoBom,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        startInfo.ArgumentList.Add("--profile");
+        startInfo.ArgumentList.Add(profileDirectory);
+
+        Process? process = null;
+        bool launched = false;
+        try
+        {
+            process = Process.Start(startInfo);
+            if (process is null)
+                return new McpServerProbeResult(false, null, null, 0, sw.ElapsedMilliseconds, "Could not start FileKite.McpServer.exe.");
+
+            var initRequest = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"filekite-window-test","version":"1.0"}}}""";
+            await process.StandardInput.WriteLineAsync(initRequest.AsMemory(), ct).ConfigureAwait(false);
+            await process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+            var initLine = await process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(initLine))
+                return new McpServerProbeResult(false, null, null, 0, sw.ElapsedMilliseconds, "MCP server exited before initialize completed.");
+
+            await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}""".AsMemory(), ct).ConfigureAwait(false);
+            var openRequest = """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open_filekite_sidebar","arguments":{"module":"space"}}}""";
+            await process.StandardInput.WriteLineAsync(openRequest.AsMemory(), ct).ConfigureAwait(false);
+            await process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
+
+            var openLine = await process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(openLine))
+            {
+                var err = await process.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
+                return new McpServerProbeResult(false, null, null, 0, sw.ElapsedMilliseconds,
+                    string.IsNullOrWhiteSpace(err) ? "Companion window did not respond." : err.Trim());
+            }
+
+            using (var doc = JsonDocument.Parse(openLine))
+            {
+                if (doc.RootElement.TryGetProperty("error", out var rpcErr))
+                    return new McpServerProbeResult(false, null, null, 0, sw.ElapsedMilliseconds, rpcErr.ToString());
+                if (doc.RootElement.TryGetProperty("result", out var res) &&
+                    res.TryGetProperty("isError", out var isErr) && isErr.ValueKind == JsonValueKind.True)
+                    return new McpServerProbeResult(false, null, null, 0, sw.ElapsedMilliseconds, res.ToString());
+            }
+
+            // Close stdin so FileKite.McpServer stays open waiting solely for the user to close the companion window.
+            launched = true;
+            try { process.StandardInput.Close(); } catch { }
+            return new McpServerProbeResult(true, "FileKite Workbench", null, 1, sw.ElapsedMilliseconds, null);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new McpServerProbeResult(false, null, null, 0, sw.ElapsedMilliseconds, "Timed out waiting for the companion window to open.");
+        }
+        catch (Exception ex)
+        {
+            return new McpServerProbeResult(false, null, null, 0, sw.ElapsedMilliseconds, ex.Message);
+        }
+        finally
+        {
+            if (process is not null)
+            {
+                if (!launched)
+                {
+                    try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                }
+                process.Dispose();
+            }
+        }
     }
 
     public async Task<McpServerProbeResult> ProbeServerAsync(CancellationToken cancellationToken = default)
@@ -299,14 +421,130 @@ public sealed class McpClientIntegrator
         }
     }
 
+    private McpClientInfo InspectDsh(bool detectUnconfigured = true)
+    {
+        var dshRoot = Path.Combine(env.UserProfile, ".dsh");
+        var configPath = FindDefaultDshYamlPath();
+        if (!File.Exists(configPath))
+        {
+            var detected = detectUnconfigured && (Directory.Exists(dshRoot)
+                || Directory.Exists(Path.Combine(env.AppData, "@deepseek-ai", "dsh-desktop"))
+                || Directory.Exists(Path.Combine(env.LocalAppData, "Programs", "dsh-desktop"))
+                || env.CommandExists("dsh")
+                || env.IsAppInstalled("DeepSeek Harness", "DSH Desktop"));
+            return new McpClientInfo(
+                McpClientId.Dsh, "DeepSeek Harness (DSH)", configPath, detected,
+                detected ? McpClientStatus.NotConfigured : McpClientStatus.NotInstalled,
+                null, null, null, SupportsSidebar: false);
+        }
+
+        try
+        {
+            var content = File.ReadAllText(configPath, Encoding.UTF8);
+            var parsed = DshYamlConfig.Inspect(content);
+            if (!parsed.Found)
+            {
+                return new McpClientInfo(
+                    McpClientId.Dsh, "DeepSeek Harness (DSH)", configPath, true,
+                    McpClientStatus.NotConfigured, null, null, null, SupportsSidebar: false);
+            }
+
+            bool isPatchFile = configPath.EndsWith(".patch.yml", StringComparison.OrdinalIgnoreCase)
+                || configPath.EndsWith(".patch.yaml", StringComparison.OrdinalIgnoreCase)
+                || !parsed.IsLegacyPluginsList;
+
+            if (isPatchFile && !parsed.IsWrappedInInsert)
+            {
+                return new McpClientInfo(
+                    McpClientId.Dsh, "DeepSeek Harness (DSH)", configPath, true,
+                    McpClientStatus.NeedsRepair, parsed.Command, null,
+                    "Legacy entry is missing '- insert:' wrapper; DSH skips launching it.",
+                    SupportsSidebar: false);
+            }
+
+            bool cwdMatches = string.IsNullOrWhiteSpace(parsed.Cwd) || SamePath(parsed.Cwd, Path.GetDirectoryName(executablePath));
+            var status = MatchesTarget(parsed.Command, parsed.Args) && cwdMatches && parsed.HasTimeout
+                ? McpClientStatus.Connected
+                : McpClientStatus.UpdateAvailable;
+
+            return new McpClientInfo(
+                McpClientId.Dsh, "DeepSeek Harness (DSH)", configPath, true, status,
+                parsed.Command, null, null, SupportsSidebar: false);
+        }
+        catch (Exception ex)
+        {
+            return new McpClientInfo(
+                McpClientId.Dsh, "DeepSeek Harness (DSH)", configPath, true,
+                McpClientStatus.ConfigInvalid, null, null, ex.Message, SupportsSidebar: false);
+        }
+    }
+
+    private McpClientMutationResult InstallDshClient()
+    {
+        var result = InstallDshYaml();
+        return new McpClientMutationResult(InspectDsh(), result.BackupPath);
+    }
+
+    private McpClientMutationResult RemoveDshClient()
+    {
+        var configPath = FindDefaultDshYamlPath();
+        if (!File.Exists(configPath))
+            return new McpClientMutationResult(InspectDsh(), null);
+        var existing = File.ReadAllText(configPath, Encoding.UTF8);
+        var (updated, removed) = DshYamlConfig.Remove(existing);
+        string? backup = null;
+        if (removed)
+        {
+            backup = BackupIfExists(configPath);
+            WriteFileAtomic(configPath, updated);
+        }
+        return new McpClientMutationResult(InspectDsh(), backup);
+    }
+
+    private string ResolveTraeConfigPath(bool checkInstalledRegistry = true)
+    {
+        var traeCnUser = Path.Combine(env.AppData, "Trae CN", "User");
+        var traeGlobalUser = Path.Combine(env.AppData, "Trae", "User");
+        if (File.Exists(Path.Combine(traeCnUser, "mcp.json"))
+            || Directory.Exists(traeCnUser)
+            || Directory.Exists(Path.Combine(env.UserProfile, ".trae-cn"))
+            || Directory.Exists(Path.Combine(env.LocalAppData, "Programs", "Trae CN")))
+            return Path.Combine(traeCnUser, "mcp.json");
+        if (File.Exists(Path.Combine(traeGlobalUser, "mcp.json"))
+            || Directory.Exists(traeGlobalUser)
+            || Directory.Exists(Path.Combine(env.UserProfile, ".trae"))
+            || Directory.Exists(Path.Combine(env.LocalAppData, "Programs", "Trae")))
+            return Path.Combine(traeGlobalUser, "mcp.json");
+        if (checkInstalledRegistry && env.IsAppInstalled("Trae CN"))
+            return Path.Combine(traeCnUser, "mcp.json");
+        if (checkInstalledRegistry && env.IsAppInstalled("Trae"))
+            return Path.Combine(traeGlobalUser, "mcp.json");
+        return Path.Combine(traeCnUser, "mcp.json");
+    }
+
+    private McpClientInfo InspectTrae(bool detectUnconfigured = true)
+    {
+        var configPath = ResolveTraeConfigPath(checkInstalledRegistry: detectUnconfigured);
+        bool isCn = configPath.Contains("Trae CN", StringComparison.OrdinalIgnoreCase);
+        return InspectJsonClient(
+            McpClientId.Trae,
+            isCn ? "Trae CN" : "Trae",
+            configPath,
+            "mcpServers",
+            detect: () => detectUnconfigured && (Directory.Exists(Path.GetDirectoryName(configPath)!)
+                || Directory.Exists(Path.Combine(env.UserProfile, ".trae-cn"))
+                || Directory.Exists(Path.Combine(env.UserProfile, ".trae"))
+                || Directory.Exists(Path.Combine(env.LocalAppData, "Programs", "Trae CN"))
+                || Directory.Exists(Path.Combine(env.LocalAppData, "Programs", "Trae"))
+                || env.CommandExists("trae")
+                || env.IsAppInstalled("Trae CN", "Trae")));
+    }
+
     private string AntigravityPluginDir => Path.Combine(env.UserProfile, ".gemini", "config", "plugins", "filekite");
 
-    private McpClientInfo InspectAntigravity()
+    private McpClientInfo InspectAntigravity(bool detectUnconfigured = true)
     {
         var geminiRoot = Path.Combine(env.UserProfile, ".gemini");
-        var detected = Directory.Exists(Path.Combine(geminiRoot, "antigravity"))
-            || Directory.Exists(Path.Combine(geminiRoot, "config"))
-            || env.CommandExists("agy");
         var pluginDir = AntigravityPluginDir;
         var mcpConfigPath = Path.Combine(pluginDir, "mcp_config.json");
         var pluginJsonPath = Path.Combine(pluginDir, "plugin.json");
@@ -314,6 +552,9 @@ public sealed class McpClientIntegrator
 
         if (!Directory.Exists(pluginDir) || !File.Exists(mcpConfigPath))
         {
+            var detected = detectUnconfigured && (Directory.Exists(Path.Combine(geminiRoot, "antigravity"))
+                || Directory.Exists(Path.Combine(geminiRoot, "config"))
+                || env.CommandExists("agy"));
             return new McpClientInfo(
                 McpClientId.Antigravity, "Antigravity", pluginDir, detected,
                 detected ? McpClientStatus.NotConfigured : McpClientStatus.NotInstalled,
@@ -407,14 +648,14 @@ public sealed class McpClientIntegrator
         return new McpClientMutationResult(InspectAntigravity(), backup);
     }
 
-    private McpClientInfo InspectCodex()
+    private McpClientInfo InspectCodex(bool detectUnconfigured = true)
     {
         var codexDir = Path.Combine(env.UserProfile, ".codex");
         var configPath = Path.Combine(codexDir, "config.toml");
-        var detected = Directory.Exists(codexDir) || env.CommandExists("codex");
 
         if (!File.Exists(configPath))
         {
+            var detected = detectUnconfigured && (Directory.Exists(codexDir) || env.CommandExists("codex"));
             return new McpClientInfo(
                 McpClientId.Codex, "Codex", configPath, detected,
                 detected ? McpClientStatus.NotConfigured : McpClientStatus.NotInstalled,
@@ -473,10 +714,11 @@ public sealed class McpClientIntegrator
         return new McpClientMutationResult(InspectCodex(), backup);
     }
 
-    private McpClientInfo InspectJsonClient(McpClientId id, string displayName, string configPath, string rootKey, bool detected)
+    private McpClientInfo InspectJsonClient(McpClientId id, string displayName, string configPath, string rootKey, Func<bool> detect)
     {
         if (!File.Exists(configPath))
         {
+            var detected = detect();
             return new McpClientInfo(id, displayName, configPath, detected,
                 detected ? McpClientStatus.NotConfigured : McpClientStatus.NotInstalled,
                 null, null, null, SupportsSidebar: false);

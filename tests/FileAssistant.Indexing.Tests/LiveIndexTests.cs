@@ -163,6 +163,71 @@ public sealed class LiveIndexTests : IDisposable
     }
 
     [Fact]
+    public async Task SearchCanReadTheLastCommitWhileAWriterIsBusyWithAnExplicitRebuild()
+    {
+        var root = Root("busy-writer");
+        var before = Path.Join(root, "original.txt");
+        var after = Path.Join(root, "renamed.txt");
+        File.WriteAllText(before, "fixture");
+        using var journal = new PausingJournal();
+        await using var engine = Engine([root], journal, TimeSpan.FromHours(1));
+        await engine.EnsureReadyAsync(null, default);
+        journal.PauseNext = 1;
+        var rebuild = engine.RebuildAsync();
+        var request = new SearchRequest { Text = "ext:txt", AllowPartialIndex = true };
+        try
+        {
+            await journal.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            File.Move(before, after);
+            engine.InvalidatePaths([before, after]);
+            var page = await Search(engine, request).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(before, Assert.Single(page.Items).FullPath);
+        }
+        finally { journal.Resume.Set(); await rebuild; }
+        Assert.Equal(after, Assert.Single((await Search(engine, request)).Items).FullPath);
+    }
+
+    [Fact]
+    public async Task AValidSavedIndexCanServePartialResultsBeforeStartupVerificationFinishes()
+    {
+        var root = Root("warm-verification");
+        var file = Path.Join(root, "cached.txt");
+        File.WriteAllText(file, "fixture");
+        await using (var first = Engine([root], new NoJournal(), TimeSpan.FromHours(1)))
+            await first.EnsureReadyAsync(null, default);
+
+        using var journal = new PausingJournal { PauseNext = 1 };
+        await using var engine = Engine([root], journal, TimeSpan.FromHours(1));
+        var warmup = engine.EnsureReadyAsync(null, default);
+        var request = new SearchRequest { Text = "cached", AllowPartialIndex = true };
+        try
+        {
+            await journal.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var page = await Search(engine, request).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(file, Assert.Single(page.Items).FullPath);
+            Assert.True(page.IsPartialIndex);
+            Assert.Equal((2L, 0, 1, true), engine.GetStatus());
+        }
+        finally { journal.Resume.Set(); await warmup; }
+        Assert.False((await Search(engine, request)).IsPartialIndex);
+    }
+
+    [Fact]
+    public async Task ExplicitSyncFlushesAPathBatchDeferredBySearch()
+    {
+        var root = Root("deferred-paths");
+        await using var engine = Engine([root], new FakeJournal("unused"), TimeSpan.FromHours(1));
+        await engine.EnsureReadyAsync(null, default);
+        var paths = Enumerable.Range(0, 65).Select(i => Path.Join(root, $"new-{i:D2}.txt")).ToArray();
+        foreach (var path in paths) File.WriteAllText(path, "fixture");
+        engine.InvalidatePaths(paths);
+        var request = new SearchRequest { Text = "ext:txt" };
+        Assert.Empty((await Search(engine, request)).Items);
+        await engine.SynchronizeAsync();
+        Assert.Equal(paths, (await Search(engine, request)).Items.Select(file => file.FullPath));
+    }
+
+    [Fact]
     public async Task StatusCountsCommittedFolderIndexesOnceWhenAVolumeIsAdded()
     {
         var root = Root("status-volume");
@@ -924,6 +989,24 @@ public sealed class LiveIndexTests : IDisposable
     {
         public JournalHead? Head(string root) => null;
         public JournalBatch Read(string root, JournalCursor cursor, long through, CancellationToken token) => throw new InvalidOperationException();
+    }
+
+    private sealed class PausingJournal : IVolumeJournal, IDisposable
+    {
+        public int PauseNext;
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ManualResetEventSlim Resume { get; } = new();
+        public JournalHead? Head(string root)
+        {
+            if (Interlocked.Exchange(ref PauseNext, 0) != 0)
+            {
+                Entered.SetResult();
+                if (!Resume.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+            }
+            return null;
+        }
+        public JournalBatch Read(string root, JournalCursor cursor, long through, CancellationToken token) => throw new InvalidOperationException();
+        public void Dispose() => Resume.Dispose();
     }
 
     private sealed class FakeJournal(string first) : IVolumeJournal

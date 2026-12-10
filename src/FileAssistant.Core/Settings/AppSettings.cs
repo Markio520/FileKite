@@ -70,9 +70,12 @@ public sealed record AppSettings
     public ShortcutBindings Shortcuts { get; init; } = new();
     public ShortcutFocusSettings ShortcutFocus { get; init; } = new();
     public RadialWheelSettings Wheel { get; init => field = (value ?? new()).Normalize(); } = new();
+    public bool GlobalQuickLook { get; init; } = true;
+    public bool DoubleCtrlLauncher { get; init; }
     public DropDestination DropTarget { get; init; }
     public Features.Launcher.LauncherFilter LauncherDefault { get; init; }
     public bool ExplorerMenu { get; init; }
+    [System.Text.Json.Serialization.JsonConverter(typeof(ExplorerMenuItemsJsonConverter))]
     public ExplorerMenuItems ExplorerItems { get; init; } = ExplorerMenuItems.All;
 
     public OutputLocation OutputLocation { get; init; }

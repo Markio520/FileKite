@@ -1,9 +1,8 @@
 ﻿using System.Diagnostics;
 using System.IO.Pipes;
-using System.Runtime.InteropServices;
 using FileAssistant.Core.Features.Cleanup;
 using FileAssistant.Infrastructure.Cleanup;
-using Microsoft.Win32.SafeHandles;
+using FileAssistant.Infrastructure.Processes;
 
 namespace FileAssistant.CleanupHost;
 
@@ -21,11 +20,11 @@ internal static class Program
             using var parent = Process.GetProcessById(parentId);
             using var pipe = new NamedPipeClientStream(".", args[1], PipeDirection.InOut, PipeOptions.Asynchronous);
             pipe.Connect(20_000);
-            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var serverId) || serverId != parentId || parent.HasExited) return 3;
+            if (!VerifiedChildPipe.VerifyConnectedServerProcess(pipe, parentId, parent)) return 3;
             if (pipe.ReadByte() != 0) return 4;
             var request = CleanupWire.Read<CleanupRequest>(pipe);
             using var cancellation = new CancellationTokenSource();
-            var monitor = WatchCancellationAsync(pipe, cancellation);
+            var monitor = VerifiedChildPipe.WatchDisconnectAsync(pipe, cancellation);
             try
             {
                 var progress = new InlineProgress(update => CleanupWire.Write(pipe, 1, update));
@@ -58,14 +57,6 @@ internal static class Program
         }
     }
 
-    private static async Task WatchCancellationAsync(Stream pipe, CancellationTokenSource source)
-    {
-        try { await pipe.ReadExactlyAsync(new byte[1], source.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (source.IsCancellationRequested) { return; }
-        catch (IOException) { }
-        source.Cancel();
-    }
-
     private static CleanupResponse Execute(CleanupRequest request, IProgress<CleanupProgress> progress, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -78,7 +69,8 @@ internal static class Program
             CleanupOperation.RunDirectUninstall => new BcuSoftwareEngine().RunDirectUninstall(request, progress, token),
             CleanupOperation.RemoveResidue => RegistryCleanup.Remove(request.Residues, request.Method, progress, token, request.BackupRegistry),
             CleanupOperation.PlanFiles => new() { Plan = new FileCleanupEngine().Plan(request.Paths, progress, token) },
-            CleanupOperation.RunFiles => new() { Results = new FileCleanupEngine().Run(request.Plan ?? throw new IOException("请先检查清单。"), request.Method, progress, token) },
+            CleanupOperation.RunFiles => new() { Results = new FileCleanupEngine().Run(request.Plan ?? throw new IOException("请先检查清单。"), request.Method, progress, token, request.TakeOwnership) },
+            CleanupOperation.ScheduleRebootDelete => new() { Results = new FileCleanupEngine().ScheduleRebootDelete(request.Paths, progress, token) },
             CleanupOperation.FindLocks => WindowsFileLocks.Find(request.Paths, token, request.QuickLockQuery),
             CleanupOperation.CloseLocks => WindowsFileLocks.Close(request.Paths, request.Locks, request.Terminate, token),
             _ => throw new IOException("不支持的清理操作。")
@@ -86,6 +78,4 @@ internal static class Program
     }
 
     private sealed class InlineProgress(Action<CleanupProgress> report) : IProgress<CleanupProgress> { public void Report(CleanupProgress value) => report(value); }
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint pid);
 }

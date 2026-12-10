@@ -1,12 +1,12 @@
 ﻿using System;
-using System.Diagnostics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading;
 using FileAssistant.App.Controls;
 using FileAssistant.Core.Features.Search;
-using Microsoft.UI.Dispatching;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage.Streams;
 
@@ -16,8 +16,7 @@ namespace FileAssistant.App.Features.Preview;
 public sealed partial class FileThumbnail : UserControl
 {
     private CancellationTokenSource? loading;
-    private DispatcherQueueTimer? shimmerTimer;
-    private long shimmerStartTicks;
+    private bool shimmerAnimating;
 
     public static readonly DependencyProperty FileProperty = DependencyProperty.Register(nameof(File), typeof(SearchFile), typeof(FileThumbnail),
         new PropertyMetadata(null, (owner, _) => ((FileThumbnail)owner).Refresh()));
@@ -36,29 +35,37 @@ public sealed partial class FileThumbnail : UserControl
     private void StartShimmer()
     {
         SkeletonOverlay.Visibility = Visibility.Visible;
-        shimmerStartTicks = Stopwatch.GetTimestamp();
-        if (shimmerTimer is null && DispatcherQueue is { } q)
+        if (!WorkspaceMotion.Enabled)
         {
-            shimmerTimer = q.CreateTimer();
-            shimmerTimer.Interval = TimeSpan.FromMilliseconds(32);
-            shimmerTimer.IsRepeating = true;
-            shimmerTimer.Tick += (_, _) =>
-            {
-                var sec = Stopwatch.GetElapsedTime(shimmerStartTicks).TotalSeconds;
-                SkeletonOverlay.Opacity = 0.22 + 0.28 * (0.5 + 0.5 * Math.Sin(sec * 5.2));
-            };
+            SkeletonOverlay.Opacity = 0.28;
+            return;
         }
-        shimmerTimer?.Start();
+        SkeletonOverlay.Opacity = 1;
+        var visual = ElementCompositionPreview.GetElementVisual(SkeletonOverlay);
+        var compositor = visual.Compositor;
+        var animation = compositor.CreateScalarKeyFrameAnimation();
+        var ease = compositor.CreateCubicBezierEasingFunction(new(0.42f, 0f), new(0.58f, 1f));
+        animation.InsertKeyFrame(0f, 0.22f, ease);
+        animation.InsertKeyFrame(0.5f, 0.50f, ease);
+        animation.InsertKeyFrame(1f, 0.22f, ease);
+        animation.Duration = TimeSpan.FromMilliseconds(1200);
+        animation.IterationBehavior = AnimationIterationBehavior.Forever;
+        visual.StartAnimation("Opacity", animation);
+        shimmerAnimating = true;
     }
 
     private void StopShimmer()
     {
-        shimmerTimer?.Stop();
-        if (SkeletonOverlay is not null)
+        if (SkeletonOverlay is null) return;
+        if (shimmerAnimating)
         {
-            SkeletonOverlay.Visibility = Visibility.Collapsed;
-            SkeletonOverlay.Opacity = 0;
+            var visual = ElementCompositionPreview.GetElementVisual(SkeletonOverlay);
+            visual.StopAnimation("Opacity");
+            visual.Opacity = 0f;
+            shimmerAnimating = false;
         }
+        SkeletonOverlay.Visibility = Visibility.Collapsed;
+        SkeletonOverlay.Opacity = 0;
     }
 
     private async void Refresh()
@@ -78,11 +85,7 @@ public sealed partial class FileThumbnail : UserControl
             var preview = await App.FileProcessing.PreviewAsync(File.FullPath, 300, request.Token);
             request.Token.ThrowIfCancellationRequested();
             if (preview.Png is not { } png) return;
-            using var stream = new InMemoryRandomAccessStream();
-            await stream.WriteAsync(png.AsBuffer());
-            stream.Seek(0);
-            var bitmap = new BitmapImage();
-            await bitmap.SetSourceAsync(stream);
+            var (bitmap, _) = await PngImageSizing.DecodeBitmapAsync(png, 240, request.Token);
             request.Token.ThrowIfCancellationRequested();
             StopShimmer();
             ThumbnailImage.Source = bitmap;

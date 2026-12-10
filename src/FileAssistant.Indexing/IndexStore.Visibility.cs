@@ -138,6 +138,8 @@ public sealed partial class IndexStore
                     JOIN live_dirs other ON other.path=d.path COLLATE WINORD WHERE h.id<>0 OR $p0
                     """, !string.Equals(root, Path.GetPathRoot(root), StringComparison.OrdinalIgnoreCase));
             }
+            string dirNameHint = HasIndex(db, tx, "live_name_order") ? " INDEXED BY live_name_order"
+                : HasIndex(db, tx, "bootstrap_dir_names") ? " INDEXED BY bootstrap_dir_names" : "";
             foreach (string rule in request.ExcludedDirectories)
             {
                 token.ThrowIfCancellationRequested();
@@ -146,18 +148,24 @@ public sealed partial class IndexStore
                 if (name.Contains('\\'))
                     Run(db, tx, "INSERT OR IGNORE INTO blocked_roots SELECT id FROM live_dirs WHERE path=$p0 COLLATE WINORD", name);
                 else
-                    Run(db, tx, """
+                    Run(db, tx, $"""
                         INSERT OR IGNORE INTO blocked_roots
-                        SELECT id FROM entries INDEXED BY live_name_order WHERE name=$p0 COLLATE WINORD AND kind=1
+                        SELECT id FROM entries{dirNameHint} WHERE name=$p0 COLLATE WINORD AND kind=1
                         """, name);
             }
         }
-        using var excluded = Command(db, tx, """
+        string parentHint = HasIndex(db, tx, "directory_items") ? " INDEXED BY directory_items"
+            : HasIndex(db, tx, "bootstrap_parent") ? " INDEXED BY bootstrap_parent" : "";
+        using var rangeTable = Command(db, tx, "SELECT 1 FROM sqlite_schema WHERE name='bootstrap_ranges'");
+        string children = parentHint.Length == 0 && rangeTable.ExecuteScalar() is not null
+            ? "CROSS JOIN bootstrap_ranges r ON r.parent=b.id CROSS JOIN entries e ON e.id BETWEEN r.first AND r.last"
+            : $"CROSS JOIN entries e{parentHint} ON e.parent=b.id";
+        using var excluded = Command(db, tx, $"""
             WITH RECURSIVE blocked(id) AS (
               SELECT id FROM blocked_roots
               UNION SELECT d.id FROM blocked b JOIN entries d INDEXED BY live_directory_children ON d.parent=b.id AND d.kind=1)
             SELECT id FROM blocked_roots
-            UNION ALL SELECT e.id FROM blocked b CROSS JOIN entries e INDEXED BY directory_items ON e.parent=b.id
+            UNION ALL SELECT e.id FROM blocked b {children}
             """);
         using var items = excluded.ExecuteReader();
         while (items.Read()) { token.ThrowIfCancellationRequested(); result.Exclude(items.GetInt32(0)); }

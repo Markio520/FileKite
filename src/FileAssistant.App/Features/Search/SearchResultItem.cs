@@ -28,15 +28,8 @@ public sealed class SearchResultItem(SearchFile file, SearchColumnWidths? column
     public string ModifiedLabel => File.Modified?.ToLocalTime().ToString("yyyy/MM/dd HH:mm") ?? "未索引";
     public string TypeLabel => File.IsFolder ? "文件夹" : File.Extension.Length == 0 ? "文件" : File.Extension.ToUpperInvariant() + " 文件";
     public string LocationBadge => WorkspaceFile.FormatLocationBadge(Directory);
-    public int IconTone => File.IsFolder ? 1 : FileCategory switch
-    {
-        1 => 2,
-        2 => 3,
-        3 => 5,
-        4 or 5 => 4,
-        _ => 0
-    };
-    public string Glyph => File.IsFolder ? "\uE8B7" : FileCategory switch { 1 => "\uEB9F", 3 => "\uF012", 4 => "\uE714", 5 => "\uE8D6", _ => "\uE8A5" };
+    public int IconTone => FileAssistant.Core.Models.FileCategoryCatalog.VisualFor(File.Extension, File.IsFolder).Tone;
+    public string Glyph => FileAssistant.Core.Models.FileCategoryCatalog.VisualFor(File.Extension, File.IsFolder).Glyph;
     private static readonly Dictionary<string, int> categories = BuildCategories();
 
     private static Dictionary<string, int> BuildCategories()
@@ -44,7 +37,7 @@ public sealed class SearchResultItem(SearchFile file, SearchColumnWidths? column
         var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var kind in new[] { SearchKind.Images, SearchKind.Documents, SearchKind.Archives, SearchKind.Video, SearchKind.Audio })
             foreach (var extension in SearchRules.Extensions(kind).Split(';'))
-                result.Add(extension, (int)kind);
+                result[extension] = (int)kind;
         return result;
     }
 

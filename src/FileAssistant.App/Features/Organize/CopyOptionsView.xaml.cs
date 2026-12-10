@@ -15,49 +15,42 @@ public sealed partial class CopyOptionsView : UserControl
     public CopyViewModel ViewModel => App.Copy;
     public event EventHandler<FileInputTransferEventArgs>? FilesForNamingRequested;
     public event EventHandler<FileInputTransferEventArgs>? FilesForConversionRequested;
-    private readonly DispatcherQueueTimer timer;
-    private bool active, pending;
+    private readonly Controls.DebouncedPreviewTrigger previewTrigger;
 
     public CopyOptionsView()
     {
         InitializeComponent();
-        timer = DispatcherQueue.CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(360);
-        timer.IsRepeating = false;
-        timer.Tick += Preview_Tick;
+        previewTrigger = new Controls.DebouncedPreviewTrigger(
+            this,
+            debounceMs: 360,
+            isBlocked: () => ViewModel.IsBusy || ViewModel.BuildPlanCommand.IsRunning,
+            executeAsync: async () =>
+            {
+                if (ViewModel.Plan is null && ViewModel.CanBuild)
+                    await ViewModel.BuildPlanCommand.ExecuteAsync(null);
+            });
         ActualThemeChanged += (_, _) => UpdateLayoutCardSurfaces();
         Loaded += (_, _) =>
         {
-            AttachInteractiveMotion(this);
+            Controls.WorkspaceMotion.AttachButtonsInSubtree(this, 0.97f);
             UpdateLayoutCardSurfaces();
             ViewModel.PlanInvalidated += Invalidated;
             ViewModel.PropertyChanged += Changed;
-            Request();
+            previewTrigger.Request();
         };
         Unloaded += (_, _) =>
         {
-            timer.Stop();
+            previewTrigger.Stop();
             ViewModel.PlanInvalidated -= Invalidated;
             ViewModel.PropertyChanged -= Changed;
         };
     }
 
-    private static void AttachInteractiveMotion(DependencyObject root)
-    {
-        var count = VisualTreeHelper.GetChildrenCount(root);
-        for (var i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is ButtonBase btn) Controls.WorkspaceMotion.AttachTactilePress(btn, 0.97f);
-            else AttachInteractiveMotion(child);
-        }
-    }
-
     private void UpdateLayoutCardSurfaces()
     {
         if (!IsLoaded) return;
-        var choiceBg = LookupBrush("OpChoiceBrush");
-        var borderBrush = LookupBrush("WorkspaceBorderBrush");
+        var choiceBg = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "OpChoiceBrush");
+        var borderBrush = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceBorderBrush");
         var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         ApplyCard(CardPreserve, ViewModel.IsLayoutPreserve);
@@ -72,27 +65,10 @@ public sealed partial class CopyOptionsView : UserControl
         }
     }
 
-    private Brush LookupBrush(string key)
-    {
-        var themeKey = ActualTheme == ElementTheme.Light ? "Light" : "Dark";
-        foreach (var dict in Application.Current.Resources.MergedDictionaries)
-        {
-            if (dict.ThemeDictionaries.TryGetValue(themeKey, out var themed) && themed is ResourceDictionary td && td.TryGetValue(key, out var b) && b is Brush brush)
-                return brush;
-            if (dict.TryGetValue(key, out var direct) && direct is Brush directBrush)
-                return directBrush;
-        }
-        return new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-    }
+    public void SetActive(bool value) =>
+        previewTrigger.SetActive(value, ViewModel.Plan is null);
 
-    public void SetActive(bool value)
-    {
-        active = value;
-        if (value && ViewModel.Plan is null) Request();
-        else if (!value) timer.Stop();
-    }
-
-    private void Invalidated(object? sender, EventArgs e) => Request();
+    private void Invalidated(object? sender, EventArgs e) => previewTrigger.Request();
 
     private void Changed(object? sender, PropertyChangedEventArgs e)
     {
@@ -101,24 +77,11 @@ public sealed partial class CopyOptionsView : UserControl
         if (e.PropertyName == nameof(CopyViewModel.PanelTitle))
         {
             Panel.ScrollToTop();
-            if (ViewModel.ShowSettings && ViewModel.Plan is null) Request();
+            if (ViewModel.ShowSettings && ViewModel.Plan is null) previewTrigger.Request();
         }
-        if (e.PropertyName == nameof(CopyViewModel.IsBusy) && !ViewModel.IsBusy && pending) Request();
+        if (e.PropertyName == nameof(CopyViewModel.IsBusy) && !ViewModel.IsBusy)
+            previewTrigger.OnBusyFinished(ViewModel.Plan is null);
         if (e.PropertyName == nameof(CopyViewModel.HasPendingItems) && ViewModel.HasPendingItems) Panel.ScrollToTop();
-    }
-
-    private void Request()
-    {
-        pending = true;
-        if (active && IsLoaded) { timer.Stop(); timer.Start(); }
-    }
-
-    private async void Preview_Tick(DispatcherQueueTimer sender, object e)
-    {
-        if (!active || !IsLoaded || !pending || ViewModel.IsBusy || ViewModel.BuildPlanCommand.IsRunning) return;
-        pending = false;
-        if (ViewModel.Plan is not null) return;
-        if (ViewModel.CanBuild) await ViewModel.BuildPlanCommand.ExecuteAsync(null);
     }
 
     private void SelectCopyOperation_Click(object sender, RoutedEventArgs e) => ViewModel.SetOperation(CopyOperation.Copy);
@@ -190,19 +153,19 @@ public sealed partial class CopyOptionsView : UserControl
     {
         if (RecoveryList.SelectedItem is not CopyRecovery record) { ViewModel.Feedback = "请先选择一条恢复或撤回记录。"; return; }
         var isMoveUndo = record.IsMoveUndo;
-        var dialog = Controls.DialogDismiss.Attach(new ContentDialog
+        var confirmed = await Controls.BentoDialog.ConfirmAsync(this, new Controls.BentoConfirmOptions
         {
-            XamlRoot = XamlRoot,
-            RequestedTheme = ActualTheme,
-            Title = isMoveUndo ? "移除这条移动撤回记录？" : "删除这份覆盖备份？",
-            Content = isMoveUndo
-                ? $"移除后将不再显示此批次的一键撤回入口，已移动到目标目录的文件保持不变。\n目标目录：{record.Target}"
-                : $"删除后无法通过此记录恢复旧目标，当前目标文件保留。\n{record.Backup}",
-            PrimaryButtonText = isMoveUndo ? "移除记录" : "删除备份",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Close
+            Title = isMoveUndo ? Settings.InterfaceText.Get("移除这条移动撤回记录？", "Remove this move-undo record?") : Settings.InterfaceText.Get("删除这份覆盖备份？", "Delete this overwrite backup?"),
+            Subtitle = isMoveUndo
+                ? Settings.InterfaceText.Get("移除后将不再显示此批次的一键撤回入口，已移动到目标目录的文件保持不变。", "Removing this record hides one-click undo for this batch; moved files remain untouched.")
+                : Settings.InterfaceText.Get("删除后无法通过此记录恢复旧目标，当前目标文件保留。", "Deleting this backup prevents restoring the previous target file; the current file is kept."),
+            Glyph = "\uE74D",
+            Danger = true,
+            Items = [isMoveUndo ? record.Target : record.Backup],
+            PrimaryText = isMoveUndo ? Settings.InterfaceText.Get("移除记录", "Remove record") : Settings.InterfaceText.Get("删除备份", "Delete backup"),
+            AutomationId = "CopyDiscardBackupConfirm"
         });
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (confirmed)
             await ViewModel.RecoverAsync(record.Id, true);
     }
 
@@ -220,15 +183,7 @@ public sealed partial class CopyOptionsView : UserControl
 
     private async void HandoffToStaging_Click(object sender, RoutedEventArgs e)
     {
-        var files = ViewModel.OutputFiles;
-        if (files.Count == 0) return;
-        try
-        {
-            var bundle = Core.Features.FileCollections.FileCollectionBundle.FromFiles(files);
-            var report = await FileCollectionDialogs.ImportAsync(App.Workspace, bundle, this);
-            if (report is not null) ViewModel.Feedback = $"新文件已加入暂存区：{report.Summary}";
-        }
-        catch (Exception) { ViewModel.Feedback = "无法打开暂存区目录选择器，请稍后重试。"; }
+        await Controls.BatchOutputHandoffCard.ImportToStagingAsync(this, ViewModel.OutputFiles, msg => ViewModel.Feedback = msg);
     }
 }
 

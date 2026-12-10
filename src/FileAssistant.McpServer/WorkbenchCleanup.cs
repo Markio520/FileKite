@@ -10,7 +10,7 @@ namespace FileAssistant.McpServer;
 
 internal sealed partial class WorkbenchTools
 {
-    private readonly DuplicateScanner duplicates = new();
+    private readonly DuplicateScanner duplicates = new(exactCachePath: Path.Combine(profile, "duplicate-hashes.v1.bin"));
     private const int MaximumDuplicateReviewEntries = 100_000;
     private readonly Dictionary<(string Roots, long MinimumBytes), DuplicateGroup[]> duplicateReviews = new();
     private sealed record LockScan(string Id, string[] Paths, CleanupLock[] Owners);
@@ -45,9 +45,47 @@ internal sealed partial class WorkbenchTools
         var policy = DuplicatePathPolicy.Capture();
         var seen = new HashSet<string>(PathsComparer);
         var clock = Stopwatch.StartNew();
+        IReadOnlyList<FileAssistant.Indexing.IndexInfo> availableIndexes = [];
+        try { availableIndexes = indexes.List(); }
+        catch { }
+
         foreach (var root in roots)
         {
-            var exclusions = policy.ScanExclusions(root).ToHashSet(PathsComparer);
+            var exclusionsList = policy.ScanExclusions(root);
+            var covering = availableIndexes
+                .Where(i => i.HasFullSnapshot && FileAssistant.Indexing.IndexStore.Within(root, i.Root))
+                .OrderByDescending(i => i.Root.Length)
+                .FirstOrDefault();
+
+            if (covering is not null && Directory.Exists(root))
+            {
+                try
+                {
+                    CleanupPathPolicy.CheckAncestors(root);
+                    var rootData = SpaceFileMetadata.Read(root);
+                    if (!rootData.Cloud && !rootData.Stamp.IsReparsePoint)
+                    {
+                        var indexedCandidates = indexes.ForRoot(covering.Root)
+                            .DuplicateCandidates(root, DuplicateMode.Exact, null, budget.Token, minBytes, exclusionsList, DuplicatePathPolicy.FileKiteBundleNames);
+                        foreach (var item in indexedCandidates)
+                        {
+                            if (seen.Add(item.Path))
+                                candidates.Add(item);
+                        }
+                        continue;
+                    }
+                }
+                catch (Exception error) when (SpaceScanner.IsFileError(error) || error is Microsoft.Data.Sqlite.SqliteException)
+                {
+                    // Fall back to direct filesystem walk if the index has not recorded this folder yet.
+                }
+            }
+
+            var exclusions = exclusionsList.ToHashSet(PathsComparer);
+            try { CleanupPathPolicy.CheckAncestors(root); }
+            catch (Exception error) when (SpaceScanner.IsFileError(error))
+            { skipped++; if (warnings.Count < 10) warnings.Add(root + " · " + error.Message); continue; }
+
             var pending = new Stack<string>();
             pending.Push(root);
             while (pending.TryPop(out var path))
@@ -64,7 +102,6 @@ internal sealed partial class WorkbenchTools
                 try
                 {
                     if (exclusions.Contains(path) || exclusions.Contains(Path.GetFileName(path))) { skipped++; continue; }
-                    CleanupPathPolicy.CheckAncestors(path);
                     var data = SpaceFileMetadata.Read(path);
                     if (data.Cloud || data.Stamp.IsReparsePoint ||
                         (data.Stamp.Attributes & DuplicatePathPolicy.ExcludedAttributes) != 0 && path != Path.GetPathRoot(path))
@@ -85,7 +122,8 @@ internal sealed partial class WorkbenchTools
                 { skipped++; if (warnings.Count < 10) warnings.Add(path + " · " + error.Message); }
             }
         }
-        var report = duplicates.ScanAsync(candidates, DuplicateMode.Exact, 100, null, null, budget.Token).GetAwaiter().GetResult();
+        bool adaptive = roots.Length == 1 && DuplicateScanner.LocalNtfsRoot(roots[0]) is not null;
+        var report = duplicates.ScanAsync(candidates, DuplicateMode.Exact, 100, null, null, budget.Token, adaptiveReads: adaptive).GetAwaiter().GetResult();
         var groups = report.Groups.Take(100).ToArray();
         if (groups.Length < report.Groups.Count) warnings.Add($"Showing 100 of {report.Groups.Count} groups. Narrow the scope to see more.");
         RememberDuplicateGroups(roots, minBytes, groups, warnings.Count == 0 && report.Skipped == 0);

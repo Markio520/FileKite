@@ -12,8 +12,11 @@ public sealed class WorkbenchSessionTests : IDisposable
     {
         public bool IsOpen { get; private set; }
         public readonly Channel<JsonElement> Views = Channel.CreateUnbounded<JsonElement>();
-        public Task ShowAsync(object initial, CancellationToken token = default)
+        public Action? BeforeOpen { get; set; }
+        public Task ShowAsync(object initial, Action opening, CancellationToken token = default)
         {
+            BeforeOpen?.Invoke();
+            opening();
             IsOpen = true;
             Views.Writer.TryWrite(JsonSerializer.SerializeToElement(initial));
             return Task.CompletedTask;
@@ -26,6 +29,41 @@ public sealed class WorkbenchSessionTests : IDisposable
             selectedPaths = paths, evidence = new[] { "untrusted client evidence" }
         }), default);
         public void Dispose() { IsOpen = false; closed(); }
+    }
+
+    private sealed class ClosingDuringStartup(Action closed) : IWorkbenchWindow
+    {
+        private readonly object hostGate = new();
+        private readonly TaskCompletionSource startup = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource checkingOpen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsOpen
+        {
+            get
+            {
+                checkingOpen.TrySetResult();
+                lock (hostGate) return false;
+            }
+        }
+
+        public Task ShowAsync(object initial, Action opening, CancellationToken token = default)
+        {
+            opening();
+            return startup.Task;
+        }
+
+        public bool ReportClose()
+        {
+            lock (hostGate)
+            {
+                startup.SetException(new InvalidOperationException("Window startup failed."));
+                if (!checkingOpen.Task.Wait(TimeSpan.FromSeconds(5))) return false;
+                // WindowHost reports close before releasing its lock. Bound the wait so a regression never hangs the suite.
+                return Task.Run(closed).Wait(TimeSpan.FromSeconds(2));
+            }
+        }
+
+        public void Dispose() { }
     }
 
     private FakeWindow window = null!;
@@ -138,6 +176,22 @@ public sealed class WorkbenchSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task PreviousWindowClosingDuringReplacementPreservesTheNewView()
+    {
+        using var server = Connect("CLI", false);
+        var first = Call(server, 2, "open_filekite_sidebar", new { module = "staging" });
+        await window.Next();
+        window.BeforeOpen = window.Dispose;
+
+        var second = Call(server, 3, "open_filekite_sidebar", new { module = "staging" });
+        var replacement = await window.Next();
+        Assert.Equal("closed", Data(await first).GetProperty("status").GetString());
+        Assert.False(server.WaitForCloseAsync().IsCompleted);
+        await window.Submit(replacement);
+        Assert.Equal("Review these files", Data(await second).GetProperty("command").GetString());
+    }
+
+    [Fact]
     public async Task RepeatedSubmissionsReportTheConsumedReplyAndRecoverTheirOwnReceipt()
     {
         using var server = Connect("test CLI", false);
@@ -217,6 +271,19 @@ public sealed class WorkbenchSessionTests : IDisposable
         Assert.False(pending.IsCompleted);
         Assert.Null(await server.DispatchAsync(Cancel(12)));
         Assert.Equal(-32800, (await pending).GetProperty("error").GetProperty("code").GetInt32());
+    }
+
+    [Fact]
+    public async Task ClosingWindowCanReportCloseWhileStartupFailureChecksHost()
+    {
+        ClosingDuringStartup fake = null!;
+        using var session = new WindowSession("test", new ToolService(WorkbenchProfile.Resolve(profile)),
+            (_, _, closed) => fake = new(closed));
+        var open = session.OpenAsync(_ => Task.FromResult<object>(new { }), null, CancellationToken.None);
+
+        Assert.True(await Task.Run(fake.ReportClose));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => open);
+        await session.WaitForCloseAsync().WaitAsync(TimeSpan.FromSeconds(2));
     }
 
     public void Dispose()

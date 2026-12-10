@@ -55,6 +55,8 @@ public sealed partial class SpaceAnalysisView
         Add(entry.IsDirectory ? T("在此目录查重", "Find duplicates here") : T("查找相同副本", "Find duplicate copies"), "\uE721",
             () => App.ShowDuplicates(entry.IsDirectory ? snapshot.PathOf(id) : null, entry.IsDirectory ? null : snapshot.PathOf(id)),
             selected.Length == 1 && !entry.IsCloud && !entry.IsSkipped);
+        if (selected.Length == 1 && entry.IsDirectory && id != 0 && !entry.IsCloud && !entry.IsSkipped && !entry.Stamp.IsReparsePoint)
+            Add(T("无损搬家到其他盘…", "Migrate folder losslessly…"), "\uE8DE", () => _ = OpenMigrationWizardAsync(snapshot.PathOf(id)));
         if (model.View == SpaceView.LargeFiles && !entry.IsDirectory)
             Add(T("在目录内容中显示", "Show in folder contents"), "\uE8B7", () => model.Browse(entry.Parent, id), selected.Length == 1);
         menu.Items.Add(new MenuFlyoutSeparator());
@@ -176,39 +178,45 @@ public sealed partial class SpaceAnalysisView
         }
     }
 
-    private StackPanel ReviewPanel() => new() { Spacing = 10, MinWidth = Math.Clamp(XamlRoot.Size.Width - 96, 0, 440) };
-
     private async void Review_Click(object sender, RoutedEventArgs e)
     {
-        if (model.IsBusy || shownSnapshot is not { } snapshot || model.Pending.Count == 0 || showingDialog) return;
+        if (model.IsBusy || shownSnapshot is not { } snapshot || model.Pending.Count == 0 || showingDialog || XamlRoot is null) return;
         var list = ReviewList(selectable: true);
-        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var note = Caption(T(
-            "移入回收站后可通过 Windows 还原。系统可用空间通常要等清空回收站后才会增加。",
-            "Items moved to the Recycle Bin can be restored in Windows. Free disk space usually increases after emptying the Recycle Bin."));
-        var remove = new Button { Content = T("移出选中项", "Remove selected"), IsEnabled = false };
-        var panel = ReviewPanel();
-        panel.Children.Add(summary);
-        panel.Children.Add(list);
-        panel.Children.Add(remove);
-        panel.Children.Add(note);
-        var dialog = FileCollectionDialogs.Dialog(this, T("核对待处理清单", "Review pending list"), panel, T("移入回收站", "Move to Recycle Bin"));
-        dialog.DefaultButton = ContentDialogButton.Close;
-        dialog.CloseButtonText = T("返回分析", "Back to analysis");
+        var listCard = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceCardBrush"),
+            BorderBrush = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceBorderBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(4),
+            Child = list
+        };
+        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, Foreground = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceSecondaryBrush") };
+        var remove = new Button
+        {
+            Content = T("移出选中项", "Remove selected"),
+            Style = (Style)Application.Current.Resources["WorkspaceToolbarButtonStyle"],
+            IsEnabled = false
+        };
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(summary);
+        body.Children.Add(listCard);
+        body.Children.Add(remove);
 
+        Button? primaryButton = null;
         void Refresh()
         {
             var items = model.Pending;
             var bytes = items.Sum(id => snapshot.Entries[id].CountedBytes);
             summary.Text = T(
-                $"将处理 {items.Count:N0} 项 · 本次统计中归入这些位置的占用 {SpaceLabels.Size(bytes)}",
-                $"{items.Count:N0} item{(items.Count == 1 ? "" : "s")} pending · {SpaceLabels.Size(bytes)} counted here");
+                $"将处理 {items.Count:N0} 项 · 预计释放 {SpaceLabels.Size(bytes)}",
+                $"{items.Count:N0} item{(items.Count == 1 ? "" : "s")} pending · Est. free {SpaceLabels.Size(bytes)}");
             list.ItemsSource = items.Select(id => new SpaceReviewRow(id, snapshot.PathOf(id),
                 Controls.WorkspaceLocalization.Translate(SpaceKinds.Label(SpaceKinds.Of(snapshot.Entries[id])))
                 + T(" · 移入回收站", " · Move to Recycle Bin")
                 + (snapshot.Entries[id].IsShared ? T(" · 含共享数据", " · Shared data") : ""),
                 SpaceLabels.Allocated(snapshot.Entries[id]))).ToArray();
-            dialog.IsPrimaryButtonEnabled = items.Count > 0;
+            if (primaryButton is not null) primaryButton.IsEnabled = items.Count > 0;
         }
 
         list.SelectionChanged += (_, _) => remove.IsEnabled = list.SelectedItems.Count > 0;
@@ -218,19 +226,48 @@ public sealed partial class SpaceAnalysisView
             Refresh();
         };
         Refresh();
-        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || !ReferenceEquals(snapshot, model.Snapshot)) return;
+
+        var initialCount = model.Pending.Count;
+        var initialBytes = model.Pending.Sum(id => snapshot.Entries[id].CountedBytes);
+        showingDialog = true;
+        bool confirmed;
+        try
+        {
+            confirmed = await Controls.BentoDialog.ConfirmCustomAsync(
+                this,
+                title: T("核对待处理清单", "Review pending list"),
+                subtitle: T("确认无误后将所列项目移入系统回收站。", "Review items below before moving them to the Recycle Bin."),
+                customBody: body,
+                primaryText: T("移入回收站", "Move to Recycle Bin"),
+                glyph: "\uE74D",
+                danger: false,
+                badges:
+                [
+                    new Controls.BentoDialogBadge(T($"待处理 {initialCount:N0} 项", $"{initialCount:N0} pending")),
+                    new Controls.BentoDialogBadge(T($"预计释放 {SpaceLabels.Size(initialBytes)}", $"Est. free {SpaceLabels.Size(initialBytes)}"), Controls.BentoBadgeTone.Success)
+                ],
+                footnote: T("移入回收站后可通过 Windows 还原。系统可用空间通常要等清空回收站后才会增加。",
+                    "Items moved to the Recycle Bin can be restored in Windows. Free disk space usually increases after emptying the Recycle Bin."),
+                cancelText: T("返回分析", "Back to analysis"),
+                configurePrimary: btn => { primaryButton = btn; btn.IsEnabled = model.Pending.Count > 0; },
+                automationId: "SpaceReviewDialog");
+        }
+        finally { showingDialog = false; }
+        if (!confirmed || !ReferenceEquals(snapshot, model.Snapshot)) return;
         await model.RecycleAsync();
     }
 
     private async void Result_Click(object sender, RoutedEventArgs e)
     {
-        if (model.RecycleReport is not { } report || showingDialog) return;
-        var panel = ReviewPanel();
-        panel.Children.Add(new TextBlock { Text = ReportSummary(report), TextWrapping = TextWrapping.Wrap });
-        if (report.FreeBefore is { } before && report.FreeAfter is { } after)
-            panel.Children.Add(Caption(T(
-                $"操作前可用 {SpaceLabels.Size(before)} · 操作后可用 {SpaceLabels.Size(after)}",
-                $"Free before: {SpaceLabels.Size(before)} · Free after: {SpaceLabels.Size(after)}")));
+        if (model.RecycleReport is not { } report || showingDialog || XamlRoot is null) return;
+        var moved = report.Items.Count(item => item.Status == SpaceRecycleStatus.Recycled);
+        var failed = report.Items.Count(item => item.Status == SpaceRecycleStatus.Failed);
+        var badges = new List<Controls.BentoDialogBadge>
+        {
+            new(T($"已移出 {moved:N0} 项", $"Moved {moved:N0}"), Controls.BentoBadgeTone.Success)
+        };
+        if (failed > 0)
+            badges.Add(new(T($"失败 {failed:N0} 项", $"Failed {failed:N0}"), Controls.BentoBadgeTone.Danger));
         var list = ReviewList();
         list.ItemsSource = report.Items.Select((item, i) => new SpaceReviewRow(i, item.Path,
             item.Status switch
@@ -239,30 +276,70 @@ public sealed partial class SpaceAnalysisView
                 SpaceRecycleStatus.Cancelled => T("已取消", "Cancelled"),
                 _ => T("未移入回收站 · ", "Not moved · ") + item.Message
             }, "")).ToArray();
-        panel.Children.Add(list);
-        await ShowDialogAsync(InfoDialog(T("处理结果", "Cleanup result"), panel));
+        var listCard = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceCardBrush"),
+            BorderBrush = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceBorderBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(4),
+            Child = list
+        };
+        string? footnote = report.FreeBefore is { } before && report.FreeAfter is { } after
+            ? T($"操作前可用 {SpaceLabels.Size(before)} · 操作后可用 {SpaceLabels.Size(after)}",
+                $"Free before: {SpaceLabels.Size(before)} · Free after: {SpaceLabels.Size(after)}")
+            : null;
+        showingDialog = true;
+        try
+        {
+            await Controls.BentoDialog.ShowDetailsAsync(
+                this,
+                title: T("处理结果", "Cleanup result"),
+                subtitle: ReportSummary(report),
+                entries: null,
+                glyph: failed > 0 ? "\uE7BA" : "\uE73E",
+                customBody: listCard,
+                badges: badges,
+                footnote: footnote);
+        }
+        finally { showingDialog = false; }
     }
 
     private async void Issues_Click(object sender, RoutedEventArgs e)
     {
-        if (shownSnapshot is not { } snapshot || showingDialog) return;
-        var panel = ReviewPanel();
-        panel.Children.Add(new TextBlock
-        {
-            Text = string.Join(" · ", snapshot.IssueCounts.Select(pair =>
-                pair.Key == SpaceIssueKind.Cancelled ? SpaceLabels.IssueKind(pair.Key) : $"{SpaceLabels.IssueKind(pair.Key)} {pair.Value:N0}")),
-            TextWrapping = TextWrapping.Wrap
-        });
+        if (shownSnapshot is not { } snapshot || showingDialog || XamlRoot is null) return;
+        var summaryText = string.Join(" · ", snapshot.IssueCounts.Select(pair =>
+            pair.Key == SpaceIssueKind.Cancelled ? SpaceLabels.IssueKind(pair.Key) : $"{SpaceLabels.IssueKind(pair.Key)} {pair.Value:N0}"));
         var list = ReviewList();
         list.ItemsSource = snapshot.Issues.Select((issue, i) => new SpaceReviewRow(i, issue.Path, issue.Message, "")).ToArray();
-        panel.Children.Add(list);
+        var listCard = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceCardBrush"),
+            BorderBrush = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceBorderBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(4),
+            Child = list
+        };
+        var notes = new List<string>();
         if (snapshot.IssueCounts.Values.Sum() > snapshot.Issues.Count)
-            panel.Children.Add(Caption(T($"显示前 {snapshot.Issues.Count:N0} 条记录。", $"Showing first {snapshot.Issues.Count:N0} entries.")));
+            notes.Add(T($"显示前 {snapshot.Issues.Count:N0} 条记录。", $"Showing first {snapshot.Issues.Count:N0} entries."));
         if (snapshot.IsWholeVolume)
-            panel.Children.Add(Caption(T(
-                "未归类空间可能包含系统元数据、无法访问的位置和扫描期间的变化。",
-                "Unattributed space may include system metadata, inaccessible paths, and changes during the scan.")));
-        await ShowDialogAsync(InfoDialog(T("扫描详情", "Scan details"), panel));
+            notes.Add(T("未归类空间可能包含系统元数据、无法访问的位置和扫描期间的变化。",
+                "Unattributed space may include system metadata, inaccessible paths, and changes during the scan."));
+        showingDialog = true;
+        try
+        {
+            await Controls.BentoDialog.ShowDetailsAsync(
+                this,
+                title: T("扫描详情", "Scan details"),
+                subtitle: summaryText,
+                entries: null,
+                glyph: "\uE946",
+                customBody: listCard,
+                footnote: notes.Count > 0 ? string.Join(" ", notes) : null);
+        }
+        finally { showingDialog = false; }
     }
 
     private static string ReportSummary(SpaceRecycleReport report)
@@ -290,31 +367,4 @@ public sealed partial class SpaceAnalysisView
         ItemContainerStyle = (Style)Application.Current.Resources["WorkspaceListItemStyle"],
         ItemTemplate = (DataTemplate)Resources["SpaceReviewItemTemplate"]
     };
-
-    private static TextBlock Caption(string text) => new()
-    {
-        Text = text,
-        TextWrapping = TextWrapping.Wrap,
-        Style = (Style)Application.Current.Resources["WorkspaceCaptionStyle"]
-    };
-
-    private ContentDialog InfoDialog(string title, object content) => new()
-    {
-        Title = title, Content = content, CloseButtonText = T("关闭", "Close"), XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
-        DefaultButton = ContentDialogButton.Close
-    };
-
-    private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
-    {
-        if (showingDialog || XamlRoot is null) return ContentDialogResult.None;
-        Controls.DialogDismiss.Attach(dialog);
-        showingDialog = true;
-        try { return await dialog.ShowAsync(); }
-        catch (Exception error)
-        {
-            model.ShowMessage(T("无法打开此窗口。", "Unable to open this dialog. ") + error.Message);
-            return ContentDialogResult.None;
-        }
-        finally { showingDialog = false; }
-    }
 }

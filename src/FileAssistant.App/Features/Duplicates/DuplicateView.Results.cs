@@ -499,11 +499,26 @@ public sealed partial class DuplicateView
             editingRule = true;
             try
             {
-                var input = new TextBox { AcceptsReturn = true, Text = string.Join(Environment.NewLine, priorityDirs), PlaceholderText = T("每行一个绝对目录路径", "One absolute folder path per line") };
-                var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme, Title = T("优先保留这些目录", "Priority folders to keep"), Content = input, PrimaryButtonText = T("应用", "Apply"), CloseButtonText = T("取消", "Cancel") };
-                var result = await dialog.ShowAsync();
+                var input = new TextBox
+                {
+                    AcceptsReturn = true,
+                    MinHeight = 110,
+                    CornerRadius = new CornerRadius(8),
+                    FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
+                    FontSize = 12,
+                    Text = string.Join(Environment.NewLine, priorityDirs),
+                    PlaceholderText = T("每行一个绝对目录路径", "One absolute folder path per line")
+                };
+                var confirmed = await Controls.BentoDialog.ConfirmCustomAsync(
+                    this,
+                    title: T("优先保留这些目录", "Priority folders to keep"),
+                    subtitle: T("命中以下目录的文件将优先保留为原件（每行一个绝对路径）。", "Files inside these folders are preferred as originals (one absolute path per line)."),
+                    customBody: input,
+                    primaryText: T("应用", "Apply"),
+                    glyph: "\uE8B7",
+                    automationId: "DuplicatePriorityFoldersDialog");
                 var dirs = input.Text.Split(['\n', '\r'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-                if (result != ContentDialogResult.Primary || dirs.Length == 0 || dirs.Any(p => !Path.IsPathFullyQualified(p)))
+                if (!confirmed || dirs.Length == 0 || dirs.Any(p => !Path.IsPathFullyQualified(p)))
                     KeepRule.SelectedValue = 0;
                 else
                     priorityDirs = dirs;
@@ -616,13 +631,32 @@ public sealed partial class DuplicateView
     {
         var token = visuals.Token;
         await Task.Delay(50, token);
-        if (thumbnails.TryGetValue(path, out var cached)) return cached;
+        if (thumbnails.TryGetValue(path, out var cached))
+        {
+            thumbnailLru.Remove(cached.Node);
+            thumbnailLru.AddLast(cached.Node);
+            return cached.Art;
+        }
         var art = await DuplicateArtwork.LoadAsync(path, edge, false, token);
         token.ThrowIfCancellationRequested();
         if (art.Bitmap is not null)
         {
-            if (thumbnails.Count >= 24) thumbnails.Remove(thumbnails.Keys.First());
-            thumbnails[path] = art;
+            if (thumbnails.TryGetValue(path, out var existing))
+            {
+                thumbnailLru.Remove(existing.Node);
+                thumbnailLru.AddLast(existing.Node);
+                thumbnails[path] = (art, existing.Node);
+            }
+            else
+            {
+                while (thumbnails.Count >= ThumbnailCacheCapacity && thumbnailLru.First is { } oldest)
+                {
+                    thumbnailLru.RemoveFirst();
+                    thumbnails.Remove(oldest.Value);
+                }
+                var node = thumbnailLru.AddLast(path);
+                thumbnails[path] = (art, node);
+            }
         }
         return art;
     }

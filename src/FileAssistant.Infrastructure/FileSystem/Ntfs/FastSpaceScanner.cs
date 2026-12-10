@@ -1,9 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
-using System.Runtime.InteropServices;
 using FileAssistant.Core.Features.SpaceAnalysis;
-using Microsoft.Win32.SafeHandles;
+using FileAssistant.Infrastructure.Processes;
 
 namespace FileAssistant.Infrastructure.FileSystem.Ntfs;
 
@@ -98,16 +97,14 @@ public sealed class FastSpaceScanner(string helperPath, string? excludedDirector
         {
             token.ThrowIfCancellationRequested();
             using var child = Process.Start(start) ?? throw new IOException("无法启动快速扫描程序。");
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(30));
-            var connected = pipe.WaitForConnectionAsync(timeout.Token);
-            var exited = child.WaitForExitAsync(timeout.Token);
-            var completed = Task.WhenAny(connected, exited).GetAwaiter().GetResult();
-            if (completed == exited && !connected.IsCompletedSuccessfully) throw new IOException("快速扫描程序提前退出。");
-            try { connected.GetAwaiter().GetResult(); }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException("快速扫描程序连接超时。"); }
-            if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var pid) || pid != child.Id)
-                throw new IOException("快速扫描进程身份校验失败。");
+            VerifiedChildPipe.WaitForVerifiedServerConnectionAsync(
+                pipe,
+                child,
+                TimeSpan.FromSeconds(30),
+                "快速扫描程序提前退出。",
+                "快速扫描程序连接超时。",
+                "快速扫描进程身份校验失败。",
+                token).GetAwaiter().GetResult();
             using var reader = new BinaryReader(new BufferedStream(pipe, 65536));
             while (true)
             {
@@ -132,7 +129,4 @@ public sealed class FastSpaceScanner(string helperPath, string? excludedDirector
         }
         catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
     }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint pid);
 }

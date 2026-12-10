@@ -32,7 +32,6 @@
     <ProjectReference Include="../FileAssistant.Indexing/FileAssistant.Indexing.csproj" />
     <ProjectReference Include="../FileAssistant.Indexing.Windows/FileAssistant.Indexing.Windows.csproj" />
     <ProjectReference Include="../FileAssistant.Infrastructure/FileAssistant.Infrastructure.csproj" />
-    <ProjectReference Include="../FileAssistant.BcuCore/FileAssistant.BcuCore.csproj" />
     <EmbeddedResource Include="../../packaging/antigravity-plugin/ui/explorer.html" LogicalName="FileKite.explorer.html" />
     <InternalsVisibleTo Include="FileAssistant.McpServer.Tests" />
   </ItemGroup>

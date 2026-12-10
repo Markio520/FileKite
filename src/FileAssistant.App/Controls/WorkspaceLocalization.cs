@@ -19,6 +19,7 @@ public sealed partial class WorkspaceLocalization : DependencyObject
     private static InterfaceLanguage? lastLanguage;
     private static string? lastCulture;
     private static readonly WordConverter Converter = new();
+    private static readonly PropertyPath RevisionPath = new(nameof(Revision));
     internal static event EventHandler? LanguageChanged;
 
     public static void Refresh()
@@ -97,7 +98,7 @@ public sealed partial class WorkspaceLocalization : DependencyObject
             source ??= new();
             BindingOperations.SetBinding(d, property, new Binding
             {
-                Mode = BindingMode.OneWay, Source = source, Path = new PropertyPath(nameof(Revision)),
+                Mode = BindingMode.OneWay, Source = source, Path = RevisionPath,
                 Converter = Converter, ConverterParameter = args.NewValue as string ?? ""
             });
         }));

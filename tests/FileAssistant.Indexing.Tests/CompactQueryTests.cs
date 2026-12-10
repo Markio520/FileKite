@@ -28,21 +28,22 @@ public sealed class CompactQueryTests : IDisposable
         Add(-1, root, FileAttributes.Directory);
         foreach (var name in new[] { "A", "a", "隐藏", "node_modules", "alias.txt", "别处", "跨页" })
             Add(0, name, FileAttributes.Directory | (name == "隐藏" ? FileAttributes.Hidden : 0));
-        for (int i = 0; i < 96; i++)
-            Add(7, $"group-{i:D2}", FileAttributes.Directory);
+        const int groups = 600;
+        const int folders = groups + 8;
+        for (int i = 0; i < groups; i++)
+            Add(7, $"group-{i:D3}", FileAttributes.Directory);
         for (int i = 0; i < 2600; i++)
         {
             string suffix = (i % 13) switch { 0 => "重庆", 1 => "ASCII绿", 2 => "报价", 3 => "A📁ü", _ => "ordinal" };
-            Add(8 + i % 96, $"Common-Prefix-{i % 127:D3}-{suffix}-{i / 96:D2}.TxT",
+            Add(8 + i % groups, $"Common-Prefix-{i % 127:D3}-{suffix}-{i / groups:D2}.TxT",
                 i % 29 == 0 ? FileAttributes.Hidden : FileAttributes.Normal);
         }
-        for (int i = 1; i <= 103; i++) Add(i, "NODE.txt", FileAttributes.Normal);
+        for (int i = 1; i < folders; i++) Add(i, i % 2 == 0 ? "NODE.txt" : "Node.txt", FileAttributes.Normal);
         Add(1, ".TXT", FileAttributes.Normal);
         Add(3, "hidden-doc.txt", FileAttributes.Normal);
         Add(4, "excluded-doc.txt", FileAttributes.Normal);
         Add(5, "file.longextension", FileAttributes.Normal);
-
-        using var snapshot = new SpaceSnapshot(root, entries, entries.Count - 104, 104,
+        using var snapshot = new SpaceSnapshot(root, entries, entries.Count - folders, folders,
             null, new Dictionary<SpaceIssueKind, int>(), [], TimeSpan.Zero, false);
         var store = catalog.ForRoot(root);
         store.ReplaceLive(snapshot.Metadata, entries.Count, entries, default, null);

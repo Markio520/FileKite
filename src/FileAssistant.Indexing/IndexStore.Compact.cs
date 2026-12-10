@@ -14,6 +14,20 @@ public sealed partial class IndexStore
         return version != 0 && (version < SchemaVersion || VacuumDue(db, tx));
     }
 
+    public void TrimWriteAheadLog(CancellationToken token)
+    {
+        var wal = new FileInfo(path + "-wal");
+        if (!wal.Exists || wal.Length <= 32 * 1024 * 1024) return;
+        token.ThrowIfCancellationRequested();
+        using var db = Open(path, true);
+        using var stop = InterruptOnCancel(db, token);
+        using var command = db.CreateCommand();
+        command.CommandText = "PRAGMA busy_timeout=0";
+        command.ExecuteNonQuery();
+        // A space snapshot or another process may still pin the log. Try again on a later idle pass.
+        TryCheckpoint(command);
+    }
+
     /// <summary>Upgrades the existing snapshot without walking the filesystem or changing its generation.
     /// WAL readers retain a complete old snapshot while the new tables and indexes are built.</summary>
     public bool CompactStorage(CancellationToken token)
@@ -26,7 +40,7 @@ public sealed partial class IndexStore
         {
             token.ThrowIfCancellationRequested();
             using var maintenance = db.CreateCommand();
-            maintenance.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA cache_size=-4096;";
+            maintenance.CommandText = "PRAGMA journal_mode=WAL; PRAGMA cache_size=-16384;";
             maintenance.ExecuteNonQuery();
             using (var tx = db.BeginTransaction())
             {

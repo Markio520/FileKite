@@ -8,36 +8,36 @@
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="WheelStage" Color="#F5F4EE"/>
-                    <SolidColorBrush x:Key="WheelStageCard" Color="#FCFBF8"/>
+                    <StaticResource x:Key="WheelStage" ResourceKey="WorkspaceSubtleBrush"/>
+                    <StaticResource x:Key="WheelStageCard" ResourceKey="WorkspaceSurfaceBrush"/>
                     <SolidColorBrush x:Key="WheelDot" Color="#1322241E"/>
-                    <SolidColorBrush x:Key="WheelPanel" Color="#FFFFFF"/>
-                    <SolidColorBrush x:Key="WheelSoft" Color="#EFEEE8"/>
-                    <SolidColorBrush x:Key="WheelBorder" Color="#1C252620"/>
-                    <SolidColorBrush x:Key="WheelMuted" Color="#63665D"/>
+                    <StaticResource x:Key="WheelPanel" ResourceKey="WorkspaceCardBrush"/>
+                    <StaticResource x:Key="WheelSoft" ResourceKey="WorkspaceSubtleBrush"/>
+                    <StaticResource x:Key="WheelBorder" ResourceKey="WorkspaceBorderBrush"/>
+                    <StaticResource x:Key="WheelMuted" ResourceKey="WorkspaceSecondaryBrush"/>
                     <SolidColorBrush x:Key="WheelFaint" Color="#93968C"/>
-                    <SolidColorBrush x:Key="WheelAccent" Color="#292E25"/>
-                    <SolidColorBrush x:Key="WheelTint" Color="#14292E25"/>
+                    <StaticResource x:Key="WheelAccent" ResourceKey="WorkspaceAccentBrush"/>
+                    <StaticResource x:Key="WheelTint" ResourceKey="WorkspaceAccentSoftBrush"/>
                     <SolidColorBrush x:Key="WheelEmpty" Color="#EEFAF9F5"/>
                     <SolidColorBrush x:Key="WheelStroke" Color="#20252620"/>
                     <SolidColorBrush x:Key="WheelFill" Color="#FCFFFFFF"/>
-                    <SolidColorBrush x:Key="WheelHub" Color="#FFFFFF"/>
+                    <StaticResource x:Key="WheelHub" ResourceKey="WorkspaceCardBrush"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="WheelStage" Color="#15181F"/>
-                    <SolidColorBrush x:Key="WheelStageCard" Color="#1A1E27"/>
+                    <StaticResource x:Key="WheelStage" ResourceKey="WorkspaceSubtleBrush"/>
+                    <StaticResource x:Key="WheelStageCard" ResourceKey="WorkspaceSurfaceBrush"/>
                     <SolidColorBrush x:Key="WheelDot" Color="#12FFFFFF"/>
-                    <SolidColorBrush x:Key="WheelPanel" Color="#1F232C"/>
-                    <SolidColorBrush x:Key="WheelSoft" Color="#262B36"/>
-                    <SolidColorBrush x:Key="WheelBorder" Color="#1CFFFFFF"/>
-                    <SolidColorBrush x:Key="WheelMuted" Color="#9DA2B0"/>
+                    <StaticResource x:Key="WheelPanel" ResourceKey="WorkspaceCardBrush"/>
+                    <StaticResource x:Key="WheelSoft" ResourceKey="WorkspaceSubtleBrush"/>
+                    <StaticResource x:Key="WheelBorder" ResourceKey="WorkspaceBorderBrush"/>
+                    <StaticResource x:Key="WheelMuted" ResourceKey="WorkspaceSecondaryBrush"/>
                     <SolidColorBrush x:Key="WheelFaint" Color="#727887"/>
-                    <SolidColorBrush x:Key="WheelAccent" Color="#C24B44"/>
-                    <SolidColorBrush x:Key="WheelTint" Color="#2AC24B44"/>
+                    <StaticResource x:Key="WheelAccent" ResourceKey="WorkspaceAccentBrush"/>
+                    <StaticResource x:Key="WheelTint" ResourceKey="WorkspaceAccentSoftBrush"/>
                     <SolidColorBrush x:Key="WheelEmpty" Color="#D61E232E"/>
                     <SolidColorBrush x:Key="WheelStroke" Color="#24FFFFFF"/>
                     <SolidColorBrush x:Key="WheelFill" Color="#F5242935"/>
-                    <SolidColorBrush x:Key="WheelHub" Color="#1D212B"/>
+                    <StaticResource x:Key="WheelHub" ResourceKey="WorkspaceCardBrush"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="WheelStage" Color="{ThemeResource SystemColorWindowColor}"/>
@@ -192,7 +192,7 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="LibrarySearch" FontSize="12" MinHeight="28" Padding="8,3" TextChanged="Search_Changed"/>
+                            <TextBox x:Name="LibrarySearch" FontSize="12" MinHeight="28" Padding="9,3" CornerRadius="8" TextChanged="Search_Changed"/>
                             <Button x:Name="Batch" Grid.Column="1" Style="{StaticResource WheelButton}" Click="Batch_Click"/>
                         </Grid>
                         <Grid x:Name="Categories" Background="{ThemeResource WheelSoft}" CornerRadius="9" Padding="2">

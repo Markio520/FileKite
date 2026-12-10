@@ -1,8 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
-using System.Runtime.InteropServices;
 using FileAssistant.Core.Features.Cleanup;
-using Microsoft.Win32.SafeHandles;
+using FileAssistant.Infrastructure.Processes;
 
 namespace FileAssistant.Infrastructure.Cleanup;
 
@@ -29,9 +28,14 @@ public sealed class CleanupService(string helperPath) : ICleanupService
         try
         {
             using var child = Process.Start(start) ?? throw new IOException("无法启动清理组件。");
-            WaitForHandshakeAsync(pipe.WaitForConnectionAsync, child.WaitForExitAsync, TimeSpan.FromSeconds(30), token).GetAwaiter().GetResult();
-            if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var processId) || processId != child.Id)
-                throw new IOException("清理组件身份校验失败。");
+            VerifiedChildPipe.WaitForVerifiedServerConnectionAsync(
+                pipe,
+                child,
+                TimeSpan.FromSeconds(30),
+                "清理组件提前退出，请检查随软件提供的组件。",
+                "等待清理组件连接超时，请重试。",
+                "清理组件身份校验失败。",
+                token).GetAwaiter().GetResult();
             CleanupWire.Write(pipe, 0, request);
             // Keep the response channel alive after cancellation so partial deletions are reported.
             using var cancel = token.Register(() =>
@@ -88,7 +92,4 @@ public sealed class CleanupService(string helperPath) : ICleanupService
             catch (Exception) when (deadline.IsCancellationRequested) { }
         }
     }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint pid);
 }

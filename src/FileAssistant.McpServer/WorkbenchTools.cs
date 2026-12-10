@@ -111,8 +111,16 @@ internal sealed partial class WorkbenchTools(string profile)
             sizeBytes = entry.Error is not null ? null : entry.File.IsFolder ? FolderBytes(entry.File, locations, sizeBudget.Token) : entry.File.Size,
             modifiedUtc = entry.File.Modified, message = entry.Error
         }).ToArray();
-        var folders = items.Where(i => i.kind == "directory" && i.sizeBytes.HasValue).Select(i => i.path).ToArray();
-        var totalBytes = items.Where(i => !folders.Any(f => !PathsComparer.Equals(f, i.path) && IndexStore.Within(i.path, f))).Sum(i => i.sizeBytes ?? 0);
+        var folders = items.Where(i => i.kind == "directory" && i.sizeBytes.HasValue).Select(i => i.path).ToHashSet(PathsComparer);
+        var folderLookup = folders.GetAlternateLookup<ReadOnlySpan<char>>();
+        long totalBytes = 0;
+        foreach (var item in items)
+        {
+            if (item.sizeBytes is not long bytes) continue;
+            var parent = Path.GetDirectoryName(item.path.AsSpan());
+            while (!parent.IsEmpty && !folderLookup.Contains(parent)) parent = Path.GetDirectoryName(parent);
+            if (parent.IsEmpty) totalBytes = checked(totalBytes + bytes);
+        }
         return new { items, count = items.Length, totalBytes, unknownSizes = items.Count(i => i.sizeBytes is null) };
     }
 
@@ -122,11 +130,8 @@ internal sealed partial class WorkbenchTools(string profile)
         try
         {
             var info = locations.Where(i => i.HasFullSnapshot && IndexStore.Within(folder.FullPath, i.Root)).MaxBy(i => i.Root.Length);
-            if (info is not null)
-            {
-                using var snapshot = indexes.ForRoot(info.Root).OpenSpace(info.Root, token);
-                if (snapshot.Find(folder.FullPath) is { } id && !snapshot.Entries[id].IsPartial) return snapshot.Entries[id].LogicalBytes;
-            }
+            if (info is not null && indexes.ForRoot(info.Root).ReadDirectoryLogicalBytes(info, folder.FullPath, token) is { } indexed)
+                return indexed;
             using var live = new SpaceScanner().Scan(folder.FullPath, null, token);
             return live.IsPartial ? null : live.Entries[0].LogicalBytes;
         }

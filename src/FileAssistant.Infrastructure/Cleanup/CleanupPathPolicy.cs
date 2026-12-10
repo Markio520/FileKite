@@ -1,23 +1,14 @@
 using System.ComponentModel;
+using FileAssistant.Core.Paths;
 using FileAssistant.Infrastructure.FileSystem;
 
 namespace FileAssistant.Infrastructure.Cleanup;
 
 internal static class CleanupPathPolicy
 {
-    public static string Normalize(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
-            path.Length < 3 || path[1] != ':' || path[2] is not ('\\' or '/') || path[2..].Contains(':'))
-            throw new IOException("请选择本地磁盘上的完整文件或文件夹路径。");
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        if (full.Split(Path.DirectorySeparatorChar).Any(name => name.EndsWith(' ') || name.EndsWith('.')))
-            throw new IOException("路径带有不明确的尾部空格或句点，无法安全处理。");
-        return full;
-    }
+    public static string Normalize(string path) => WindowsPathSyntax.NormalizeLocal(path);
 
-    public static bool Within(string path, string parent) => path.Equals(parent, StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith(Path.TrimEndingDirectorySeparator(parent) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    public static bool Within(string path, string parent) => WindowsPathSyntax.IsSameOrUnder(path, parent);
 
     public static string Check(string path, bool allowMissingAncestors = false)
     {
@@ -28,8 +19,12 @@ internal static class CleanupPathPolicy
             throw new IOException("不能清理整个磁盘或此类型的位置。");
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         var app = FileAssistant.Core.BundledLayout.AppDirectory;
-        if (Within(full, windows) || Within(full, app) || Within(app, full))
+        var profile = FileAssistant.Core.AppProfile.Directory;
+        if (Within(full, windows) || Within(full, app) || Within(app, full) ||
+            (!string.IsNullOrWhiteSpace(profile) && (Within(full, profile) || Within(profile, full))))
             throw new IOException("此目标属于系统或当前应用，不能清理。");
+        if (SystemPathCatalog.IsCriticalBootRootChild(full, root))
+            throw new IOException("此目标属于系统启动或核心保护位置，不能清理。");
         var special = new[] { Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.ProgramFiles,
             Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData,
             Environment.SpecialFolder.CommonProgramFiles, Environment.SpecialFolder.CommonProgramFilesX86,
@@ -38,8 +33,7 @@ internal static class CleanupPathPolicy
         if (special.Select(Environment.GetFolderPath).Where(value => value.Length > 0)
             .Any(value => Within(value, full)))
             throw new IOException("不能清理整个系统、用户资料或共享数据目录。");
-        if (full.Split(Path.DirectorySeparatorChar).Any(name => name.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase) ||
-            name.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase) || name.Equals("WindowsApps", StringComparison.OrdinalIgnoreCase)))
+        if (SystemPathCatalog.ContainsManagedSegment(full, SystemPathCatalog.VolumeManagedSegmentNames))
             throw new IOException("此目录由 Windows 管理，不能直接清理。");
         CheckAncestors(full, allowMissingAncestors);
         return full;

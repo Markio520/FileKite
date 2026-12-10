@@ -8,6 +8,10 @@ public sealed class FileCollection
 {
     private readonly List<CollectionFolder> folders = [];
     private readonly List<CollectionEntry> entries = [];
+    private static readonly EqualityComparer<(Guid Folder, string Path)> MembershipComparer =
+        EqualityComparer<(Guid Folder, string Path)>.Create(
+            static (left, right) => left.Folder == right.Folder && StringComparer.OrdinalIgnoreCase.Equals(left.Path, right.Path),
+            static key => HashCode.Combine(key.Folder, StringComparer.OrdinalIgnoreCase.GetHashCode(key.Path)));
     public IReadOnlyList<CollectionFolder> Folders => folders;
     public IReadOnlyList<CollectionEntry> Entries => entries;
     public bool HasFolder(Guid id) => id == Guid.Empty || folders.Any(folder => folder.Id == id);
@@ -17,15 +21,52 @@ public sealed class FileCollection
         IReadOnlyList<string> removed, string? removalReason = null)
     {
         var deleted = removed.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var mapped = snapshot.Entries.Select(entry =>
+        var map = NamingRulesEngine.CreatePathMapper(changes);
+        CollectionEntry[]? mapped = null;
+        Dictionary<(Guid Folder, string Path), (int Index, bool Moved)>? destinations = null;
+        for (int i = 0; i < snapshot.Entries.Count; i++)
         {
-            var path = NamingRulesEngine.MapPath(entry.File.FullPath, changes);
+            var entry = snapshot.Entries[i];
+            var path = map(entry.File.FullPath);
+            bool changed = path != entry.File.FullPath;
             var error = IsRemoved(path, deleted) ? removalReason ?? "本次创建已撤销，文件不存在。"
-                : path != entry.File.FullPath ? null : entry.Error;
-            return (Changed: path != entry.File.FullPath, Entry: entry with { File = entry.File with { FullPath = path }, Error = error });
-        });
-        return snapshot with { Entries = mapped.GroupBy(x => (x.Entry.FolderId, Path: x.Entry.File.FullPath.ToUpperInvariant()))
-            .Select(group => group.OrderByDescending(x => x.Changed).ThenBy(x => x.Entry.Error is not null).First().Entry).ToArray() };
+                : changed ? null : entry.Error;
+            if (!changed && error == entry.Error) continue;
+            var file = changed ? entry.File with { FullPath = path } : entry.File;
+            (mapped ??= snapshot.Entries.ToArray())[i] = entry with { File = file, Error = error };
+            if (changed)
+            {
+                destinations ??= new(MembershipComparer);
+                destinations.TryAdd((entry.FolderId, path), (-1, false));
+            }
+        }
+        if (mapped is null) return snapshot;
+        if (destinations is null) return snapshot with { Entries = mapped };
+
+        // Only a path touched by a move can gain a duplicate. Keep its first position and the preferred entry.
+        int count = 0;
+        for (int i = 0; i < mapped.Length; i++)
+        {
+            var entry = mapped[i];
+            var key = (entry.FolderId, entry.File.FullPath);
+            if (destinations.TryGetValue(key, out var prior))
+            {
+                bool moved = entry.File.FullPath != snapshot.Entries[i].File.FullPath;
+                if (prior.Index >= 0)
+                {
+                    if ((moved && !prior.Moved) || (moved == prior.Moved && entry.Error is null && mapped[prior.Index].Error is not null))
+                    {
+                        mapped[prior.Index] = entry;
+                        destinations[key] = (prior.Index, moved);
+                    }
+                    continue;
+                }
+                destinations[key] = (count, moved);
+            }
+            mapped[count++] = entry;
+        }
+        if (count < mapped.Length) Array.Resize(ref mapped, count);
+        return snapshot with { Entries = mapped };
     }
 
     public static bool IsRemoved(string path, IReadOnlySet<string> removed)

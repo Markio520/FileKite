@@ -7,12 +7,10 @@ namespace FileAssistant.App;
 public partial class App
 {
     private LauncherWindow? launcher;
-    private CancellationTokenSource? launcherTrimCts;
 
     private void ToggleLauncher()
     {
         if (launcher?.AppWindow.IsVisible == true) { launcher.HideSearch(); return; }
-        CancelLauncherTrim();
         CancelBackgroundTrim();
         if (launcher is null)
         {
@@ -23,25 +21,10 @@ public partial class App
         launcher.ShowSearch();
     }
 
-    private void CancelLauncherTrim()
-    {
-        launcherTrimCts?.Cancel();
-        launcherTrimCts?.Dispose();
-        launcherTrimCts = null;
-    }
-
     private void OnLauncherReleased()
     {
         launcher = null;
-        if (closing) return;
-        CancelLauncherTrim();
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        launcherTrimCts = cts;
-        _ = Bootstrap.MemoryReclaimer.TrimSettledAsync(
-            () => !closing && launcher is null,
-            cts.Token,
-            compactLoh: true,
-            450, 1500);
+        _ = ScheduleBackgroundTrimAsync(1800);
     }
 
     internal void ReleaseIdleLauncher()

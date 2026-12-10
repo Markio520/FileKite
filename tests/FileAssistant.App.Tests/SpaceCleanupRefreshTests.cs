@@ -194,4 +194,105 @@ public sealed class SpaceCleanupRefreshTests
         Assert.Equal(1, scanner.Calls);
         await model.StopAsync();
     }
+
+    private sealed class MemoryBaselineStore : ISpaceBaselineStore
+    {
+        private readonly List<SpaceBaselineSnapshot> saved = [];
+        public Action? BeforePinnedSave { get; init; }
+        private static SpaceBaselineSummary Summarize(SpaceBaselineSnapshot s) =>
+            new(s.Id, s.Root, s.CapturedAt, s.Label, s.Pinned, s.LogicalSize, s.ScanMethod, s.IsPartial, s.TotalBytes, s.Files, s.Folders);
+        public IReadOnlyList<SpaceBaselineSummary> List(string root) =>
+            saved.Where(s => string.Equals(s.Root, root, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(s => s.CapturedAt)
+                .Select(Summarize)
+                .ToArray();
+        public SpaceBaselineSnapshot? Load(string root, string id) =>
+            saved.FirstOrDefault(s => string.Equals(s.Root, root, StringComparison.OrdinalIgnoreCase) && s.Id == id);
+        public SpaceBaselineSummary Save(SpaceBaselineSnapshot snapshot, bool autoCapture)
+        {
+            if (snapshot.Pinned) BeforePinnedSave?.Invoke();
+            saved.Add(snapshot);
+            return Summarize(snapshot);
+        }
+        public bool Delete(string root, string id) => saved.RemoveAll(s => s.Id == id) > 0;
+    }
+
+    [Fact]
+    public async Task EndingAnalysisWaitsForPendingPinnedSaveWithoutRestoringClearedState()
+    {
+        var root = @"D:\GrowthSaveFixture";
+        var scanner = new Scanner();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new MemoryBaselineStore
+        {
+            BeforePinnedSave = () =>
+            {
+                entered.SetResult();
+                release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            }
+        };
+        var model = new SpaceAnalysisViewModel(scanner, new Recycler(), new Interaction(), @"Q:\Other", baselines: store);
+        var scan = model.ScanAsync(root);
+        scanner.First.SetResult(Snapshot(root));
+        await scan;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (model.IsComputingGrowth) await Task.Delay(10, timeout.Token);
+
+        var saving = model.SavePinnedBaselineAsync("kept");
+        try
+        {
+            await entered.Task.WaitAsync(timeout.Token);
+            var ending = model.EndAnalysisAsync();
+            Assert.False(ending.IsCompleted);
+            release.SetResult();
+            await ending.WaitAsync(timeout.Token);
+        }
+        finally { release.TrySetResult(); }
+        await saving.WaitAsync(timeout.Token);
+        Assert.Null(model.Snapshot);
+        Assert.Empty(model.Baselines);
+        Assert.Contains(store.List(root), item => item.Pinned && item.Label == "kept");
+    }
+
+    [Fact]
+    public async Task ChangingSizeMetricClearsGrowthCacheAndRecomputesGrowthReport()
+    {
+        var root = @"D:\GrowthMetricFixture";
+        var settings = new AppSettings { LogicalSpaceSize = false };
+        var store = new MemoryBaselineStore();
+        // Seed an earlier baseline so comparison produces a GrowthReport immediately.
+        store.Save(new SpaceBaselineSnapshot("base-1", root, DateTimeOffset.Now.AddHours(-1), "基线", true, false, "Test", false, 1000, 1, 2,
+            [new("sub", 1000)], 0), autoCapture: false);
+
+        var scanner = new Scanner();
+        var model = new SpaceAnalysisViewModel(scanner, new Recycler(), new Interaction(), @"Q:\Other", () => settings, store);
+        var scan = model.ScanAsync(root);
+        var dirStamp = new SpaceStamp(new(1, 2, 0), 1, 1, FileAttributes.Directory, 1);
+        var fileStamp = new SpaceStamp(new(1, 3, 0), 1, 1, FileAttributes.Normal, 1);
+        const long logicalBytes = 2_000_000;
+        const long allocatedBytes = 8_000_000;
+        scanner.First.SetResult(new(root, [
+            Snapshot(root).Entries[0] with { LogicalBytes = logicalBytes, AllocatedBytes = allocatedBytes, CountedBytes = allocatedBytes },
+            new("sub", 0, dirStamp, logicalBytes, allocatedBytes, allocatedBytes),
+            new("big.dat", 1, fileStamp, logicalBytes, allocatedBytes, allocatedBytes)
+        ], 1, 2, null, new Dictionary<SpaceIssueKind, int>(), [], TimeSpan.Zero, false));
+        await scan;
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (model.IsQuerying || model.IsComputingGrowth) await Task.Delay(10, timeout.Token);
+
+        model.Show(SpaceView.Growth);
+        while (model.IsQuerying || model.IsComputingGrowth) await Task.Delay(10, timeout.Token);
+        Assert.NotNull(model.GrowthReport);
+        Assert.Equal(allocatedBytes, model.GrowthReport!.CurrentTotalBytes);
+
+        // Switch to logical size: GrowthReport must clear cached snapshot and recompute with logical bytes.
+        settings = settings with { LogicalSpaceSize = true };
+        model.ApplyPreferences();
+        while (model.IsQuerying || model.IsComputingGrowth) await Task.Delay(10, timeout.Token);
+        Assert.NotNull(model.GrowthReport);
+        Assert.Equal(logicalBytes, model.GrowthReport!.CurrentTotalBytes);
+        await model.StopAsync();
+    }
 }

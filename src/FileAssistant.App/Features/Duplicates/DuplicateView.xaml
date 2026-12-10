@@ -281,6 +281,9 @@
 
                                 <!-- State 3: Mode 3 Visual Gallery Grid -->
                                 <GridView x:Name="GalleryStage" Visibility="Collapsed" Padding="14,12,4,12" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" ItemContainerStyle="{StaticResource DupGalleryItemStyle}" SelectionChanged="Groups_SelectionChanged" ContextRequested="GroupContextRequested" DoubleTapped="ResultList_DoubleTapped">
+                                    <GridView.ItemsPanel>
+                                        <ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" CacheLength="1.0" /></ItemsPanelTemplate>
+                                    </GridView.ItemsPanel>
                                     <GridView.ItemTemplate>
                                         <DataTemplate x:DataType="d:DuplicateGroupRow">
                                             <Border Width="184" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="10">

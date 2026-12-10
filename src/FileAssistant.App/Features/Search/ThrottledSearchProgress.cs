@@ -15,7 +15,8 @@ public sealed class ThrottledSearchProgress(IProgress<SearchProgress> target, Ti
         lock (gate)
         {
             var now = clock.GetTimestamp();
-            if (last is { } previous && lastMessage == value.Message && clock.GetElapsedTime(previous, now) < TimeSpan.FromMilliseconds(100)) return;
+            if (value.ContentPreview is null && last is { } previous && lastMessage == value.Message &&
+                clock.GetElapsedTime(previous, now) < TimeSpan.FromMilliseconds(100)) return;
             last = now;
             lastMessage = value.Message;
             target.Report(value);

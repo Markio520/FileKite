@@ -123,10 +123,7 @@ internal sealed class NtfsRecord
                 // without a sparse attribute flag. Count only mapped clusters in this extent.
                 try
                 {
-                    long mapped = 0;
-                    foreach (var run in Runs(a))
-                        if (run.Lcn >= 0) mapped = checked(mapped + run.Count * clusterSize);
-                    result.OtherAllocation = checked(result.OtherAllocation + mapped);
+                    result.OtherAllocation = checked(result.OtherAllocation + SumMappedBytes(a, clusterSize));
                 }
                 catch (Exception error) when (error is IOException or OverflowException)
                 {
@@ -177,6 +174,34 @@ internal sealed class NtfsRecord
         var offset = U16(a, 20); var length = checked((int)U32(a, 16));
         if (offset < 24 || offset > a.Length || length > a.Length - offset) throw new IOException("MFT 常驻属性越界。");
         return a.Slice(offset, length);
+    }
+
+    public static long SumMappedBytes(ReadOnlySpan<byte> a, int clusterSize)
+    {
+        long mapped = 0;
+        long vcn = I64(a, 16), lcn = 0;
+        int p = U16(a, 32);
+        if (p < 64 || p >= a.Length || vcn < 0) throw new IOException("MFT 数据段偏移无效。");
+        while (p < a.Length)
+        {
+            var header = a[p++];
+            if (header == 0)
+            {
+                if (vcn != checked(I64(a, 24) + 1)) throw new IOException("MFT 数据段覆盖不完整。");
+                return mapped;
+            }
+            int size = header & 15, delta = header >> 4;
+            if (size is < 1 or > 8 || delta > 8 || p + size + delta > a.Length) throw new IOException("MFT 数据段编码无效。");
+            long count = 0;
+            for (var i = 0; i < size; i++) count |= (long)a[p++] << (i * 8);
+            long change = delta > 0 && (a[p + delta - 1] & 128) != 0 ? -1L : 0;
+            for (var i = delta - 1; i >= 0; i--) change = (change << 8) | a[p + i];
+            p += delta; lcn = checked(lcn + change);
+            if (count <= 0 || lcn < 0) throw new IOException("MFT 数据段范围无效。");
+            if (delta != 0) mapped = checked(mapped + count * clusterSize);
+            vcn = checked(vcn + count);
+        }
+        throw new IOException("MFT 数据段结束标记缺失。");
     }
 
     public static List<NtfsRun> Runs(ReadOnlySpan<byte> a)

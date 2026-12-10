@@ -40,9 +40,8 @@ public static class IndexStorageAllocation
                 !directory && metadata.Stamp.Links != 1) return false;
 
             // Validate the opened object as well as the preceding name checks in case an ancestor was replaced.
-            var resolved = new char[extended.Length + 1];
-            if (GetFinalPathNameByHandleW(handle, resolved, (uint)resolved.Length, 0) != extended.Length ||
-                !extended.AsSpan().Equals(resolved.AsSpan(0, extended.Length), StringComparison.OrdinalIgnoreCase)) return false;
+            var resolved = Win32FileOperations.ResolveLocalPath(handle);
+            if (resolved is null || !full.AsSpan().Equals(resolved.AsSpan(), StringComparison.OrdinalIgnoreCase)) return false;
             if (!directory)
             {
                 Span<byte> header = stackalloc byte[72];
@@ -62,9 +61,6 @@ public static class IndexStorageAllocation
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, nint security, uint disposition, uint flags, nint template);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, [Out] char[] buffer, uint length, uint flags);
 
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     private static extern bool DeviceIoControl(SafeFileHandle handle, uint code, in ushort input, uint inputSize,

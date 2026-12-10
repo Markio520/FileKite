@@ -1,13 +1,13 @@
 using System.Text.Json;
 using FileAssistant.Core.Features.FileCollections;
 using FileAssistant.Core.Features.Search;
+using FileAssistant.Core.Settings;
 
 namespace FileAssistant.Infrastructure.Persistence;
 
 public sealed class JsonFileCollectionStore(string path) : IFileCollectionStore
 {
     private readonly SemaphoreSlim gate = new(1, 1);
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, IgnoreReadOnlyProperties = true };
     public async Task<CollectionLoadResult> LoadAsync(CancellationToken token)
     {
         FileCollection collection;
@@ -73,9 +73,9 @@ public sealed class JsonFileCollectionStore(string path) : IFileCollectionStore
         if (first[0] is 0xff or 0xfe or 0x00)
         {
             using var reader = new StreamReader(input, detectEncodingFromByteOrderMarks: true);
-            return JsonSerializer.Deserialize<FileCollectionSnapshot>(await reader.ReadToEndAsync(token).ConfigureAwait(false), Options);
+            return JsonSerializer.Deserialize(await reader.ReadToEndAsync(token).ConfigureAwait(false), FileCollectionJsonContext.Default.FileCollectionSnapshot);
         }
-        return await JsonSerializer.DeserializeAsync<FileCollectionSnapshot>(input, Options, token).ConfigureAwait(false);
+        return await JsonSerializer.DeserializeAsync(input, FileCollectionJsonContext.Default.FileCollectionSnapshot, token).ConfigureAwait(false);
     }
 
     public async Task SaveAsync(FileCollectionSnapshot snapshot, CancellationToken token)
@@ -88,7 +88,7 @@ public sealed class JsonFileCollectionStore(string path) : IFileCollectionStore
         {
             Directory.CreateDirectory(directory);
             await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
-            { await JsonSerializer.SerializeAsync(output, snapshot, Options, token).ConfigureAwait(false); await output.FlushAsync(token).ConfigureAwait(false); }
+            { await JsonSerializer.SerializeAsync(output, snapshot, FileCollectionJsonContext.Default.FileCollectionSnapshot, token).ConfigureAwait(false); await output.FlushAsync(token).ConfigureAwait(false); }
             token.ThrowIfCancellationRequested();
             File.Move(temporary, path, overwrite: true);
         }

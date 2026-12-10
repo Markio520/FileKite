@@ -66,7 +66,8 @@ internal sealed partial class Probe
             expander.IsExpanded = true;
             await Settle(settings);
             CheckBox UnlockCheck() => Elements(expander).OfType<CheckBox>().Single(e => AutomationProperties.GetAutomationId(e) == "ExplorerUnlock");
-            Require(Elements(expander).OfType<CheckBox>().Count(i => i.IsChecked == true) == 9, "Defaults did not include nine verbs.");
+            Require(Elements(expander).OfType<CheckBox>().Count(i => i.IsChecked == true) == ExplorerMenuCatalog.Commands.Length,
+                "The default Explorer settings did not enable all available commands.");
             InvokeButton(UnlockCheck());
             await Until(() => !Preferences.Current.ExplorerItems.HasFlag(ExplorerMenuItems.Unlock), "Unticking Unlock did not save.");
             using (var verbs = Registry.CurrentUser.OpenSubKey(hive + @"\FileKite.Menu.File\shell")!)

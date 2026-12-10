@@ -286,4 +286,60 @@ public sealed class CleanupWorkflowTests
         Assert.Equal(new[] { installPath }, service.Calls[^1].Paths);
         Assert.Empty(model.Locks);
     }
+
+    [Fact]
+    public async Task FailedFilesRetainRebootDeleteEligibilityAcrossCloseLocksAndIncludeNonPolicyPlanIssues()
+    {
+        var locked = @"D:\temp\locked.bin";
+        var planBlocked = @"D:\temp\inuse.dat";
+        var sysProtected = @"C:\Windows\system.ini";
+        var held = new CleanupLock(88, 1, "App.exe", @"D:\App.exe", true);
+        var service = new FakeService
+        {
+            Handle = (request, _) => Task.FromResult(request.Operation switch
+            {
+                CleanupOperation.PlanFiles => new CleanupResponse
+                {
+                    Plan = new(
+                        [new(locked, [])],
+                        [
+                            new(planBlocked, "文件被程序占用，无法读取元数据。"),
+                            new(sysProtected, "此目标属于系统或当前应用，不能清理。")
+                        ],
+                        DateTimeOffset.UtcNow)
+                },
+                CleanupOperation.RunFiles => new CleanupResponse
+                {
+                    Results = [new(locked, CleanupStatus.Failed, "文件被程序占用。", [])]
+                },
+                CleanupOperation.FindLocks => new CleanupResponse { Locks = [held] },
+                CleanupOperation.CloseLocks => new CleanupResponse { Results = [new(held.Name, CleanupStatus.Failed, "未退出", [])] },
+                _ => new CleanupResponse()
+            })
+        };
+
+        var model = new CleanupViewModel(service, new());
+        model.AddPaths([locked, planBlocked, sysProtected]);
+        await model.PlanAsync();
+        // PlanFiles non-policy issue is eligible, system-protected issue is excluded
+        Assert.Contains(planBlocked, model.FailedFilePaths);
+        Assert.DoesNotContain(sysProtected, model.FailedFilePaths);
+        Assert.True(model.CanScheduleRebootDelete);
+
+        await model.RunFilesAsync();
+        Assert.Contains(locked, model.FailedFilePaths);
+        Assert.Contains(planBlocked, model.FailedFilePaths);
+        Assert.True(model.CanScheduleRebootDelete);
+
+        // Attempting CloseLocks clears Results, but CanScheduleRebootDelete MUST remain true
+        await model.CloseLocksAsync([held], terminate: false);
+        Assert.Contains(locked, model.FailedFilePaths);
+        Assert.Contains(planBlocked, model.FailedFilePaths);
+        Assert.True(model.CanScheduleRebootDelete);
+
+        // Removing the paths clears reboot-delete eligibility
+        model.RemovePaths([locked, planBlocked]);
+        Assert.Empty(model.FailedFilePaths);
+        Assert.False(model.CanScheduleRebootDelete);
+    }
 }

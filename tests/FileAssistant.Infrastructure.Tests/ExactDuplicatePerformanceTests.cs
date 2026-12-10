@@ -120,6 +120,20 @@ public sealed class ExactDuplicatePerformanceTests(Xunit.Abstractions.ITestOutpu
     }
 
     [Fact]
+    public async Task ParallelBucketReusesOneVerifiedHandlePerFile()
+    {
+        var bytes = new byte[256 * 1024];
+        var files = Enumerable.Range(0, 12).Select(i => Save($"copy-{i}.bin", bytes)).ToArray();
+        for (int run = 0; run < 8; run++)
+        {
+            var report = await new DuplicateScanner().ScanAsync(files, DuplicateMode.Exact, 88, null, null, default);
+            Assert.Equal(files.Length, Assert.Single(report.Groups).Files.Count);
+            Assert.Equal(files.Length, report.ExactMetrics!.OpenedFiles);
+            Assert.Equal(0, report.Skipped);
+        }
+    }
+
+    [Fact]
     public async Task SmallCopiesReadOnceAndRestoringModificationTimeCannotReuseChangedContent()
     {
         var bytes=new byte[8192];

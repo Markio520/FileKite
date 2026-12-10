@@ -56,21 +56,16 @@ public sealed partial class SettingsDialog
         var model = App.EngineSettings;
         bool downloadable = id is "ffmpeg" or "libreoffice";
 
-        // Col 0: Uniform 36x36 rounded icon badge
-        var iconGlyph = Icon(glyph, 16);
-        iconGlyph.Style = LocalStyle("SettingEngineIconGlyph");
-        iconGlyph.HorizontalAlignment = HorizontalAlignment.Center;
-        iconGlyph.VerticalAlignment = VerticalAlignment.Center;
-        var iconBadge = new Border
+        // Col 0: Uniform 36x36 semantic tinted rounded icon badge
+        string badgeBrushKey = id switch
         {
-            Width = 36,
-            Height = 36,
-            CornerRadius = new(8),
-            BorderThickness = new(1),
-            Style = LocalStyle("SettingInset"),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = iconGlyph
+            "magick" => "WorkspaceCategoryImageBrush",
+            "ffmpeg" => "WorkspaceCategoryMediaBrush",
+            "pdf" => "WorkspaceCategoryDocumentBrush",
+            "bcu" => "WorkspaceCategoryArchiveBrush",
+            _ => "WorkspaceCategoryFolderBrush"
         };
+        var iconBadge = TintedIconBadge(glyph, badgeBrushKey, 36, 16);
 
         // Col 1: Left-aligned Title & single-line Subtitle
         var titleLabel = Label(title);
@@ -140,10 +135,10 @@ public sealed partial class SettingsDialog
             actionElement = new Border
             {
                 Width = 90,
-                Height = 28,
-                CornerRadius = new(6),
+                Height = 30,
+                CornerRadius = new(8),
                 BorderThickness = new(1),
-                Opacity = 0.72,
+                Opacity = 0.86,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Style = LocalStyle("SettingBuiltinBadge"),
@@ -179,9 +174,10 @@ public sealed partial class SettingsDialog
         details.IsTextSelectionEnabled = true;
         var metaCard = new Border
         {
-            Style = LocalStyle("SettingCard"),
-            Padding = new(11, 8, 11, 8),
-            CornerRadius = new(6),
+            Style = LocalStyle("SettingInset"),
+            BorderThickness = new(1),
+            Padding = new(12, 9, 12, 9),
+            CornerRadius = new(10),
             Child = details
         };
         body.Children.Add(metaCard);

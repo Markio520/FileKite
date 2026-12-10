@@ -94,7 +94,7 @@ public partial class WorkspaceViewModel
         var previous = CollectionSnapshot;
         var current = FileCollection.Remap(previous, changes, removed ?? [], removalReason);
         if (undoSnapshot is { } before) undoSnapshot = FileCollection.Remap(before, changes, removed ?? [], removalReason);
-        if (current.Entries.SequenceEqual(previous.Entries)) return;
+        if (ReferenceEquals(current, previous)) return;
         collection = FileCollection.Restore(current); CollectionChanged();
     }
     public bool HasFolder(Guid id) => collection.HasFolder(id);
@@ -162,6 +162,8 @@ public partial class WorkspaceViewModel
             allEntries = null;
             folderEntries = null;
             folderTotals = null;
+            selectedEntries = null;
+            inputIdentityEntries = null;
             if (collection.Entries.Count > 0 || collection.Folders.Count > 0) sampleFiles.Clear();
         }
         CollectionRevision++;
@@ -261,10 +263,17 @@ public partial class WorkspaceViewModel
         IsLoading = true; LoadingMessage = "正在检查文件引用…";
         try
         {
-            var report = await inputReader.ReadAsync(SearchEntries.Select(file => file.FullPath).ToArray(), cancellation.Token);
+            var references = SearchEntries;
+            var report = await inputReader.ReadAsync(references.Select(file => file.FullPath).ToArray(), cancellation.Token);
             if (version != importGeneration || cancellation.IsCancellationRequested) return;
+            Dictionary<string, SearchFile>? originals = null;
+            if (report.Items.Any(item => item.File is null))
+            {
+                originals = new(StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in collection.Entries) originals.TryAdd(entry.File.FullPath, entry.File);
+            }
             var updates = report.Items.ToDictionary(item => item.Path, item =>
-                (item.File ?? collection.Entries.First(entry => entry.File.FullPath.Equals(item.Path, StringComparison.OrdinalIgnoreCase)).File,
+                (item.File ?? originals![item.Path],
                 item.Status == FileImportStatus.Ready ? null : (string?)"失效：" + item.Reason), StringComparer.OrdinalIgnoreCase);
             collection.UpdateReferences(updates); CollectionChanged();
             InputFeedback = $"检查完成 · {updates.Values.Count(item => item.Item2 is not null):N0} 个失效路径，引用保留。";

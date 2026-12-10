@@ -30,21 +30,36 @@ public sealed partial class IndexStore
         return cmd.ExecuteScalar() is not null;
     }
 
-    private static void InitializeLive(SqliteConnection db, SqliteTransaction tx, string root, JournalCursor? cursor, bool wideIds)
+    private static void InitializeLive(SqliteConnection db, SqliteTransaction tx, string root, JournalCursor? cursor, bool wideIds, bool reuseDirectories)
     {
-        Run(db, tx, DirectorySchema + PhysicalFileIndex(wideIds) + LiveEntryIndexes + """
+        Run(db, tx, PhysicalFileIndex(wideIds) + LiveEntryIndexes + """
             CREATE TABLE live_state(id INTEGER PRIMARY KEY CHECK(id=1),journal INTEGER,next INTEGER);
+            INSERT INTO live_state VALUES(1,$p0,$p1);
+            CREATE TABLE live_dirty(id INTEGER PRIMARY KEY);
+            """, cursor.HasValue ? unchecked((long)cursor.Value.JournalId) : null, cursor?.Next);
+
+        const string descendants = """
+                CASE WHEN d.protected<>0 OR ((e.flags&16)<>0 AND e.file_high=0 AND (e.file_low&281474976710655)<16)
+                     THEN 16 ELSE 0 END
+                FROM dirs d JOIN entries e INDEXED BY live_directory_children ON e.parent=d.id AND e.kind=1)
+            """;
+        if (reuseDirectories)
+            Run(db, tx, """
+                WITH RECURSIVE dirs(id,flags,protected) AS (
+                  SELECT id,flags,0 FROM entries WHERE id=0
+                  UNION ALL SELECT e.id,e.flags,
+                """ + descendants + """
+                UPDATE live_dirs SET own_flags=(d.flags & 39) | d.protected
+                FROM dirs d WHERE d.id=live_dirs.id AND live_dirs.own_flags<>((d.flags & 39) | d.protected);
+                """);
+        else Run(db, tx, DirectorySchema + """
             WITH RECURSIVE dirs(id,path,prefix,flags,protected) AS (
               SELECT id,$p0,$p1,flags,0 FROM entries WHERE id=0
               UNION ALL SELECT e.id,d.prefix||e.name,d.prefix||e.name||char(92),e.flags,
-                 CASE WHEN d.protected<>0 OR ((e.flags&16)<>0 AND e.file_high=0 AND (e.file_low&281474976710655)<16)
-                     THEN 16 ELSE 0 END
-                FROM dirs d JOIN entries e INDEXED BY live_directory_children ON e.parent=d.id AND e.kind=1)
+            """ + descendants + """
             INSERT INTO live_dirs(id,path,prefix_override,own_flags)
                 SELECT id,path,nullif(prefix,rtrim(path,char(92))||char(92)),(flags & 39) | protected FROM dirs;
-            INSERT INTO live_state VALUES(1,$p2,$p3);
-            CREATE TABLE live_dirty(id INTEGER PRIMARY KEY);
-            """, root, Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar, cursor.HasValue ? unchecked((long)cursor.Value.JournalId) : null, cursor?.Next);
+            """, root, Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar);
         // The backing index also groups rare case-distinct siblings together. Only those groups
         // need a binary spelling check when establishing uniqueness on the initial bulk load.
         using var duplicates = Command(db, tx, """
@@ -82,7 +97,7 @@ public sealed partial class IndexStore
         // existing reconciliation path. Compaction must not promote them to an authoritative scan.
         var insertTrigger = verified ? "parent_names_unique" : "check_parent_name";
         Run(db, tx, $"""
-        CREATE INDEX dir_paths ON live_dirs(path COLLATE WINORD);
+        CREATE INDEX IF NOT EXISTS dir_paths ON live_dirs(path COLLATE WINORD);
         CREATE TRIGGER {insertTrigger} BEFORE INSERT ON entries
         WHEN EXISTS(SELECT 1 FROM entries WHERE name=new.name COLLATE WINORD AND parent=new.parent AND name=new.name COLLATE BINARY)
         BEGIN SELECT raise(ABORT,'duplicate directory entry'); END;

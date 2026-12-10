@@ -47,6 +47,8 @@ public sealed partial class SettingsDialog : ContentDialog
     private readonly HashSet<string> builtPages = [];
     private readonly List<Action<AppSettings>> settingBindings = [];
     private readonly List<(Page Page, ToggleButton Button, TextBlock Label)> nav = [];
+    private readonly List<TextBlock> navGroupHeaders = [];
+    private readonly List<Border> navCompactRules = [];
     private readonly DispatcherTimer badgeTimer = new() { Interval = TimeSpan.FromSeconds(2.6) };
     private readonly DispatcherTimer indexTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private AppSettings shown = App.Preferences.Current;
@@ -174,15 +176,19 @@ public sealed partial class SettingsDialog : ContentDialog
         DialogLayout.Width = Math.Floor(width / 2d) * 2d;
         DialogLayout.Height = Math.Floor(height / 2d) * 2d;
         compact = width < 660;
-        SidebarColumn.Width = new(compact ? 54 : width < 820 ? 162 : 208);
-        Rail.Padding = compact ? new(4, 14, 4, 12) : new(12, 21, 12, 14);
-        var inset = compact ? 14 : width < 820 ? 20 : 36;
-        HeadingArea.Margin = new(inset, compact ? 12 : 24, compact ? 12 : 16, compact ? 17 : 12);
-        HeaderActions.Margin = new(0, compact ? 0 : -8, 0, 0);
-        BodyInset.Padding = new(inset, 1, width >= 820 ? inset + 4 : inset, 32);
+        SidebarColumn.Width = new(compact ? 56 : width < 820 ? 170 : 216);
+        Rail.Padding = compact ? new(5, 14, 5, 12) : new(12, 16, 12, 12);
+        var inset = compact ? 14 : width < 820 ? 22 : 34;
+        HeadingArea.Margin = new(inset, compact ? 12 : 20, compact ? 12 : 24, compact ? 12 : 14);
+        HeaderActions.Margin = new(0);
+        BodyInset.Padding = new(inset, compact ? 12 : 18, width >= 820 ? inset + 4 : inset, 32);
         RailTitle.Visibility = SearchHost.Visibility = BrandText.Visibility = Visible(!compact);
+        RailFooter.Padding = compact ? new(0, 10, 0, 0) : new(8, 10, 8, 0);
+        RailBrandIcon.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         CompactFind.Visibility = Visible(compact);
         CompactSearch.Visibility = Visible(compact);
+        foreach (var header in navGroupHeaders) header.Visibility = Visible(!compact);
+        foreach (var rule in navCompactRules) rule.Visibility = Visible(compact);
         foreach (var (_, button, label) in nav)
         {
             label.Visibility = Visible(!compact);
@@ -206,11 +212,41 @@ public sealed partial class SettingsDialog : ContentDialog
         NoResults.Text = T("未找到匹配的设置项。可以试试「语言」「托盘」「主题」「FFmpeg」「缓存」或「MIT」。",
             "No matching settings. Try language, tray, theme, FFmpeg, cache, or MIT.");
         nav.Clear();
+        navGroupHeaders.Clear();
+        navCompactRules.Clear();
         NavigationList.Children.Clear();
         foreach (var page in Pages)
         {
-            if (page.Id is "batch" or "storage")
-                NavigationList.Children.Add(new Border { Height = 1, Margin = new(8, 6, 8, 6), Style = LocalStyle("SettingRule") });
+            if (page.Id is "general" or "batch" or "engines")
+            {
+                var groupTitle = page.Id switch
+                {
+                    "general" => T("偏好设置", "Preferences"),
+                    "batch" => T("工作流", "Workflow"),
+                    _ => T("扩展与系统", "Extensions & system")
+                };
+                var groupLabel = new TextBlock
+                {
+                    Text = groupTitle,
+                    Style = LocalStyle("SettingGroupLabel"),
+                    Visibility = Visible(!compact)
+                };
+                if (page.Id == "general") groupLabel.Margin = new(10, 2, 8, 3);
+                NavigationList.Children.Add(groupLabel);
+                navGroupHeaders.Add(groupLabel);
+                if (page.Id != "general")
+                {
+                    var compactRule = new Border
+                    {
+                        Height = 1,
+                        Margin = new(8, 6, 8, 6),
+                        Style = LocalStyle("SettingRule"),
+                        Visibility = Visible(compact)
+                    };
+                    NavigationList.Children.Add(compactRule);
+                    navCompactRules.Add(compactRule);
+                }
+            }
             var title = T(page.Zh, page.En);
             var label = new TextBlock { Text = title, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Visibility = Visible(!compact) };
             var button = new ToggleButton
@@ -219,7 +255,7 @@ public sealed partial class SettingsDialog : ContentDialog
                 Content = Horizontal(10, Icon(page.Icon, 15), label)
             };
             NameControl(button, title, "Settings.Nav." + page.Id);
-            button.Click += (_, _) => Navigate(page.Id);
+            button.Click += (_, _) => QueueNavigation(page.Id);
             NavigationList.Children.Add(button);
             nav.Add((page, button, label));
         }
@@ -232,6 +268,15 @@ public sealed partial class SettingsDialog : ContentDialog
         Navigate(id);
     }
 
+    private void QueueNavigation(string id)
+    {
+        // A click may still be in WinUI's input dispatch while page creation changes the visual tree.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (opened) Navigate(id);
+        });
+    }
+
     private void Navigate(string id)
     {
         EndRecording();
@@ -239,7 +284,9 @@ public sealed partial class SettingsDialog : ContentDialog
         MessageBar.IsOpen = false;
         SetSearchText("");
         ShowPage();
-        nav.First(item => item.Page == activePage).Button.Focus(FocusState.Programmatic);
+        var target = nav.First(item => item.Page == activePage).Button;
+        if (!ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), target))
+            target.Focus(FocusState.Programmatic);
         PageScroll.ChangeView(null, 0, null, true);
     }
 
@@ -273,7 +320,7 @@ public sealed partial class SettingsDialog : ContentDialog
         var searching = query.Length > 0;
         Resize();
         WheelHost.Visibility = Visible(ShowingWheel);
-        HeadingArea.Visibility = PageScroll.Visibility = Visible(!ShowingWheel);
+        HeadingDivider.Visibility = PageScroll.Visibility = Visible(!ShowingWheel);
         if (ShowingWheel)
         {
             if (wheelEditor == null)
@@ -346,9 +393,9 @@ public sealed partial class SettingsDialog : ContentDialog
             if (command is Button headerButton) headerButton.Style = LocalStyle("SettingHeaderAction");
             var header = Pair(heading, command, 400);
             header.Margin = new(2, 0, 2, 0);
-            var cards = new StackPanel { Spacing = 4 };
+            var cards = new StackPanel { Spacing = 8 };
             build(cards);
-            var root = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
+            var root = new StackPanel { Spacing = 9, Visibility = Visibility.Collapsed };
             root.Children.Add(header);
             root.Children.Add(cards);
             var item = new Section(buildingPage, title, sectionKeywords.ToString(), root, header, heading, showHeading);
@@ -447,6 +494,7 @@ public sealed partial class SettingsDialog : ContentDialog
         volumeHost = null;
         engineRows.Clear();
         engineFeedback = null;
+        engineRecheck = null;
         storageUpdate = null;
         wheelTriggerDropDown = null;
         wheelTriggerRecordButton = null;
@@ -491,7 +539,7 @@ public sealed partial class SettingsDialog : ContentDialog
         WorkspaceToast.Show(XamlRoot, ActualTheme, title, message, severity, action);
     }
 
-    private async Task<bool> ConfirmAsync(string title, string details, string accept)
+    private async Task<bool> ConfirmAsync(string title, string details, string accept, bool danger = false)
     {
         if (!opened || confirmation is not null) return false;
         EndRecording();
@@ -501,6 +549,13 @@ public sealed partial class SettingsDialog : ContentDialog
         ConfirmDetails.Text = details;
         ConfirmAccept.Content = accept;
         ConfirmCancel.Content = T("取消", "Cancel");
+        ConfirmAccept.Style = LocalStyle(danger ? "SettingDangerPrimaryButton" : "SettingPrimaryButton");
+        ConfirmIconGlyph.Glyph = danger ? "\uE7BA" : "\uE946";
+        ConfirmIconHost.ClearValue(Border.BackgroundProperty);
+        ConfirmIconHost.ClearValue(Border.BorderBrushProperty);
+        ConfirmIconHost.Style = LocalStyle(danger ? "SettingConfirmIconDanger" : "SettingConfirmIconAccent");
+        ConfirmIconGlyph.ClearValue(FontIcon.ForegroundProperty);
+        ConfirmIconGlyph.Style = LocalStyle(danger ? "SettingConfirmGlyphDanger" : "SettingConfirmGlyphAccent");
         Rail.IsHitTestVisible = DetailPane.IsHitTestVisible = false;
         ConfirmationLayer.Visibility = Visibility.Visible;
         ConfirmCancel.Focus(FocusState.Keyboard);

@@ -52,6 +52,69 @@ public sealed record RadialWheelSettings
         return string.Join('+', parts);
     }
 
+    public static int HitHubPageArc(double x, double y, double hubRadius, int pageCount)
+    {
+        if (pageCount <= 1 || hubRadius <= 0) return -1;
+        double r = Math.Sqrt(x * x + y * y);
+        if (r < 0.52 * hubRadius || r > hubRadius) return -1;
+        double deg = (Math.Atan2(x, -y) * 180.0 / Math.PI + 360.0) % 360.0;
+        int idx = (int)(deg / (360.0 / pageCount));
+        return Math.Clamp(idx, 0, pageCount - 1);
+    }
+
+    public static int ShortestFlipDirection(int currentPage, int targetPage, int pageCount)
+    {
+        if (pageCount <= 1 || currentPage == targetPage) return 1;
+        int cw = (targetPage - currentPage + pageCount) % pageCount;
+        int ccw = (currentPage - targetPage + pageCount) % pageCount;
+        return cw <= ccw ? 1 : -1;
+    }
+
+    public static (double Inner, double Outer, double Gap) GetStyleDimensions(WheelStyle style) => style switch
+    {
+        WheelStyle.Disc => (48, 152, 1),
+        WheelStyle.Minimal => (52, 154, 0.8),
+        WheelStyle.Cards => (50, 156, 0),
+        _ => (54, 160, 4.4)
+    };
+
+    public static double GetCardCenterRadius(int slotCount) => slotCount switch
+    {
+        4 => 112,
+        6 => 118,
+        _ => 124
+    };
+
+    public static (int Slot, bool Hub, int HubPage) HitTest(double dx, double dy, WheelStyle style, int slotCount, int pageCount)
+    {
+        var (inner, outer, _) = GetStyleDimensions(style);
+        double distance = Math.Sqrt(dx * dx + dy * dy);
+        double hubR = inner - 5;
+        if (distance <= hubR)
+            return (-1, true, HitHubPageArc(dx, dy, hubR, pageCount));
+
+        double maxOuter = style == WheelStyle.Cards ? 175 : outer + 5;
+        if (distance < inner || distance > maxOuter || slotCount <= 0)
+            return (-1, false, -1);
+
+        return (SlotFromAngle(Math.Atan2(dx, -dy), slotCount), false, -1);
+    }
+
+    public static int SlotFromAngle(double angle, int slotCount) =>
+        ((int)Math.Floor(angle * slotCount / Math.Tau + 0.5) + slotCount) % slotCount;
+
+    public static uint BlendArgb(uint bg, uint fg, double ratio, uint alpha)
+    {
+        int br = (int)((bg >> 16) & 255), bgc = (int)((bg >> 8) & 255), bb = (int)(bg & 255);
+        int fr = (int)((fg >> 16) & 255), fgc = (int)((fg >> 8) & 255), fb = (int)(fg & 255);
+        uint r = (uint)Math.Clamp((int)Math.Round(br + (fr - br) * ratio), 0, 255);
+        uint g = (uint)Math.Clamp((int)Math.Round(bgc + (fgc - bgc) * ratio), 0, 255);
+        uint b = (uint)Math.Clamp((int)Math.Round(bb + (fb - bb) * ratio), 0, 255);
+        return ((alpha & 255) << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    public static uint WithAlpha(uint color, uint alpha) => ((alpha & 255) << 24) | (color & 0x00FF_FFFFu);
+
     public RadialWheelSettings Normalize()
     {
         WheelPage[] pages = Pages is { Length: > 0 and <= 5 } ? Pages : Pages is { Length: > 5 } ? Pages[..5] : [new()];

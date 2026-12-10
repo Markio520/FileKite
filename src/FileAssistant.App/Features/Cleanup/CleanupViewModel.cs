@@ -24,7 +24,7 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     public CleanupLock[] Locks { get; private set; } = [];
     public CleanupResult[] Results { get; private set; } = [];
     public string[] Warnings { get; private set; } = [];
-    public string Message { get; private set; } = "选择要卸载的软件，或切换到文件清理。";
+    public string Message { get; private set; } = "选择要卸载的软件，或切换到文件粉碎。";
     public string ProgressText { get; private set; } = "";
     public bool IsBusy => cancellation is not null;
     public bool IsCancelling => cancellation?.IsCancellationRequested == true;
@@ -32,20 +32,24 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     public bool FilesMode { get; private set; }
     public bool ShowResidues { get; private set; }
     public bool Elevated { get; private set; }
-    public CleanupMethod Method { get; private set; }
+    public bool TakeOwnership { get; private set; } = true;
+    private CleanupMethod fileMethod = CleanupMethod.ShredQuick;
+    private CleanupMethod residueMethod = CleanupMethod.Recycle;
+    public CleanupMethod Method => FilesMode ? fileMethod : residueMethod;
     public bool BackupRegistry { get; private set; } = true;
-    private bool customMethod, newFileBatch;
+    private bool customResidueMethod, newFileBatch;
     private string[] lockPaths = [];
+    private readonly HashSet<string> failedFilePaths = new(StringComparer.OrdinalIgnoreCase);
     private AppSettings? savedDefaults;
     public void ApplyDefaults(AppSettings? previous, AppSettings current)
     {
         savedDefaults = current;
-        var next = current.PermanentDelete ? CleanupMethod.Permanent : CleanupMethod.Recycle;
-        var changed = !customMethod && Method != next;
+        var nextResidue = current.PermanentDelete ? CleanupMethod.Permanent : CleanupMethod.Recycle;
+        var changed = !customResidueMethod && residueMethod != nextResidue;
         if (changed)
         {
-            Method = next;
-            if (!IsBusy) Plan = null;
+            residueMethod = nextResidue;
+            if (!IsBusy && !FilesMode) Plan = null;
         }
         if (changed || BackupRegistry != current.BackupRegistry)
         {
@@ -59,6 +63,23 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     public bool CanDirectUninstall => !IsBusy && SelectedIsInstalled && SelectedSoftware?.CanDirectUninstall == true;
     public bool CanScanResidue => !IsBusy && SelectedSoftware is { IsProtected: false } && !SelectedIsInstalled;
     public bool CanRunFiles => !IsBusy && Plan?.Roots.Count > 0;
+    public string[] FailedFilePaths => Paths
+        .Where(path => failedFilePaths.Contains(path))
+        .ToArray();
+    public bool CanScheduleRebootDelete => !IsBusy && FilesMode && FailedFilePaths.Length > 0;
+
+    private static bool IsPolicyProtectedIssue(string message) =>
+        message.Contains("不能清理", StringComparison.Ordinal) ||
+        message.Contains("不能直接清理", StringComparison.Ordinal) ||
+        message.Contains("属于系统", StringComparison.Ordinal) ||
+        message.Contains("由 Windows 管理", StringComparison.Ordinal) ||
+        message.Contains("请选择本地磁盘", StringComparison.Ordinal) ||
+        message.Contains("无法安全处理", StringComparison.Ordinal) ||
+        message.Contains("路径经过链接", StringComparison.Ordinal) ||
+        message.Contains("包含链接、云端占位", StringComparison.Ordinal) ||
+        message.Contains("超过本次核对上限", StringComparison.Ordinal);
+
+    private void SyncFailedPathsWithCurrent() => failedFilePaths.IntersectWith(Paths);
 
     public void SetMode(bool files)
     {
@@ -95,11 +116,25 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
         : software.CanDirectUninstall ? "双击卸载并清理注册表。"
         : software.CanUninstall ? "无法确认此软件可独立移除。可在「其他卸载方式」中手动选择。"
         : "未找到可独立移除的安装目录或可用的卸载入口。";
-    public void SetOptions(CleanupMethod method, bool elevated)
+    public void SetOptions(CleanupMethod method, bool elevated, bool? takeOwnership = null)
     {
-        if (IsBusy || Method == method && Elevated == elevated) return;
-        if (Method != method) { customMethod = true; newFileBatch = false; }
-        Method = method; Elevated = elevated; Plan = null; Locks = []; Message = !FilesMode && ShowResidues ? "处理方式已变化，请核对勾选的残留后再执行。" : "处理方式已更新，点击执行后确认目标。"; Notify();
+        var nextOwnership = takeOwnership ?? TakeOwnership;
+        var current = FilesMode ? fileMethod : residueMethod;
+        if (IsBusy || (current == method && Elevated == elevated && TakeOwnership == nextOwnership)) return;
+        if (FilesMode)
+        {
+            if (fileMethod != method) newFileBatch = false;
+            fileMethod = method;
+        }
+        else
+        {
+            var safeResidue = method is CleanupMethod.Permanent ? CleanupMethod.Permanent : CleanupMethod.Recycle;
+            if (residueMethod != safeResidue) customResidueMethod = true;
+            residueMethod = safeResidue;
+        }
+        Elevated = elevated; TakeOwnership = nextOwnership; Plan = null; Locks = [];
+        Message = !FilesMode && ShowResidues ? "处理方式已变化，请核对勾选的残留后再执行。" : "处理方式已更新，点击执行后确认目标。";
+        Notify();
     }
     public void AddPaths(IEnumerable<string> paths, bool navigate = false)
     {
@@ -107,8 +142,9 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
         var combined = Paths.Concat(paths.Select(path => path.Trim().Trim('"')).Where(path => path.Length > 0))
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(501).ToArray();
         if (combined.Length > 500) { Message = "一次最多加入 500 个目标，请分批添加。"; Notify(); return; }
+        FilesMode = true;
         if (newFileBatch && combined.Length > 0) { ResetBatchDefaults(); newFileBatch = false; }
-        Paths = combined; Plan = null; Locks = []; Results = []; Warnings = []; FilesMode = true;
+        Paths = combined; Plan = null; Locks = []; Results = []; Warnings = [];
         Message = Paths.Length == 0 ? "拖入文件或文件夹开始。" : $"已加入 {Paths.Length:N0} 个目标，选择处理方式后即可执行。";
         Notify(); if (navigate) FilesRequested?.Invoke(this, EventArgs.Empty);
     }
@@ -130,7 +166,11 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
             pendingPaths.Add((changes.ToArray(), deleted));
             return;
         }
+        var remappedFailed = Remap(failedFilePaths.ToArray(), changes, deleted);
+        failedFilePaths.Clear();
+        failedFilePaths.UnionWith(remappedFailed);
         Paths = mapped;
+        SyncFailedPathsWithCurrent();
         if (Paths.Length == 0) newFileBatch = true;
         if (FilesMode) Message = PathChangeHint;
         Notify();
@@ -143,14 +183,21 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
 
     private void ResetBatchDefaults()
     {
-        if (savedDefaults is null) return;
-        customMethod = false;
-        Method = savedDefaults.PermanentDelete ? CleanupMethod.Permanent : CleanupMethod.Recycle;
+        if (FilesMode)
+        {
+            fileMethod = CleanupMethod.ShredQuick;
+        }
+        else if (savedDefaults is not null)
+        {
+            customResidueMethod = false;
+            residueMethod = savedDefaults.PermanentDelete ? CleanupMethod.Permanent : CleanupMethod.Recycle;
+        }
     }
     public void RemovePaths(IEnumerable<string> paths)
     {
         if (IsBusy) return;
         var remove = paths.ToHashSet(StringComparer.OrdinalIgnoreCase); Paths = Paths.Where(path => !remove.Contains(path)).ToArray();
+        SyncFailedPathsWithCurrent();
         if (Paths.Length == 0) newFileBatch = true;
         Plan = null; Locks = []; Results = []; Warnings = []; Message = "已移出清单，磁盘文件未改变。"; Notify();
     }
@@ -244,6 +291,13 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
         return Start(new(CleanupOperation.PlanFiles) { Paths = requested }, Elevated, "正在准备处理目标", response =>
         {
             Plan = response.Plan; Locks = [];
+            if (Plan is not null)
+            {
+                foreach (var issue in Plan.Issues)
+                    if (!IsPolicyProtectedIssue(issue.Message) && Paths.Contains(issue.Path, StringComparer.OrdinalIgnoreCase))
+                        failedFilePaths.Add(issue.Path);
+            }
+            SyncFailedPathsWithCurrent();
             Message = Plan is null ? "无法准备目标，请重试。" : $"可处理 {Plan.Roots.Count:N0} 个目标 · {Plan.Issues.Count:N0} 个无法处理，可查看详情。";
         });
     }
@@ -251,13 +305,50 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     {
         if (!CanRunFiles) return active;
         var plan = Plan; Plan = null;
-        return Start(new(CleanupOperation.RunFiles) { Plan = plan, Method = Method }, Elevated, Method == CleanupMethod.Recycle ? "移入回收站" : "永久删除", response =>
+        var method = fileMethod;
+        var title = method switch
+        {
+            CleanupMethod.Recycle => "移入回收站",
+            CleanupMethod.ShredQuick => "文件粉碎（快速）",
+            CleanupMethod.ShredStandard => "文件粉碎（标准）",
+            _ => "永久删除"
+        };
+        return Start(new(CleanupOperation.RunFiles) { Plan = plan, Method = method, TakeOwnership = TakeOwnership }, Elevated, title, response =>
         {
             Locks = [];
             var completed = response.Results.Where(item => item.Status == CleanupStatus.Succeeded).Select(item => item.Path).ToArray();
             Paths = Paths.Where(path => !completed.Any(root => path.Equals(root, StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith(root.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))).ToArray();
+            foreach (var item in response.Results)
+            {
+                if (item.Status is CleanupStatus.Failed or CleanupStatus.Partial)
+                    failedFilePaths.Add(item.Path);
+            }
+            if (plan is not null)
+            {
+                foreach (var issue in plan.Issues)
+                    if (!IsPolicyProtectedIssue(issue.Message))
+                        failedFilePaths.Add(issue.Path);
+            }
+            SyncFailedPathsWithCurrent();
             if (Paths.Length == 0) newFileBatch = true;
+        });
+    }
+    public Task ScheduleRebootDeleteAsync(IReadOnlyList<string>? targets = null)
+    {
+        if (IsBusy) return active;
+        var requested = (targets ?? FailedFilePaths)
+            .Where(path => Paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (requested.Length == 0) return Task.CompletedTask;
+        Plan = null;
+        return Start(new(CleanupOperation.ScheduleRebootDelete) { Paths = requested }, elevated: true, "登记重启时删除", response =>
+        {
+            var scheduledPaths = response.Results.Where(r => r.Status == CleanupStatus.NeedsAttention).Select(r => r.Path).ToArray();
+            foreach (var p in scheduledPaths) failedFilePaths.Remove(p);
+            var scheduled = scheduledPaths.Length;
+            if (scheduled > 0) Message = $"已将 {scheduled:N0} 项登记在下次重启系统时删除。";
         });
     }
     public Task CloseLocksAsync(CleanupLock[] selected, bool terminate)
@@ -346,8 +437,15 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
             if (request.Operation == CleanupOperation.PlanFiles && source.IsCancellationRequested) Plan = null;
             if (pendingPaths.Count > 0)
             {
-                foreach (var pending in pendingPaths) Paths = Remap(Paths, pending.Changes, pending.Removed);
+                foreach (var pending in pendingPaths)
+                {
+                    Paths = Remap(Paths, pending.Changes, pending.Removed);
+                    var remappedFailed = Remap(failedFilePaths.ToArray(), pending.Changes, pending.Removed);
+                    failedFilePaths.Clear();
+                    failedFilePaths.UnionWith(remappedFailed);
+                }
                 pendingPaths.Clear();
+                SyncFailedPathsWithCurrent();
                 if (Paths.Length == 0) newFileBatch = true;
                 Plan = null; Locks = [];
                 if (FilesMode) Message = request.Operation == CleanupOperation.PlanFiles ? PathChangeHint : (Message + " " + PathChangeHint).Trim();

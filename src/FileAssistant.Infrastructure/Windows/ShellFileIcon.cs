@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 
 namespace FileAssistant.Infrastructure.Windows;
@@ -7,7 +8,46 @@ public static class ShellFileIcon
 {
     public sealed record Pixels(int Width, int Height, byte[] Bgra);
 
+    private const int CacheCapacity = 256;
+    private static readonly ConcurrentDictionary<string, Pixels> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentQueue<string> CacheOrder = new();
+
+    private static readonly HashSet<string> InstanceSpecificExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".lnk", ".ico", ".url", ".scr", ".ani", ".cur", ".cpl", ".msc", ".appref-ms", ".msi"
+    };
+
+    public static string GetCacheKey(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        var ext = Path.GetExtension(path);
+        // Generic file extensions resolve to class-associated icons under SIIGBF_ICONONLY (flags = 4).
+        if (ext.Length > 1 && !InstanceSpecificExtensions.Contains(ext) && !Directory.Exists(path))
+            return "ext:" + ext;
+        return "path:" + path;
+    }
+
     public static Pixels? Read(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var key = GetCacheKey(path);
+        if (key.Length > 0 && Cache.TryGetValue(key, out var cached))
+            return cached;
+
+        var pixels = ReadUncached(path);
+        if (pixels is not null && key.Length > 0)
+        {
+            if (Cache.TryAdd(key, pixels))
+            {
+                CacheOrder.Enqueue(key);
+                while (Cache.Count > CacheCapacity && CacheOrder.TryDequeue(out var oldest))
+                    Cache.TryRemove(oldest, out _);
+            }
+        }
+        return pixels;
+    }
+
+    private static Pixels? ReadUncached(string path)
     {
         var iid = typeof(IImageFactory).GUID;
         if (SHCreateItemFromParsingName(path, 0, ref iid, out var factory) < 0) return null;

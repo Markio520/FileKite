@@ -40,17 +40,19 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
     // The index owns the rows as they arrive. Only directory totals and hard-link ownership
     // have to survive the walk; no file spool or second traversal is necessary.
     public SpaceScanMetadata ScanToIndex(string root, IProgress<SpaceScanProgress>? progress, CancellationToken token,
-        IReadOnlySet<string> priority, Action<SpaceEntry, string> observe, Action<int, long, long, SpaceEntryFlags> directoryTotals)
+        IReadOnlySet<string> priority, Action<SpaceEntry, string> observe, Action<int, long, long, SpaceEntryFlags> directoryTotals,
+        bool background = false)
     {
         var rows = new DirectoryScanEntries(indexing: true);
-        var metadata = Scan(root, progress, token, rows, priority, observe);
+        var metadata = Scan(root, progress, token, rows, priority, observe, background);
         token.ThrowIfCancellationRequested();
         rows.PublishDirectoryTotals(directoryTotals);
         return metadata;
     }
 
     private SpaceScanMetadata Scan(string root, IProgress<SpaceScanProgress>? progress, CancellationToken token,
-        DirectoryScanEntries rows, IReadOnlySet<string>? priority = null, Action<SpaceEntry, string>? observe = null)
+        DirectoryScanEntries rows, IReadOnlySet<string>? priority = null, Action<SpaceEntry, string>? observe = null,
+        bool background = false)
     {
         root = Normalize(root);
         CheckAncestors(root);
@@ -62,7 +64,7 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
         var rootEntry = new SpaceEntry(Path.GetFileName(root) is { Length: > 0 } name ? name : root, -1, metadata.Stamp, 0, 0, 0);
         rows.Add(rootEntry, -1);
         observe?.Invoke(rootEntry, root);
-        return new ScanState(root, rows, progress, token, excludedDirectory, priority, observe).Run(metadata.Stamp);
+        return new ScanState(root, rows, progress, token, excludedDirectory, priority, observe, background).Run(metadata.Stamp);
     }
 
     internal static string Normalize(string path)
@@ -123,7 +125,7 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
     }
 
     private sealed class ScanState(string root, DirectoryScanEntries entries, IProgress<SpaceScanProgress>? progress, CancellationToken token, string? excludedDirectory,
-        IReadOnlySet<string>? priority, Action<SpaceEntry, string>? observe)
+        IReadOnlySet<string>? priority, Action<SpaceEntry, string>? observe, bool background = false)
     {
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly SpaceDirectoryReader directoryReader = new();
@@ -131,7 +133,7 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
         private readonly SpaceName[] probeNames = new SpaceName[ProbeBatchSize];
         private readonly SpaceFileMetadata.Metadata?[] probed = new SpaceFileMetadata.Metadata?[ProbeBatchSize];
         private readonly ParallelOptions probeOptions = new() { MaxDegreeOfParallelism = 3, CancellationToken = token };
-        private readonly bool parallelFileStat = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100) &&
+        private readonly bool parallelFileStat = !background && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100) &&
             Environment.ProcessorCount >= 4 && !root.StartsWith(@"\\", StringComparison.Ordinal);
         private readonly string? excludedName = Path.GetFileName(excludedDirectory);
         private readonly string? spoolName = Path.GetFileName(entries.SpoolPath);
@@ -223,7 +225,7 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
                 // Reopening the path also detects replacement while the original handle stayed valid.
                 // For a known identity the returned times describe the very same directory.
                 bool changed;
-                if (start.Identity.IsKnown)
+                if (start.Identity.IsKnown && !background)
                 {
                     var end = SpaceFileMetadata.ReadForScan(directory, start.Attributes).Stamp;
                     changed = end.Identity != start.Identity || end.Modified != start.Modified || end.Changed != start.Changed;
@@ -253,7 +255,7 @@ public sealed class SpaceScanner(string? excludedDirectory = null) : ISpaceScann
             // Only metadata probes run concurrently. Enumeration, hard-link ownership and the
             // snapshot writer keep filesystem order, including across batch boundaries.
             var prefetch = count >= 64;
-            if (prefetch)
+                if ( prefetch )
                 Parallel.For(0, count, probeOptions, i =>
                 {
                     var name = probeNames[i];

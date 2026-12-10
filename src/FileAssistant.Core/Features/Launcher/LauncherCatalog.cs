@@ -16,17 +16,59 @@ public sealed record LauncherUse(string Path, int Count = 0, DateTimeOffset Last
 
 public static class LauncherCatalog
 {
-    public static SearchRequest Request(LauncherFilter filter, string text) => new()
+    public const string ContentPrefix = ":content";
+
+    public static (LauncherFilter Filter, string Text, string? PrefixTag) ParsePrefixedQuery(LauncherFilter current, string rawText)
     {
-        Text = text, PageSize = 80, AllowPartialIndex = true,
-        Kind = filter switch
+        if (string.IsNullOrWhiteSpace(rawText))
+            return (current, rawText ?? "", null);
+
+        var trimmed = rawText.TrimStart();
+        if (trimmed[0] is not (':' or '：'))
+            return (current, rawText, null);
+
+        int split = 1;
+        while (split < trimmed.Length && !char.IsWhiteSpace(trimmed[split])) split++;
+        string token = ":" + trimmed[1..split];
+        string rest = trimmed[split..].TrimStart();
+
+        return token.ToLowerInvariant() switch
         {
-            LauncherFilter.Applications => SearchKind.Applications, LauncherFilter.Images => SearchKind.Images,
-            LauncherFilter.Documents => SearchKind.Documents, LauncherFilter.Media => SearchKind.Media,
-            LauncherFilter.Archives => SearchKind.Archives, LauncherFilter.Folders => SearchKind.Folders,
-            _ => SearchKind.All
-        }
-    };
+            ":img" or ":image" or ":pic" => (LauncherFilter.Images, rest, ":img"),
+            ":doc" or ":docs" => (LauncherFilter.Documents, rest, ":doc"),
+            ":vid" or ":video" or ":media" => (LauncherFilter.Media, rest, ":vid"),
+            ":zip" or ":arc" or ":archive" => (LauncherFilter.Archives, rest, ":zip"),
+            ":dir" or ":folder" => (LauncherFilter.Folders, rest, ":dir"),
+            ":app" or ":apps" => (LauncherFilter.Applications, rest, ":app"),
+            ":all" => (LauncherFilter.All, rest, ":all"),
+            ":big" => (current == LauncherFilter.Applications ? LauncherFilter.All : current,
+                string.IsNullOrEmpty(rest) ? "size:>100mb" : $"size:>100mb {rest}", ":big"),
+            ":today" => (current == LauncherFilter.Applications ? LauncherFilter.All : current,
+                string.IsNullOrEmpty(rest) ? "date:today" : $"date:today {rest}", ":today"),
+            ":c" or ContentPrefix => (LauncherFilter.All,
+                string.IsNullOrEmpty(rest) ? "" : $"content:\"{rest.TrimEnd().Replace("\"", "")}\"", ContentPrefix),
+            _ => (current, rawText, null)
+        };
+    }
+
+    public static SearchRequest Request(LauncherFilter filter, string text)
+    {
+        var parsed = ParsePrefixedQuery(filter, text);
+        var effectiveFilter = parsed.Filter == LauncherFilter.Applications && SearchRules.MayContainContentFilter(parsed.Text)
+            ? LauncherFilter.All
+            : parsed.Filter;
+        return new()
+        {
+            Text = parsed.Text, PageSize = 80, AllowPartialIndex = true,
+            Kind = effectiveFilter switch
+            {
+                LauncherFilter.Applications => SearchKind.Applications, LauncherFilter.Images => SearchKind.Images,
+                LauncherFilter.Documents => SearchKind.Documents, LauncherFilter.Media => SearchKind.Media,
+                LauncherFilter.Archives => SearchKind.Archives, LauncherFilter.Folders => SearchKind.Folders,
+                _ => SearchKind.All
+            }
+        };
+    }
 
     public static string[] ParentLabels(IReadOnlyList<LauncherItem> items)
     {

@@ -114,9 +114,10 @@ internal static partial class SpaceFileMetadata
     }
 
     public static bool IsOffline(FileAttributes attributes) => (attributes & CloudFlags) != 0;
+    public static bool HasSpecialAttributes(FileAttributes attributes) => (attributes & SpecialAttributes) != 0;
     private static bool IsCloudTag(uint tag) => (tag & 0xFFFF0FFF) == 0x9000001A;
     private static Win32Exception LastError() => new(Marshal.GetLastPInvokeError());
-    private static string Extended(string path) => path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
+    private static string Extended(string path) => Win32FileOperations.ExtendedPath(path);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BasicInfo { public long Created, LastAccess, LastWrite, Change; public FileAttributes Attributes; }

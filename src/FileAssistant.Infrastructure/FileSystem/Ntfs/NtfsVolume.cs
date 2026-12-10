@@ -127,8 +127,7 @@ internal sealed class NtfsVolume : IDisposable
 
     public (ulong Id, long Next)? Journal()
     {
-        try { var data = Control(0x900f4, [], 80); return data.Length >= 24 ? (U64(data, 0), I64(data, 16)) : null; }
-        catch (Win32Exception) { return null; }
+        return NtfsUsnJournal.TryQuery(handle) is { } j ? (j.JournalId, j.NextUsn) : null;
     }
 
     private byte[] Control(uint code, byte[] input, int size)

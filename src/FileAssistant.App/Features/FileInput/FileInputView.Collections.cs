@@ -46,9 +46,15 @@ public sealed partial class FileInputView
     }
     private Task DissolveFolderAsync(Guid id) => FolderDialogAsync(async () =>
     {
-        var dialog = FileCollectionDialogs.Dialog(this, "解散文件夹？", new TextBlock
-            { Text = "内容将移到上一级，原文件位置不变。可撤销本次操作。", TextWrapping = TextWrapping.Wrap }, "解散");
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary) ViewModel.DissolveFolder(id);
+        var confirmed = await BentoDialog.ConfirmAsync(this, new BentoConfirmOptions
+        {
+            Title = Settings.InterfaceText.Get("解散文件夹？", "Dissolve folder?"),
+            Subtitle = Settings.InterfaceText.Get("内容将移到上一级，原文件位置不变。可撤销本次操作。", "Items will move up one level; original files on disk stay untouched. This can be undone."),
+            Glyph = "\uE8B7",
+            PrimaryText = Settings.InterfaceText.Get("解散", "Dissolve"),
+            AutomationId = "DissolveFolderConfirm"
+        });
+        if (confirmed) ViewModel.DissolveFolder(id);
     });
     private async void RetrySave_Click(object sender, RoutedEventArgs e) => await ViewModel.FlushCollectionAsync();
     private async void RefreshReferences_Click(object sender, RoutedEventArgs e)

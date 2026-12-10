@@ -13,15 +13,9 @@ public sealed class WindowsSpaceRecycler(Func<nint>? getOwner = null) : ISpaceRe
     {
         var owner = getOwner?.Invoke() ?? 0;
         var selected = snapshot.CollapseSelection(selection);
-        var result = new TaskCompletionSource<SpaceRecycleReport>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var worker = new Thread(() =>
-        {
-            try { result.SetResult(Recycle(snapshot, selected, progress, token, owner)); }
-            catch (Exception error) { result.SetException(error); }
-        }) { IsBackground = true, Name = "FileAssistant Recycle Bin" };
-        worker.SetApartmentState(ApartmentState.STA);
-        worker.Start();
-        return result.Task;
+        return ShellRecycleOperation.RunOnStaAsync(
+            () => Recycle(snapshot, selected, progress, token, owner),
+            "FileAssistant Recycle Bin");
     }
 
     public void OpenRecycleBin() => Process.Start(new ProcessStartInfo("shell:RecycleBinFolder") { UseShellExecute = true });

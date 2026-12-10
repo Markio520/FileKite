@@ -20,7 +20,110 @@ internal sealed class NamingJournal
 }
 internal sealed class NamingJournalStore(string directory)
 {
+    private readonly record struct NamingJournalDelta(
+        string Op,
+        int Index = 0,
+        NamingStep? Step = null,
+        int Remaining = 0,
+        bool Restoring = false,
+        int? UndoIndex = null,
+        string? Error = null);
+
+    internal sealed class Session : IDisposable
+    {
+        private readonly NamingJournalStore owner;
+        private readonly NamingJournal journal;
+        private readonly string logPath;
+        private FileStream? stream;
+        private bool dirty;
+
+        public Session(NamingJournalStore owner, NamingJournal journal)
+        {
+            this.owner = owner;
+            this.journal = journal;
+            owner.SaveSnapshot(journal);
+            logPath = owner.LogPathFor(journal.Id);
+            stream = new FileStream(logPath, FileMode.Create, FileAccess.Write, FileShare.Read, 16 * 1024);
+        }
+
+        public void AppendStep(NamingStep step)
+        {
+            journal.Steps.Add(step);
+            journal.Remaining = journal.Steps.Count;
+            WriteDelta(new("add", Step: step, Remaining: journal.Remaining));
+        }
+
+        public void ReplaceStep(int index, NamingStep step)
+        {
+            journal.Steps[index] = step;
+            WriteDelta(new("set", Index: index, Step: step, Remaining: journal.Remaining));
+        }
+
+        public void AppendBatch(ReadOnlySpan<NamingStep> steps, bool flushToDisk)
+        {
+            foreach (var step in steps)
+            {
+                journal.Steps.Add(step);
+                journal.Remaining = journal.Steps.Count;
+                WriteDeltaCore(new("add", Step: step, Remaining: journal.Remaining));
+            }
+            stream?.Flush(flushToDisk);
+            dirty = true;
+        }
+
+        public void FlushDisk() => stream?.Flush(true);
+
+        public void SyncFull()
+        {
+            CloseStream();
+            owner.SaveSnapshot(journal);
+            DeleteLogQuietly();
+            dirty = false;
+        }
+
+        private void WriteDelta(NamingJournalDelta delta)
+        {
+            WriteDeltaCore(delta);
+            stream?.Flush(false);
+            dirty = true;
+        }
+
+        private void WriteDeltaCore(NamingJournalDelta delta)
+        {
+            if (stream is null) { owner.SaveSnapshot(journal); return; }
+            JsonSerializer.Serialize(stream, delta);
+            stream.WriteByte((byte)'\n');
+        }
+
+        private void CloseStream()
+        {
+            if (stream is null) return;
+            try { stream.Dispose(); } finally { stream = null; }
+        }
+
+        private void DeleteLogQuietly()
+        {
+            try { if (File.Exists(logPath)) File.Delete(logPath); } catch { }
+        }
+
+        public void Dispose()
+        {
+            CloseStream();
+            if (dirty) owner.SaveSnapshot(journal);
+            DeleteLogQuietly();
+        }
+    }
+
+    public Session OpenSession(NamingJournal journal) => new(this, journal);
+
     public void Save(NamingJournal journal)
+    {
+        SaveSnapshot(journal);
+        var logPath = LogPathFor(journal.Id);
+        try { if (File.Exists(logPath)) File.Delete(logPath); } catch { }
+    }
+
+    private void SaveSnapshot(NamingJournal journal)
     {
         CopyFileSystem.CheckPath(directory);
         Directory.CreateDirectory(directory);
@@ -35,15 +138,51 @@ internal sealed class NamingJournalStore(string directory)
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
+
     private string PathFor(string id) => Guid.TryParseExact(id, "N", out _) ? Path.Combine(directory, id + ".json") : throw new ArgumentException("恢复记录编号无效。");
+    private string LogPathFor(string id) => Guid.TryParseExact(id, "N", out _) ? Path.Combine(directory, id + ".jsonl") : throw new ArgumentException("恢复记录编号无效。");
+
     public NamingJournal Read(string id)
     {
         var path = PathFor(id);
         CopyFileSystem.CheckPath(path);
         var journal = JsonSerializer.Deserialize<NamingJournal>(File.ReadAllText(path)) ?? throw new IOException("恢复记录为空。");
+        var logPath = LogPathFor(id);
+        if (File.Exists(logPath))
+        {
+            CopyFileSystem.CheckPath(logPath);
+            ReplayLog(journal, logPath);
+        }
         if (journal.Version != 1 || journal.Id != id || journal.Steps is null || journal.Steps.Any(step => step is null) ||
             journal.Remaining < 0 || journal.Remaining > journal.Steps.Count) throw new IOException("恢复记录无效。");
         return journal;
+    }
+
+    private static void ReplayLog(NamingJournal journal, string logPath)
+    {
+        foreach (var line in File.ReadLines(logPath))
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            try
+            {
+                var delta = JsonSerializer.Deserialize<NamingJournalDelta>(line);
+                if (delta.Op == "add" && delta.Step is not null)
+                {
+                    journal.Steps.Add(delta.Step);
+                    journal.Remaining = delta.Remaining;
+                }
+                else if (delta.Op == "set" && delta.Step is not null && delta.Index >= 0 && delta.Index < journal.Steps.Count)
+                {
+                    journal.Steps[delta.Index] = delta.Step;
+                    journal.Remaining = delta.Remaining;
+                }
+            }
+            catch (JsonException)
+            {
+                // Ignore a torn final line written during an abrupt power loss.
+                break;
+            }
+        }
     }
     public void Prune(DateTimeOffset before, CancellationToken token)
     {

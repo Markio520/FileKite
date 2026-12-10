@@ -12,6 +12,7 @@ namespace FileAssistant.App;
 public partial class App
 {
     private TrayMenuWindow? trayMenu;
+    private DoubleCtrlHook? doubleCtrlHook;
     private CancellationTokenSource? backgroundTrimCts;
     private static bool BackgroundLaunch => Environment.GetCommandLineArgs().Contains("--background", StringComparer.OrdinalIgnoreCase);
     private static string[] LaunchArguments() => Environment.GetCommandLineArgs().Skip(1).ToArray();
@@ -50,8 +51,10 @@ public partial class App
     private void InstallDesktopShell()
     {
         shell = new(WindowHandle, Preferences.Current.Shortcuts, InterfaceText.Brand, AppIconAssets.Ico(Preferences.Current.AppIcon), Preferences.Current.ShortcutFocus);
-        shell.HotkeySuspensionChanged += () => { ApplyWheelPreferences(); GlobalInputPauseChanged?.Invoke(); };
+        shell.HotkeySuspensionChanged += () => { ApplyWheelPreferences(); ApplyGlobalQuickLookPreferences(); ApplyDoubleCtrlPreferences(); GlobalInputPauseChanged?.Invoke(); };
         ApplyWheelPreferences();
+        ApplyGlobalQuickLookPreferences();
+        ApplyDoubleCtrlPreferences();
         shell.MenuLabel = cmd => cmd switch
         {
             TrayCommand.Open => InterfaceText.Get("打开主窗口", "Open main window"),
@@ -86,10 +89,6 @@ public partial class App
         });
         trayDrop = new(shell, ActivatePathsAsync);
         Preferences.PrepareChange = PrepareSettings;
-        // Migrate the legacy Run value and refresh the path when an unpackaged build moves.
-        try { DesktopShell.SetLoginStartup(Preferences.Current.StartAtLogin); } catch (Exception error) { ReportFailure(error); }
-        if (Preferences.Current.ExplorerMenu)
-            try { SetExplorerMenu(Preferences.Current); } catch (Exception error) { ReportFailure(error); }
         SyncShortcutIcons(Preferences.Current.AppIcon);
     }
 
@@ -113,9 +112,6 @@ public partial class App
 
     private void PrepareSettings(AppSettings previous, AppSettings next)
     {
-        // A language change rebuilds the main window's XAML input elements. Retire the
-        // hidden tray window while its original non-client input site is still valid.
-        if (previous.Language != next.Language) ReleaseIdleTrayMenu();
         if (previous.AppIcon != next.AppIcon)
         {
             var path = AppIconAssets.Ico(next.AppIcon);
@@ -156,8 +152,32 @@ public partial class App
     internal static event Action? GlobalInputPauseChanged;
     public static void SetShortcutRecording(bool recording)
     {
-        var shell = ((App)Current).shell;
+        var app = (App)Current;
+        var shell = app.shell;
         if (recording) shell?.SuspendHotkeys(); else shell?.ResumeHotkeys();
+        app.ApplyGlobalQuickLookPreferences();
+        app.ApplyDoubleCtrlPreferences();
+    }
+
+    private void ApplyDoubleCtrlPreferences()
+    {
+        if (closing) return;
+        bool active = Preferences.Current.DoubleCtrlLauncher && !GlobalInputPaused && !SettingsDialog.IsRecordingShortcut;
+        if (active && doubleCtrlHook is null)
+        {
+            doubleCtrlHook = new DoubleCtrlHook(() => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (closing || decidingClose || GlobalInputPaused || SettingsDialog.IsRecordingShortcut) return;
+                try { ToggleLauncher(); } catch (Exception error) { ReportFailure(error); }
+            }));
+        }
+        doubleCtrlHook?.Configure(active);
+    }
+
+    private void DisposeDoubleCtrlHook()
+    {
+        doubleCtrlHook?.Dispose();
+        doubleCtrlHook = null;
     }
     public static async Task<string?> TrySetShortcutAsync(ShortcutAction action, string chord)
     {
@@ -214,6 +234,10 @@ public partial class App
         if (old!.ShortcutFocus != s.ShortcutFocus) shell?.ConfigureFocus(s.ShortcutFocus);
         if (old.Wheel != s.Wheel || old.Mode != s.Mode || old.Palette != s.Palette || old.Language != s.Language || old.AppIcon != s.AppIcon || old.Animations != s.Animations)
             ApplyWheelPreferences();
+        if (old.GlobalQuickLook != s.GlobalQuickLook)
+            ApplyGlobalQuickLookPreferences();
+        if (old.DoubleCtrlLauncher != s.DoubleCtrlLauncher)
+            ApplyDoubleCtrlPreferences();
         if (old!.PrewarmIndex != s.PrewarmIndex && s.PrewarmIndex) indexWarmup = WarmIndexAsync(waitForFrame: false);
         if (old.IndexedVolumes != s.IndexedVolumes && indexRuntime is not null) _ = UpdateVolumesAsync();
         if (old.Units != s.Units || old.ShowExtensions != s.ShowExtensions)
@@ -238,55 +262,84 @@ public partial class App
         catch (Exception error) { ReportFailure(error); }
     }
 
-    private static void RestoreMain()
+    private static Features.Workspace.WorkspacePage RestoreMain()
     {
         if (Current is App app) app.CancelBackgroundTrim();
+        var page = ((MainWindow)Window).LoadWorkspace();
+        bool wasHidden = !Window.AppWindow.IsVisible;
         Window.AppWindow.Show();
         if (Window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
         Window.Activate();
         SetForegroundWindow(WindowHandle);
+        if (wasHidden) page.ResumeSearchFromTray();
+        return page;
     }
 
     private void CancelBackgroundTrim()
     {
-        backgroundTrimCts?.Cancel();
-        backgroundTrimCts?.Dispose();
+        var pending = backgroundTrimCts;
         backgroundTrimCts = null;
+        pending?.Cancel();
     }
 
     private void HideMainWindowToTray()
     {
+        ((MainWindow)Window).WorkspacePage?.PauseSearchForTray();
         Window.AppWindow.Hide();
         ReleaseIdleLauncher();
         ReleaseIdleTrayMenu();
-        ScheduleBackgroundTrim(500, 1500);
+        _ = ScheduleBackgroundTrimAsync(800);
     }
 
     private void ReleaseIdleTrayMenu()
     {
-        if (trayMenu is { IsShown: false })
+        if (!SettingsDialog.IsOpen && trayMenu is { IsShown: false })
             trayMenu.Release();
+    }
+
+    internal static void RetireTrayAfterSettings()
+    {
+        if (Current is App { closing: false } app) app.trayMenu?.RetireWhenIdle();
+    }
+
+    internal static Task RetireTrayBeforeSettingsAsync()
+    {
+        if (Current is not App { closing: false, trayMenu: { IsShown: false } menu } app || SettingsDialog.IsOpen)
+            return Task.CompletedTask;
+        var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Close on a fresh dispatcher turn, before a ContentDialog opens its input context.
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            try
+            {
+                if (!app.closing && ReferenceEquals(app.trayMenu, menu)) app.ReleaseIdleTrayMenu();
+                retired.TrySetResult();
+            }
+            catch (Exception error) { retired.TrySetException(error); }
+        })) retired.TrySetResult();
+        return retired.Task;
     }
 
     private void OnTrayMenuReleased()
     {
         trayMenu = null;
         if (!closing && !Window.AppWindow.IsVisible)
-            ScheduleBackgroundTrim(450);
+            _ = ScheduleBackgroundTrimAsync(450);
     }
 
-    private void ScheduleBackgroundTrim(params int[] delaysMs)
+    private async Task ScheduleBackgroundTrimAsync(int delayMs)
     {
-        CancelBackgroundTrim();
         if (closing) return;
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        CancelBackgroundTrim();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         backgroundTrimCts = cts;
-        _ = Bootstrap.MemoryReclaimer.TrimSettledAsync(
-            () => !closing && !Window.AppWindow.IsVisible && launcher is null && trayMenu is null,
-            cts.Token,
-            compactLoh: true,
-            delaysMs);
+        try { await Bootstrap.MemoryReclaimer.TrimSettledAsync(CanTrimBackgroundMemory, cts.Token, delayMs); }
+        finally { if (ReferenceEquals(backgroundTrimCts, cts)) backgroundTrimCts = null; }
     }
+
+    private bool CanTrimBackgroundMemory() =>
+        !closing && !HasActiveWork && !Window.AppWindow.IsVisible && launcher is null && trayMenu is null &&
+        globalQuickLook is not { IsShown: true } && locksmithWindows.Count == 0;
 
     private async Task HandleTrayAsync(TrayCommand command)
     {
@@ -295,11 +348,20 @@ public partial class App
         {
             if (command == TrayCommand.Exit) { await RequestExitAsync(forceQuit: true); return; }
             if (command == TrayCommand.Launcher) { ToggleLauncher(); return; }
-            RestoreMain();
-            if (command == TrayCommand.Staging) ((MainWindow)Window).WorkspacePage?.ShowStaging();
-            if (command is TrayCommand.Settings or TrayCommand.Index && ((MainWindow)Window).WorkspacePage is { } workspace)
+            bool opensSettings = command is TrayCommand.Settings or TrayCommand.Index;
+            if (opensSettings)
+            {
+                await RetireTrayBeforeSettingsAsync();
+                if (closing || decidingClose) return;
+            }
+            var workspace = RestoreMain();
+            await workspace.WaitUntilLoadedAsync(lifetime.Token);
+            if (closing) return;
+            if (command == TrayCommand.Staging) workspace.ShowStaging();
+            if (opensSettings)
                 await workspace.OpenSettingsAsync(initialPage: command == TrayCommand.Index ? "search" : null);
         }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception e) { ReportFailure(e); }
     }
 
@@ -312,9 +374,16 @@ public partial class App
             await collectionsLoading;
             if (closing) return;
             var dest = Preferences.Current.DropTarget;
-            if (dest != DropDestination.SilentStaging) RestoreMain();
-            if (((MainWindow)Window).WorkspacePage is { } page) await page.ImportExternalAsync(paths, dest);
+            if (dest == DropDestination.SilentStaging)
+                await Workspace.QueueImportPathsAsync(paths, inputLifetime.Token);
+            else
+            {
+                var page = RestoreMain();
+                await page.WaitUntilLoadedAsync(inputLifetime.Token);
+                await page.ImportExternalAsync(paths, dest);
+            }
         }
+        catch (OperationCanceledException) when (closing) { }
         catch (Exception error) { ReportFailure(error); }
     }
 
@@ -346,7 +415,7 @@ public partial class App
 
     private bool HasActiveWork => Jobs.HasRunningJobs || Copy.IsBusy || Conversion.IsBusy || Naming.IsBusy ||
         Cleanup.IsBusy || Space.IsBusy || EngineSettings.IsBusy || Search.IsBusy || Workspace.IsLoading ||
-        CopyInput.IsLoading || Conversion.Input.IsLoading || Naming.Input.IsLoading || !indexWarmup.IsCompleted ||
+        CopyInput.IsLoading || Conversion.Input.IsLoading || Naming.Input.IsLoading ||
         ((MainWindow)Window).WorkspacePage?.IsProcessingDuplicates == true;
 
     private void OnBatchCompleted(object? sender, BatchCompletion result)
@@ -362,6 +431,14 @@ public partial class App
 
     private async Task RunStartupMaintenanceAsync()
     {
+        var currentPrefs = Preferences.Current;
+        await Task.Run(() =>
+        {
+            // Migrate the legacy Run value and refresh the path when an unpackaged build moves.
+            try { DesktopShell.SetLoginStartup(currentPrefs.StartAtLogin); } catch (Exception error) { ReportFailure(error); }
+            if (currentPrefs.ExplorerMenu)
+                try { SetExplorerMenu(currentPrefs); } catch (Exception error) { ReportFailure(error); }
+        });
         try { await SettingsOperations.PruneExpiredAsync(); } catch (Exception e) { ReportFailure(e); }
         try
         {

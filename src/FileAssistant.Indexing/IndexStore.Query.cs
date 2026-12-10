@@ -113,6 +113,22 @@ public sealed partial class IndexStore
             return rows;
         });
 
+    public long? ReadDirectoryLogicalBytes(IndexInfo info, string directory, CancellationToken token)
+    {
+        if (!info.HasFullSnapshot || !Within(directory, info.Root)) return null;
+        return Read<long?>(info, token, (db, tx) =>
+        {
+            PrepareDirectoryLookup(db, tx, info.Root);
+            using var command = Command(db, tx, """
+                SELECT e.logical,e.flags FROM live_dirs d JOIN entries e ON e.id=d.id
+                WHERE d.path=$p0 COLLATE WINORD ORDER BY d.path=$p0 COLLATE BINARY DESC LIMIT 1
+                """, directory);
+            using var row = command.ExecuteReader();
+            if (!row.Read() || ((SpaceEntryFlags)row.GetInt32(1) & SpaceEntryFlags.Partial) != 0) return null;
+            return row.GetInt64(0);
+        });
+    }
+
     private T Read<T>(IndexInfo info, CancellationToken token, Func<SqliteConnection, SqliteTransaction, T> read)
     {
         token.ThrowIfCancellationRequested();

@@ -1,22 +1,29 @@
 ﻿using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using FileAssistant.Core.Models;
 
 namespace FileAssistant.Core.Features.Search;
 
 /// <summary>The supported query subset is shared by indexed, folder and batch search.</summary>
 public static class SearchRules
 {
+    public static bool MayContainContentFilter(string text) =>
+        text.Contains("content:", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("content：", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("正文:", StringComparison.Ordinal) ||
+        text.Contains("正文：", StringComparison.Ordinal);
+
     public static string Extensions(SearchKind kind) => kind switch
     {
-        SearchKind.Images => "jpg;jpeg;png;webp;gif;bmp;tif;tiff;heic;heif;avif;svg;ico",
-        SearchKind.Documents => "pdf;doc;docx;odt;xls;xlsx;ods;ppt;pptx;odp;txt;md;csv;tsv;rtf;log",
-        SearchKind.Archives => "zip;7z;rar;tar;gz;bz2;xz",
-        SearchKind.Video => "mp4;mov;mkv;avi;wmv;webm;m4v",
-        SearchKind.Audio => "mp3;wav;flac;aac;m4a;ogg;opus;wma;aiff;aif",
-        SearchKind.Executables => "exe;msi;com;bat;cmd",
-        SearchKind.Applications => "exe;lnk;bat;cmd;msi",
-        SearchKind.Media => Extensions(SearchKind.Video) + ";" + Extensions(SearchKind.Audio),
+        SearchKind.Images => FileCategoryCatalog.ImageExtensionList,
+        SearchKind.Documents => FileCategoryCatalog.DocumentExtensionList,
+        SearchKind.Archives => FileCategoryCatalog.ArchiveExtensionList,
+        SearchKind.Video => FileCategoryCatalog.VideoExtensionList,
+        SearchKind.Audio => FileCategoryCatalog.AudioExtensionList,
+        SearchKind.Executables => FileCategoryCatalog.ExecutableExtensionList,
+        SearchKind.Applications => FileCategoryCatalog.ApplicationExtensionList,
+        SearchKind.Media => FileCategoryCatalog.MediaExtensionList,
         _ => string.Empty
     };
 
@@ -30,6 +37,7 @@ public static class SearchRules
             throw new SearchException("开始日期不能晚于结束日期。");
         if (request.Text.Length > 2048) throw new SearchException("搜索内容过长，请缩短到 2048 个字符以内。");
         List<List<SearchTerm>> groups = [[]];
+        bool supportsContent = request.ContentLimitMB.HasValue;
         foreach (var token in Tokenize(request.Text))
         {
             if (token == "|")
@@ -38,7 +46,7 @@ public static class SearchRules
                 groups.Add([]);
             }
             else groups[^1].Add(ParseTerm(token, request.MatchPath, now ?? DateTimeOffset.Now, request.PinyinSearch,
-                request.ContentLimitMB.HasValue, contentMatcher));
+                supportsContent, contentMatcher, request.SearchContent && supportsContent));
         }
         if (groups.Count > 1 && groups[^1].Count == 0) throw new SearchException("“|” 后缺少搜索条件。");
         var filters = new List<SearchTerm>();
@@ -134,6 +142,7 @@ public static class SearchRules
 
     private static IEnumerable<string> Tokenize(string text)
     {
+        var rawTokens = new List<string>();
         var token = new StringBuilder();
         var quoted = false;
         foreach (var c in text)
@@ -141,24 +150,73 @@ public static class SearchRules
             if (c == '"') { quoted = !quoted; token.Append(c); }
             else if (!quoted && (char.IsWhiteSpace(c) || c == '|'))
             {
-                if (token.Length > 0) { yield return token.ToString(); token.Clear(); }
-                if (c == '|') yield return "|";
+                if (token.Length > 0) { rawTokens.Add(token.ToString()); token.Clear(); }
+                if (c == '|') rawTokens.Add("|");
             }
             else token.Append(c);
         }
         if (quoted) throw new SearchException("引号尚未闭合，请补上右侧双引号。");
-        if (token.Length > 0) yield return token.ToString();
+        if (token.Length > 0) rawTokens.Add(token.ToString());
+
+        // Forgive accidental space after value-taking prefixes such as "content: 合同" or "正文：合同".
+        for (int i = 0; i < rawTokens.Count; i++)
+        {
+            var cur = NormalizePrefixColon(rawTokens[i]);
+            if (IsDanglingValuePrefix(cur) && i + 1 < rawTokens.Count && rawTokens[i + 1] != "|")
+            {
+                yield return cur + rawTokens[++i];
+            }
+            else
+            {
+                yield return cur;
+            }
+        }
+    }
+
+    private static string NormalizePrefixColon(string token)
+    {
+        if (token.StartsWith('"')) return token;
+        int bang = 0;
+        while (bang < token.Length && token[bang] == '!') bang++;
+        var rest = token.AsSpan(bang);
+        int fwColon = rest.IndexOf('：');
+        if (fwColon <= 1) return token;
+        var prefix = rest[..fwColon];
+        if (prefix.Equals("content", StringComparison.OrdinalIgnoreCase) ||
+            prefix.Equals("正文", StringComparison.OrdinalIgnoreCase) ||
+            prefix.Equals("ext", StringComparison.OrdinalIgnoreCase) ||
+            prefix.Equals("size", StringComparison.OrdinalIgnoreCase) ||
+            prefix.Equals("dm", StringComparison.OrdinalIgnoreCase) ||
+            prefix.Equals("date", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Concat(token.AsSpan(0, bang + fwColon), ":", rest[(fwColon + 1)..]);
+        }
+        return token;
+    }
+
+    private static bool IsDanglingValuePrefix(string token)
+    {
+        if (!token.EndsWith(':') || token.StartsWith('"')) return false;
+        int bang = 0;
+        while (bang < token.Length && token[bang] == '!') bang++;
+        var name = token.AsSpan(bang, token.Length - bang - 1);
+        return name.Equals("content", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("正文", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("ext", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("size", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("dm", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("date", StringComparison.OrdinalIgnoreCase);
     }
 
     private static SearchTerm ParseTerm(string token, bool matchPath, DateTimeOffset now, bool pinyin = false,
-        bool supportsContent = false, Func<SearchFile, string, bool>? contentMatcher = null)
+        bool supportsContent = false, Func<SearchFile, string, bool>? contentMatcher = null, bool alsoMatchContent = false)
     {
         if (token.StartsWith('!'))
         {
             int count = 0;
             while (count < token.Length && token[count] == '!') count++;
             if (count == token.Length) throw new SearchException("“!” 后需要排除的名称或条件。");
-            var inner = ParseTerm(token[count..], matchPath, now, pinyin, supportsContent, contentMatcher);
+            var inner = ParseTerm(token[count..], matchPath, now, pinyin, supportsContent, contentMatcher, alsoMatchContent: false);
             if (count % 2 == 0) return inner;
             return new(f => !inner.Matches(f), "!<" + inner.Expression + ">", inner.Condition with { Negated = !inner.Condition.Negated });
         }
@@ -169,7 +227,7 @@ public static class SearchRules
             var value = token[(colon + 1)..].Trim('"');
             switch (name)
             {
-                case "content" when supportsContent:
+                case "content" or "正文" when supportsContent:
                     if (string.IsNullOrEmpty(value)) throw new SearchException("请在 content: 后填写要查找的文本。");
                     return new(f => !f.IsFolder && contentMatcher?.Invoke(f, value) == true, "content:\"" + value + "\"",
                         new(SearchField.Content, "contains", value));
@@ -189,7 +247,7 @@ public static class SearchRules
                     var bytes = (long)(amount * factor);
                     var op = size.Groups[1].Value;
                     return new(f => !f.IsFolder && f.Size is { } s && (op switch { ">" => s > bytes, ">=" => s >= bytes, "<" => s < bytes, "<=" => s <= bytes, _ => s == bytes }), $"file: size:{op}{bytes}", new(SearchField.Size, op.Length == 0 ? "=" : op, bytes));
-                case "dm":
+                case "dm" or "date":
                     DateTimeOffset from, to;
                     try
                     {
@@ -214,15 +272,22 @@ public static class SearchRules
         {
             ReadOnlySpan<char> candidate = usePath ? file.FullPath.AsSpan() : file.NameSpan;
             if (wildcard != null) return wildcard.IsMatch(candidate);
-            return candidate.Contains(text, StringComparison.OrdinalIgnoreCase) ||
-                alsoPinyin && !Ascii.IsValid(candidate) && SearchPinyin.Matches(file.Name, text);
+            if (candidate.Contains(text, StringComparison.OrdinalIgnoreCase) ||
+                alsoPinyin && !Ascii.IsValid(candidate) && SearchPinyin.Matches(file.Name, text))
+                return true;
+            return alsoMatchContent && !usePath && !file.IsFolder && contentMatcher?.Invoke(file, text) == true;
+        }
+        if (alsoMatchContent && !usePath && wildcard is null)
+        {
+            return new(Matches, "(\"" + text + "\" | content:\"" + text + "\")",
+                new(SearchField.NameOrContent, "contains", text));
         }
         return new(Matches,
             (usePath ? "path:" : "") + "\"" + text + "\"", new(usePath ? SearchField.Path : SearchField.Name, wildcard is null ? "contains" : "glob", (object?)wildcard ?? text));
     }
 }
 
-public enum SearchField { Name, Path, Extension, Folder, Size, Modified, Content }
+public enum SearchField { Name, Path, Extension, Folder, Size, Modified, Content, NameOrContent }
 
 public sealed record SearchCondition(SearchField Field, string Operation, object Value, object? Upper = null, bool Negated = false);
 

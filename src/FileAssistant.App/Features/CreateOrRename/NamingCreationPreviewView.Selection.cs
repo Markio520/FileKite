@@ -192,11 +192,13 @@ public sealed partial class NamingCreationPreviewView
 
     private void UpdateSelectionVisuals()
     {
+        var accentBrush = ThemeBrush("WorkspaceAccentSubtleBrush");
+        var borderBrush = ThemeBrush("WorkspaceBorderBrush");
         foreach (var row in rows)
         {
             var isSelected = selectedRows.Contains(row);
-            row.Root.Background = isSelected ? ThemeBrush("WorkspaceAccentSubtleBrush") : new SolidColorBrush(Colors.Transparent);
-            row.Root.BorderBrush = isSelected ? ThemeBrush("WorkspaceBorderBrush") : new SolidColorBrush(Colors.Transparent);
+            row.Root.Background = isSelected ? accentBrush : TransparentBrush;
+            row.Root.BorderBrush = isSelected ? borderBrush : TransparentBrush;
         }
         UpdateOutlineSummary();
     }

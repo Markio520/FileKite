@@ -138,6 +138,7 @@
                         Severity="Warning"
                         Message="{x:Bind ViewModel.FormatFeedback, Mode=OneWay}" />
                     <Button
+                        Style="{StaticResource WorkspaceToolbarButtonStyle}"
                         controls:WorkspaceLocalization.Content="前往引擎管理"
                         Command="{x:Bind ViewModel.OpenEngineManagementCommand}"
                         Visibility="{x:Bind ViewModel.HasMissingEngine, Mode=OneWay}"
@@ -476,7 +477,7 @@
                         TextWrapping="Wrap"
                         Visibility="{x:Bind ViewModel.HasStatusMessage, Mode=OneWay}"
                         AutomationProperties.LiveSetting="Polite" />
-                    <Button controls:WorkspaceLocalization.Content="预览所选文件" FontSize="12" Padding="9,4" Visibility="{x:Bind ViewModel.Input.HasSelection, Mode=OneWay}">
+                    <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="预览所选文件" FontSize="12" Padding="10,4" Visibility="{x:Bind ViewModel.Input.HasSelection, Mode=OneWay}">
                         <Button.Flyout>
                             <Flyout Placement="Left">
                                 <StackPanel Width="310" Spacing="6">
@@ -572,7 +573,7 @@
                 <Border Visibility="{x:Bind ViewModel.ShowResultPanel, Mode=OneWay}">
                     <StackPanel Spacing="10">
                         <controls:BatchResultHeader Summary="{x:Bind ViewModel.ResultSummary, Mode=OneWay}" />
-                        <Button controls:WorkspaceLocalization.Content="查看结果明细" HorizontalAlignment="Left" Visibility="{x:Bind ViewModel.HasPreviewDetails, Mode=OneWay}">
+                        <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="查看结果明细" HorizontalAlignment="Left" Visibility="{x:Bind ViewModel.HasPreviewDetails, Mode=OneWay}">
                             <Button.Flyout>
                                 <Flyout Placement="Left">
                                     <ListView
@@ -586,51 +587,21 @@
                                 </Flyout>
                             </Button.Flyout>
                         </Button>
-                        <Border
-                            Style="{StaticResource WorkspaceSubtleCardStyle}"
-                            Padding="10"
-                            Visibility="{x:Bind ViewModel.HasOutputs, Mode=OneWay}">
-                            <StackPanel Spacing="8">
-                                <TextBlock
-                                    controls:WorkspaceLocalization.Text="继续处理本次产物"
-                                    Style="{StaticResource WorkspaceCaptionStyle}"
-                                    FontWeight="SemiBold" />
-                                <Grid ColumnSpacing="6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Button
-                                        controls:WorkspaceLocalization.Content="用新文件去改名"
-                                        Click="HandoffToNaming_Click"
-                                        FontSize="12"
-                                        Padding="8,5"
-                                        HorizontalAlignment="Stretch"
-                                        controls:WorkspaceLocalization.Tip="将本次转换生成的新文件送入批量改名" />
-                                    <Button
-                                        Grid.Column="1"
-                                        controls:WorkspaceLocalization.Content="用新文件去整理"
-                                        Click="HandoffToCopy_Click"
-                                        FontSize="12"
-                                        Padding="8,5"
-                                        HorizontalAlignment="Stretch"
-                                        controls:WorkspaceLocalization.Tip="将本次转换生成的新文件送入文件整理" />
-                                </Grid>
-                                <Button
-                                    controls:WorkspaceLocalization.Content="新文件加入暂存区"
-                                    Click="HandoffToStaging_Click"
-                                    FontSize="12"
-                                    Padding="10,5"
-                                    HorizontalAlignment="Stretch"
-                                    controls:WorkspaceLocalization.Tip="将本次生成的新文件加入暂存区，方便后续跨模块复用" />
-                                <Button
-                                    controls:WorkspaceLocalization.Content="查看本次输出"
-                                    Command="{x:Bind ViewModel.ShowOutputsCommand}"
-                                    FontSize="12"
-                                    Padding="10,5"
-                                    HorizontalAlignment="Stretch" />
-                            </StackPanel>
-                        </Border>
+                        <controls:BatchOutputHandoffCard
+                            Visibility="{x:Bind ViewModel.HasOutputs, Mode=OneWay}"
+                            PrimaryGlyph="&#xE8AC;"
+                            PrimaryText="批量改名"
+                            PrimaryName="用新文件去改名"
+                            PrimaryTip="将本次转换生成的新文件送入批量改名"
+                            PrimaryClick="HandoffToNaming_Click"
+                            SecondaryGlyph="&#xE8C8;"
+                            SecondaryText="复制整理"
+                            SecondaryName="用新文件去整理"
+                            SecondaryTip="将本次转换生成的新文件送入文件整理"
+                            SecondaryClick="HandoffToCopy_Click"
+                            StageTip="将本次生成的新文件加入暂存区，方便后续跨模块复用"
+                            StageClick="HandoffToStaging_Click"
+                            ShowOutputsCommand="{x:Bind ViewModel.ShowOutputsCommand, Mode=OneWay}" />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -644,7 +615,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <ProgressBar IsIndeterminate="True" VerticalAlignment="Center" controls:WorkspaceLocalization.Name="正在检查转换计划" />
-                        <Button controls:WorkspaceLocalization.Content="取消检查" Command="{x:Bind ViewModel.CancelCommand}" Grid.Column="1" />
+                        <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="取消检查" Command="{x:Bind ViewModel.CancelCommand}" Grid.Column="1" />
                     </Grid>
                     <Grid>
                         <Grid ColumnSpacing="6" Visibility="{x:Bind ViewModel.ShowSettings, Mode=OneWay}">

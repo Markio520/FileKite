@@ -5,11 +5,13 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
+using Windows.UI;
 
 namespace FileAssistant.App.Features.Settings;
 
@@ -28,14 +30,15 @@ public sealed partial class SettingsDialog
             "用 open_filekite_sidebar 打开工作台。按回传的指令和证据回答。预览批处理或解锁后，须取得用户对该方案或进程的明确确认。判断能否删除前，若无取证数据，先用 filekite_inspect_path 检查路径。逐项说明用途与软件归属、风险与删后影响、更稳妥的清理建议。先用 filekite_recycle_paths 预览清单，只有用户明确确认这些路径后才传 confirmed=true。只移入回收站，遵守保护策略。",
             "Open the workbench with open_filekite_sidebar and answer the returned command using its evidence. Preview batch and unlock operations and obtain explicit approval for the plan or processes. Before advising on deletion, use filekite_inspect_path if evidence is missing. For each path explain its purpose and owner, risk and impact, and safer cleanup options. Preview with filekite_recycle_paths. Set confirmed=true only after the user explicitly approves those exact paths. Use the Recycle Bin and honor protected paths.");
 
-        var detectedList = new StackPanel { Spacing = 6 };
-        var undetectedList = new StackPanel { Spacing = 6 };
+        var detectedGroupHost = new Border { Style = LocalStyle("SettingGroupCard") };
+        var undetectedList = new StackPanel();
         Expander? otherClientsExpander = null;
         Button? installAllButton = null;
+        TextBlock? clientSummaryMetric = null;
 
-        // Top Service Hero Card (clean inset-badge texture matching Engines & Focus pages)
+        // Top Service Hub Hero Card (Scheme A: elevated hero + 3-column bottom metric strip)
         AddSection("MCP 服务状态", "MCP service status",
-            "纸鸢 AI 智能体 MCP 服务 自检 测试口令 侧边栏 工作台 sidebar agent server probe",
+            "纸鸢 AI 智能体 MCP 服务 自检 测试小窗 测试口令 侧边栏 工作台 sidebar agent server probe window",
             cards =>
         {
             var statusDot = new Border
@@ -60,8 +63,8 @@ public sealed partial class SettingsDialog
             AutomationProperties.SetAutomationId(statusPill, "Settings.Ai.ServiceStatus");
 
             var subtitleText = available
-                ? T("本机 stdio 工作台服务，主程序关闭也可由 AI 按需唤起",
-                    "Local stdio workbench server; agents can launch it on demand")
+                ? T("本机 stdio 工作台引擎，主程序关闭也可由 AI 按需唤起",
+                    "Local stdio workbench engine; agents can launch it on demand")
                 : T("当前目录缺少 FileKite.McpServer.exe，请重新安装或构建完整包",
                     "FileKite.McpServer.exe is missing; reinstall or rebuild FileKite");
             var subtitle = Label(subtitleText, "SettingCaption");
@@ -73,7 +76,7 @@ public sealed partial class SettingsDialog
             titleStack.Children.Add(Horizontal(8, Label("FileKite MCP Server", "SettingHeading"), statusPill));
             titleStack.Children.Add(subtitle);
 
-            var selfTestBtn = ActionButton(T("自检", "Test"), async () =>
+            var selfTestBtn = ActionButton(T("服务自检", "Self-test"), async () =>
             {
                 statusDot.Style = LocalStyle("SettingStatusDotMuted");
                 statusText.Style = LocalStyle("SettingCaption");
@@ -111,9 +114,27 @@ public sealed partial class SettingsDialog
             }, canExecute: () => available);
             AutomationProperties.SetAutomationId(selfTestBtn, "Settings.Ai.SelfTest");
 
-            var copyPromptBtn = McpCopyButton(T("复制口令", "Copy prompt"), () => testPrompt);
-            AutomationProperties.SetAutomationId(copyPromptBtn, "Settings.Ai.CopyPrompt");
-            ToolTipService.SetToolTip(copyPromptBtn, T($"复制测试口令：「{testPrompt}」", $"Copy test prompt: \"{testPrompt}\""));
+            var testWindowBtn = ActionButton(T("测试小窗", "Test window"), async () =>
+            {
+                var launch = await integrator.LaunchTestWindowAsync();
+                if (launch.Success)
+                {
+                    Notify(T("已唤起独立工作台小窗", "Companion window opened"),
+                        T($"已通过 FileKite.McpServer.exe 拉起并置顶独立小窗（耗时 {launch.ElapsedMs} ms）。",
+                          $"Launched and brought the companion window to front in {launch.ElapsedMs} ms."),
+                        InfoBarSeverity.Success);
+                }
+                else
+                {
+                    Notify(T("独立小窗测试失败", "Companion window test failed"),
+                        launch.Error ?? T("未能唤起独立工作台小窗，请检查 WebView2 运行环境。", "Could not open the companion window. Check WebView2 runtime."),
+                        InfoBarSeverity.Error);
+                }
+            }, canExecute: () => available);
+            testWindowBtn.Style = LocalStyle("SettingPrimaryButton");
+            AutomationProperties.SetAutomationId(testWindowBtn, "Settings.Ai.TestWindow");
+            ToolTipService.SetToolTip(testWindowBtn, T("一键通过 MCP 服务拉起独立小窗，现场验证 WebView2 与前台置顶",
+                "Launch the companion window through FileKite.McpServer.exe to verify WebView2 and foreground wake-up"));
 
             var openDirBtn = AiIconButton("\uE838", T("打开服务所在目录", "Open server folder"), async () =>
             {
@@ -124,14 +145,77 @@ public sealed partial class SettingsDialog
             });
             AutomationProperties.SetAutomationId(openDirBtn, "Settings.Ai.OpenServerDir");
 
-            var heroGrid = new Grid { ColumnSpacing = 12 };
-            heroGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            heroGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            heroGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            Place(heroGrid, AiIconBadge("\uE99A"), 0);
-            Place(heroGrid, titleStack, 1);
-            Place(heroGrid, Horizontal(6, selfTestBtn, copyPromptBtn, openDirBtn), 2);
-            cards.Children.Add(Card(heroGrid, 62));
+            var heroTopGrid = new Grid { ColumnSpacing = 12, Padding = new(16, 14, 16, 13) };
+            heroTopGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            heroTopGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            heroTopGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            Place(heroTopGrid, TintedIconBadge("\uE99A", "WorkspaceAccentBrush", 36, 16), 0);
+            Place(heroTopGrid, titleStack, 1);
+            Place(heroTopGrid, Horizontal(6, selfTestBtn, testWindowBtn, openDirBtn), 2);
+
+            // Bottom 3-column metric strip inside the hero card
+            clientSummaryMetric = Label(T("正在扫描…", "Scanning…"), "SettingHeading");
+            clientSummaryMetric.FontSize = 12;
+            clientSummaryMetric.MaxLines = 1;
+            clientSummaryMetric.TextWrapping = TextWrapping.NoWrap;
+            clientSummaryMetric.TextTrimming = TextTrimming.CharacterEllipsis;
+            var col0 = BuildMetricCell(T("本机客户端", "Local clients"), clientSummaryMetric);
+
+            var engineValue = Label(available ? T("WebView2 就绪", "WebView2 ready") : T("未就绪", "Unavailable"), "SettingHeading");
+            engineValue.FontSize = 12;
+            engineValue.MaxLines = 1;
+            engineValue.TextWrapping = TextWrapping.NoWrap;
+            engineValue.TextTrimming = TextTrimming.CharacterEllipsis;
+            var col1 = BuildMetricCell(T("独立小窗引擎", "Companion UI"), engineValue);
+
+            var copyPromptBtn = McpCopyButton(T("复制", "Copy"), () => testPrompt);
+            copyPromptBtn.MinHeight = 24;
+            copyPromptBtn.Padding = new(8, 1, 8, 1);
+            copyPromptBtn.FontSize = 11;
+            AutomationProperties.SetAutomationId(copyPromptBtn, "Settings.Ai.CopyPrompt");
+            ToolTipService.SetToolTip(copyPromptBtn, T($"复制唤醒口令：「{testPrompt}」", $"Copy wake prompt: \"{testPrompt}\""));
+
+            var promptVal = Label(testPrompt, "SettingHeading");
+            promptVal.FontSize = 12;
+            promptVal.MaxLines = 1;
+            promptVal.TextTrimming = TextTrimming.CharacterEllipsis;
+            var promptLeft = Horizontal(4, Label(T("口令：", "Prompt:"), "SettingCaption"), promptVal);
+            var col2 = new Grid { ColumnSpacing = 6 };
+            col2.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            col2.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            Place(col2, promptLeft, 0);
+            Place(col2, copyPromptBtn, 1);
+
+            var stripGrid = new Grid { ColumnSpacing = 12 };
+            stripGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            stripGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            stripGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            stripGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            stripGrid.ColumnDefinitions.Add(new() { Width = new(1.3, GridUnitType.Star) });
+            Place(stripGrid, col0, 0);
+            Place(stripGrid, new Border { Width = 1, Height = 16, Opacity = 0.6, Style = LocalStyle("SettingRule"), VerticalAlignment = VerticalAlignment.Center }, 1);
+            Place(stripGrid, col1, 2);
+            Place(stripGrid, new Border { Width = 1, Height = 16, Opacity = 0.6, Style = LocalStyle("SettingRule"), VerticalAlignment = VerticalAlignment.Center }, 3);
+            Place(stripGrid, col2, 4);
+
+            var stripHost = new Border
+            {
+                Style = LocalStyle("SettingSubheaderBar"),
+                BorderThickness = new(0, 1, 0, 0),
+                Padding = new(16, 8, 16, 8),
+                CornerRadius = new(0, 0, 11, 11),
+                Child = stripGrid
+            };
+
+            var heroBody = new StackPanel();
+            heroBody.Children.Add(heroTopGrid);
+            heroBody.Children.Add(stripHost);
+            cards.Children.Add(new Border
+            {
+                Style = LocalStyle("SettingHeroAccentCard"),
+                Padding = new(0),
+                Child = heroBody
+            });
         }, showHeading: false);
 
         async Task RefreshClientsAsync()
@@ -140,53 +224,131 @@ public sealed partial class SettingsDialog
             RenderClientLists(snapshot);
         }
 
+        async Task OpenClientConfigFolderAsync(string configPath)
+        {
+            var dir = Directory.Exists(configPath)
+                ? configPath
+                : Path.GetDirectoryName(configPath) ?? AppContext.BaseDirectory;
+            while (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+            {
+                var parent = Path.GetDirectoryName(dir);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, dir, StringComparison.OrdinalIgnoreCase))
+                    break;
+                dir = parent;
+            }
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                dir = AppContext.BaseDirectory;
+            var folder = await StorageFolder.GetFolderFromPathAsync(dir);
+            if (!await Launcher.LaunchFolderAsync(folder))
+                throw new IOException(T("无法打开配置目录。", "Could not open the configuration folder."));
+        }
+
+        MenuFlyoutItem BuildClientMenuItem(string text, string glyph, Func<Task> action, string? automationId = null, bool danger = false)
+        {
+            var icon = Icon(glyph, 13.5);
+            var item = new MenuFlyoutItem
+            {
+                Text = text,
+                Icon = icon
+            };
+            if (danger)
+            {
+                var dangerBrush = new SolidColorBrush(ThemeBrushColor("SystemFillColorCriticalBrush", Color.FromArgb(255, 0xC4, 0x2B, 0x1C)));
+                item.Foreground = dangerBrush;
+                icon.Foreground = dangerBrush;
+            }
+            if (automationId is not null)
+                AutomationProperties.SetAutomationId(item, automationId);
+            item.Click += async (_, _) =>
+            {
+                try { await action(); }
+                catch (OperationCanceledException) { }
+                catch (Exception error) { Notify(T("操作未完成", "Could not complete the action"), error.Message, InfoBarSeverity.Error); }
+            };
+            return item;
+        }
+
         void RenderClientLists(IReadOnlyList<McpClientInfo> snapshot)
         {
-            detectedList.Children.Clear();
             undetectedList.Children.Clear();
 
-            var detected = snapshot.Where(c => c.IsDetected).ToArray();
+            var detected = snapshot.Where(c => c.IsDetected)
+                .OrderBy(c => c.Status switch
+                {
+                    McpClientStatus.NeedsRepair => 0,
+                    McpClientStatus.ConfigInvalid => 1,
+                    McpClientStatus.UpdateAvailable => 2,
+                    McpClientStatus.Connected => 3,
+                    _ => 4
+                })
+                .ToArray();
             var undetected = snapshot.Where(c => !c.IsDetected).ToArray();
-            var actionableCount = detected.Count(c => c.Status is McpClientStatus.NotConfigured or McpClientStatus.UpdateAvailable);
+            var connectedCount = detected.Count(c => c.Status == McpClientStatus.Connected);
+            var actionableCount = detected.Count(c => c.Status is McpClientStatus.NotConfigured or McpClientStatus.UpdateAvailable or McpClientStatus.NeedsRepair);
+
+            if (clientSummaryMetric is not null)
+            {
+                clientSummaryMetric.Text = detected.Length == 0
+                    ? T("未检测到", "None found")
+                    : T($"{connectedCount} / {detected.Length} 已接入", $"{connectedCount} / {detected.Length} connected");
+            }
 
             if (installAllButton is not null)
             {
                 installAllButton.Visibility = actionableCount > 0 ? Visibility.Visible : Visibility.Collapsed;
                 installAllButton.IsEnabled = available && actionableCount > 0;
-                installAllButton.Content = detected.Any(c => c.Status == McpClientStatus.NotConfigured)
-                    ? T($"一键接入全部 ({actionableCount})", $"Connect all ({actionableCount})")
-                    : T($"一键更新全部 ({actionableCount})", $"Update all ({actionableCount})");
+                installAllButton.Content = detected.Any(c => c.Status == McpClientStatus.NeedsRepair)
+                    ? T($"一键处理待办 ({actionableCount})", $"Fix & connect ({actionableCount})")
+                    : detected.Any(c => c.Status == McpClientStatus.NotConfigured)
+                        ? T($"一键接入全部 ({actionableCount})", $"Connect all ({actionableCount})")
+                        : T($"一键更新全部 ({actionableCount})", $"Update all ({actionableCount})");
             }
 
+            var detectedStack = new StackPanel();
             if (detected.Length == 0)
             {
-                detectedList.Children.Add(Card(Texts(
-                    T("暂未检测到已安装的 AI 客户端", "No supported AI clients detected"),
-                    T("可展开下方「其他支持的 AI 客户端」提前写入配置，或使用「手动配置」接入自定义客户端。",
-                      "Expand Other supported AI clients below to pre-configure, or use Manual setup for custom clients."),
-                    "\uE946"), 54));
+                detectedStack.Children.Add(new Border
+                {
+                    Padding = new(16, 14, 16, 14),
+                    Child = Texts(
+                        T("暂未检测到已安装的 AI 客户端", "No supported AI clients detected"),
+                        T("可展开下方「其他支持的 AI 客户端」提前写入配置，或使用「手动配置」接入自定义客户端。",
+                          "Expand Other supported AI clients below to pre-configure, or use Manual setup for custom clients."),
+                        "\uE946")
+                });
             }
             else
             {
-                foreach (var item in detected)
-                    detectedList.Children.Add(BuildClientCard(item));
+                for (int i = 0; i < detected.Length; i++)
+                {
+                    if (i > 0)
+                        detectedStack.Children.Add(Hairline(new(60, 0, 16, 0)));
+                    detectedStack.Children.Add(BuildClientRow(detected[i], isFirst: i == 0, isLast: i == detected.Length - 1));
+                }
+            }
+            detectedGroupHost.Child = detectedStack;
+
+            for (int i = 0; i < undetected.Length; i++)
+            {
+                if (i > 0)
+                    undetectedList.Children.Add(Hairline(new(60, 0, 16, 0)));
+                undetectedList.Children.Add(BuildClientRow(undetected[i], isFirst: false, isLast: i == undetected.Length - 1));
             }
 
-            foreach (var item in undetected)
-                undetectedList.Children.Add(BuildClientCard(item));
-            undetectedList.Children.Add(BuildDshCard());
-
             if (otherClientsExpander is not null)
-                otherClientsExpander.Visibility = Visibility.Visible;
+                otherClientsExpander.Visibility = undetected.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        Border BuildClientCard(McpClientInfo item)
+        FrameworkElement BuildClientRow(McpClientInfo item, bool isFirst, bool isLast)
         {
             var (pillStyle, dotStyle, textStyle, pillLabel) = item.Status switch
             {
                 McpClientStatus.Connected => (
                     "SettingStatusPillOk", "SettingStatusDotOk", "SettingSuccess",
                     T("已接入", "Connected")),
+                McpClientStatus.NeedsRepair => (
+                    "SettingStatusPillWarn", "SettingStatusDotWarn", "SettingWarning",
+                    T("待修复", "Fix needed")),
                 McpClientStatus.UpdateAvailable => (
                     "SettingStatusPillWarn", "SettingStatusDotWarn", "SettingWarning",
                     T("待更新", "Update")),
@@ -201,67 +363,67 @@ public sealed partial class SettingsDialog
                     T("未检测到", "Not found"))
             };
 
-            var capText = item.SupportsSidebar
-                ? item.ConfiguredVersion is { Length: > 0 } ver
-                    ? T($"侧边栏 · v{ver}", $"Sidebar · v{ver}")
-                    : T("侧边栏 + 技能", "Sidebar + skill")
-                : T("独立小窗", "Window");
-            var capLabel = Label(capText, "SettingCaption");
-            capLabel.FontSize = 10.5;
-            capLabel.TextWrapping = TextWrapping.NoWrap;
-            var capBadge = new Border
+            // Axis 2 Line 1: Clean client name (no floating badge that shifts horizontally)
+            var cleanTitle = item.Id switch
             {
-                Style = LocalStyle("SettingBuiltinBadge"),
-                BorderThickness = new(1), CornerRadius = new(4),
-                Padding = new(6, 1, 6, 1), VerticalAlignment = VerticalAlignment.Center,
-                Child = capLabel
+                McpClientId.Dsh => "DSH",
+                McpClientId.Codex => "Codex CLI",
+                _ => item.DisplayName
             };
-
-            var nameLabel = Label(item.DisplayName);
+            var nameLabel = Label(cleanTitle);
             nameLabel.FontWeight = FontWeights.SemiBold;
+            nameLabel.MaxLines = 1;
             nameLabel.TextWrapping = TextWrapping.NoWrap;
+            nameLabel.TextTrimming = TextTrimming.CharacterEllipsis;
 
-            var descText = item.Status switch
-            {
-                McpClientStatus.ConfigInvalid => T(
-                    $"配置解析失败（{item.ErrorDetail ?? "语法错误"}），未做修改",
-                    $"Could not parse config ({item.ErrorDetail ?? "syntax error"}); untouched"),
-                McpClientStatus.UpdateAvailable => T(
-                    "路径或版本已变更，点击更新即可同步",
-                    "Path or version changed; click Update to sync"),
-                McpClientStatus.Connected when item.SupportsSidebar => T(
-                    "重载插件或新开对话，说「用纸鸢打开工作台」",
-                    "Reload plugin or start a new chat to use"),
-                McpClientStatus.Connected => T(
-                    "新开会话，说「用纸鸢打开工作台」唤起小窗",
-                    "Start a new chat and ask for the workbench"),
-                _ => T(
-                    "仅合并 filekite 单条目并先备份原文件",
-                    "Merges only filekite with automatic backup")
-            };
-            var descLabel = Label(descText, item.Status == McpClientStatus.ConfigInvalid ? "SettingWarning" : "SettingCaption");
-            descLabel.MaxLines = 1;
-            descLabel.TextTrimming = TextTrimming.CharacterEllipsis;
-            ToolTipService.SetToolTip(descLabel, $"{descText}\n{item.ConfigPath}");
+            // Axis 2 Line 2: Unified capability prefix + uniform Windows path with middle/end ellipsis
+            var capPrefix = item.SupportsSidebar
+                ? item.ConfiguredVersion is { Length: > 0 } ver
+                    ? T($"侧边栏 + 技能 · v{ver}", $"Sidebar + skill · v{ver}")
+                    : T("侧边栏 + 技能", "Sidebar + skill")
+                : item.Id == McpClientId.Dsh
+                    ? T("DeepSeek Harness · 独立小窗", "DeepSeek Harness · Window")
+                    : T("独立小窗", "Window");
+            var prefixLabel = Label(capPrefix + " · ", "SettingCaption");
+            prefixLabel.FontSize = 11.5;
+            prefixLabel.MaxLines = 1;
+            prefixLabel.TextWrapping = TextWrapping.NoWrap;
+
+            var compactPath = CompactUserPath(item.ConfigPath);
+            var pathLabel = Label(compactPath, "SettingCaption");
+            pathLabel.FontFamily = new FontFamily("Consolas");
+            pathLabel.FontSize = 11;
+            pathLabel.Opacity = 0.88;
+            pathLabel.MaxLines = 1;
+            pathLabel.TextWrapping = TextWrapping.NoWrap;
+            pathLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+
+            var subGrid = new Grid();
+            subGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            subGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            Place(subGrid, prefixLabel, 0);
+            Place(subGrid, pathLabel, 1);
 
             var titleStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            titleStack.Children.Add(Horizontal(7, nameLabel, capBadge));
-            titleStack.Children.Add(descLabel);
+            titleStack.Children.Add(nameLabel);
+            titleStack.Children.Add(subGrid);
+            ToolTipService.SetToolTip(titleStack, $"{item.DisplayName}\n{item.ConfigPath}");
 
+            // Axis 3: Fixed 84x23 status pill column
             var dot = new Border
             {
                 Width = 6, Height = 6, CornerRadius = new(3),
                 Style = LocalStyle(dotStyle), VerticalAlignment = VerticalAlignment.Center
             };
             var badgeText = Label(pillLabel, textStyle);
-            badgeText.FontSize = 11.5;
+            badgeText.FontSize = 11;
             badgeText.FontWeight = FontWeights.SemiBold;
             badgeText.TextWrapping = TextWrapping.NoWrap;
             var statusInner = Horizontal(5, dot, badgeText);
             statusInner.HorizontalAlignment = HorizontalAlignment.Center;
             var statusPill = new Border
             {
-                Width = 84, Height = 24, CornerRadius = new(12),
+                Width = 84, Height = 23, CornerRadius = new(11.5),
                 BorderThickness = new(1), Padding = new(6, 0, 6, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -270,6 +432,7 @@ public sealed partial class SettingsDialog
             };
             AutomationProperties.SetAutomationId(statusPill, $"Settings.Ai.Status.{item.Id}");
 
+            // Axis 4: Strict 2-slot action column [Fixed-width Primary Button + 31x31 More Menu]
             var actions = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -278,170 +441,213 @@ public sealed partial class SettingsDialog
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            var openConfigDirBtn = AiIconButton("\uE838",
-                T($"打开配置目录：{item.ConfigPath}", $"Open config folder: {item.ConfigPath}"),
-                async () =>
-                {
-                    var dir = Directory.Exists(item.ConfigPath)
-                        ? item.ConfigPath
-                        : Path.GetDirectoryName(item.ConfigPath) ?? AppContext.BaseDirectory;
-                    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                    var folder = await StorageFolder.GetFolderFromPathAsync(dir);
-                    if (!await Launcher.LaunchFolderAsync(folder))
-                        throw new IOException(T("无法打开配置目录。", "Could not open the configuration folder."));
-                });
-            AutomationProperties.SetAutomationId(openConfigDirBtn, $"Settings.Ai.Open.{item.Id}");
-
+            double primaryWidth = T("中", "en") == "en" ? 86 : 84;
+            Button primaryBtn;
             if (item.Status == McpClientStatus.ConfigInvalid)
             {
-                actions.Children.Add(openConfigDirBtn);
+                primaryBtn = ActionButton(T("查看目录", "Open dir"), () => OpenClientConfigFolderAsync(item.ConfigPath));
             }
             else
             {
                 var installLabel = item.Status switch
                 {
-                    McpClientStatus.Connected => T("更新", "Sync"),
-                    McpClientStatus.UpdateAvailable => T("一键更新", "Update"),
+                    McpClientStatus.NeedsRepair => T("一键修复", "Fix now"),
+                    McpClientStatus.Connected => T("重新同步", "Resync"),
+                    McpClientStatus.UpdateAvailable => T("立即更新", "Update"),
                     _ => T("一键接入", "Connect")
                 };
-                var installBtn = ActionButton(installLabel, async () =>
+                primaryBtn = ActionButton(installLabel, async () =>
                 {
                     var result = await Task.Run(() => integrator.InstallOrUpdate(item.Id));
                     await RefreshClientsAsync();
-                    var tip = item.SupportsSidebar
-                        ? T("已同步最新侧边栏插件与顾问技能。重载插件或新开对话说「用纸鸢打开工作台」即可使用。",
-                            "Installed the latest sidebar plugin and advisor skill. Reload or open a new chat to use it.")
-                        : T("已写入用户级配置并备份原文件。新开对话说「用纸鸢打开工作台」即可唤起小窗。",
-                            "Merged user config with a backup. Open a new chat and ask FileKite to open the workbench.");
-                    Notify(T($"已接入 {result.Client.DisplayName}", $"Connected {result.Client.DisplayName}"), tip, InfoBarSeverity.Success);
+                    var tip = item.Id == McpClientId.Dsh
+                        ? T("已按 - insert: 补丁语法写入 cordis.patch.yml 并备份原文件。重启 DSH 后说「用纸鸢打开工作台」即可拉起小窗。",
+                            "Wrote '- insert:' patch entry to cordis.patch.yml with backup. Restart DSH and ask FileKite to open the workbench.")
+                        : item.SupportsSidebar
+                            ? T("已同步最新侧边栏插件与顾问技能。重载插件或新开对话说「用纸鸢打开工作台」即可使用。",
+                                "Installed the latest sidebar plugin and advisor skill. Reload or open a new chat to use it.")
+                            : T("已写入用户级配置并备份原文件。新开对话说「用纸鸢打开工作台」即可唤起小窗。",
+                                "Merged user config with a backup. Open a new chat and ask FileKite to open the workbench.");
+                    Notify(item.Status == McpClientStatus.NeedsRepair
+                        ? T($"已修复 {result.Client.DisplayName}", $"Repaired {result.Client.DisplayName}")
+                        : T($"已接入 {result.Client.DisplayName}", $"Connected {result.Client.DisplayName}"),
+                        tip, InfoBarSeverity.Success);
                 }, canExecute: () => available);
-                installBtn.MinWidth = item.Status == McpClientStatus.Connected ? 52 : 78;
-                if (item.Status is McpClientStatus.NotConfigured or McpClientStatus.NotInstalled or McpClientStatus.UpdateAvailable)
-                    installBtn.Style = LocalStyle("SettingPrimaryButton");
-                AutomationProperties.SetAutomationId(installBtn, $"Settings.Ai.Install.{item.Id}");
-                actions.Children.Add(installBtn);
+                if (item.Status == McpClientStatus.NeedsRepair)
+                    primaryBtn.Style = LocalStyle("SettingWarnPrimaryButton");
+                else if (item.Status is McpClientStatus.NotConfigured or McpClientStatus.NotInstalled or McpClientStatus.UpdateAvailable)
+                    primaryBtn.Style = LocalStyle("SettingPrimaryButton");
+            }
+            primaryBtn.Width = primaryWidth;
+            primaryBtn.Height = 31;
+            primaryBtn.MinWidth = primaryWidth;
+            primaryBtn.Padding = new(8, 0, 8, 0);
+            primaryBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+            AutomationProperties.SetAutomationId(primaryBtn, $"Settings.Ai.Install.{item.Id}");
+            actions.Children.Add(primaryBtn);
 
-                if (item.Status is McpClientStatus.Connected or McpClientStatus.UpdateAvailable)
-                {
-                    var removeBtn = ActionButton(T("移除", "Remove"), async () =>
+            var moreMenu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+            moreMenu.Items.Add(BuildClientMenuItem(
+                T("打开配置所在目录", "Open config folder"),
+                "\uE838",
+                () => OpenClientConfigFolderAsync(item.ConfigPath),
+                $"Settings.Ai.Open.{item.Id}"));
+
+            if (item.Id == McpClientId.Dsh)
+            {
+                moreMenu.Items.Add(BuildClientMenuItem(
+                    T("选择自定义配置文件…", "Pick custom cordis.yml…"),
+                    "\uE8E5",
+                    async () =>
+                    {
+                        var picker = new FileOpenPicker();
+                        picker.FileTypeFilter.Add(".yml");
+                        picker.FileTypeFilter.Add(".yaml");
+                        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.WindowHandle);
+                        if (await picker.PickSingleFileAsync() is not { } selected) return;
+                        var result = await Task.Run(() => integrator.InstallDshYaml(selected.Path));
+                        await RefreshClientsAsync();
+                        Notify(T("已写入 DSH 配置", "Updated DSH configuration"),
+                            T($"已按 - insert: 补丁语法{(result.ReplacedExisting ? "更新" : "添加")} mcp-filekite 到 {Path.GetFileName(result.ConfigPath)}（已备份原文件）。",
+                              $"{(result.ReplacedExisting ? "Updated" : "Added")} mcp-filekite with '- insert:' patch syntax in {Path.GetFileName(result.ConfigPath)}."),
+                            InfoBarSeverity.Success);
+                    },
+                    "Settings.Ai.Pick.Dsh"));
+            }
+
+            if (available)
+            {
+                moreMenu.Items.Add(BuildClientMenuItem(
+                    T("复制接入配置片段", "Copy config snippet"),
+                    "\uE8C8",
+                    () =>
+                    {
+                        var package = new DataPackage();
+                        package.SetText(ClientSnippet(executable, item.Id));
+                        Clipboard.SetContent(package);
+                        Notify(T("已复制配置片段", "Copied config snippet"),
+                            T($"已复制 {cleanTitle} 的纸鸢 MCP 接入配置。", $"Copied FileKite MCP snippet for {cleanTitle}."),
+                            InfoBarSeverity.Success);
+                        return Task.CompletedTask;
+                    },
+                    $"Settings.Ai.CopySnippet.{item.Id}"));
+            }
+
+            if (item.Status is McpClientStatus.Connected or McpClientStatus.UpdateAvailable or McpClientStatus.NeedsRepair)
+            {
+                moreMenu.Items.Add(new MenuFlyoutSeparator());
+                moreMenu.Items.Add(BuildClientMenuItem(
+                    T("移除纸鸢接入", "Remove FileKite"),
+                    "\uE74D",
+                    async () =>
                     {
                         var result = await Task.Run(() => integrator.Remove(item.Id));
                         await RefreshClientsAsync();
                         Notify(T($"已移除 {result.Client.DisplayName} 接入", $"Removed {result.Client.DisplayName}"),
                             T("仅移除了纸鸢条目，其他配置已完整保留。", "Removed only FileKite; all other settings were preserved."),
                             InfoBarSeverity.Informational);
-                    });
-                    AutomationProperties.SetAutomationId(removeBtn, $"Settings.Ai.Remove.{item.Id}");
-                    actions.Children.Add(removeBtn);
-                }
-
-                if (Directory.Exists(item.ConfigPath) || File.Exists(item.ConfigPath))
-                    actions.Children.Add(openConfigDirBtn);
+                    },
+                    $"Settings.Ai.Remove.{item.Id}",
+                    danger: true));
             }
 
-            // Strict 4-column grid matching SettingsDialog.Engines.cs vertical rhythm
-            var grid = new Grid { ColumnSpacing = 10 };
-            grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new() { Width = new(86) });
-            grid.ColumnDefinitions.Add(new() { Width = new(174) });
-            Place(grid, AiIconBadge(ClientGlyph(item.Id)), 0);
-            Place(grid, titleStack, 1);
-            Place(grid, statusPill, 2);
-            Place(grid, actions, 3);
-
-            var card = Card(grid, 60);
-            AutomationProperties.SetAutomationId(card, $"Settings.Ai.Card.{item.Id}");
-            return card;
-        }
-
-        Border BuildDshCard()
-        {
-            var defaultYaml = integrator.FindDefaultDshYamlPath();
-            var exists = File.Exists(defaultYaml);
-            var capLabel = Label(T("独立小窗", "Window"), "SettingCaption");
-            capLabel.FontSize = 10.5;
-            var capBadge = new Border
+            var moreBtn = new Button
             {
-                Style = LocalStyle("SettingBuiltinBadge"),
-                BorderThickness = new(1), CornerRadius = new(4),
-                Padding = new(6, 1, 6, 1), VerticalAlignment = VerticalAlignment.Center,
-                Child = capLabel
+                Content = Icon("\uE712", 13.5),
+                Style = LocalStyle("SettingButton"),
+                Width = 31, Height = 31, MinWidth = 31, Padding = new(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Flyout = moreMenu
             };
-            var nameLabel = Label("DeepSeek Harness (DSH)");
-            nameLabel.FontWeight = FontWeights.SemiBold;
-            var descText = exists
-                ? T($"将自动写入 {Path.GetFileName(defaultYaml)}（先备份原文件）", $"Writes to {Path.GetFileName(defaultYaml)} with backup")
-                : T("一键写入默认 ~/.dsh/cordis.yml，或点右侧图标选自定义 YAML", "Writes ~/.dsh/cordis.yml, or pick a custom YAML on the right");
-            var descLabel = Label(descText, "SettingCaption");
-            descLabel.MaxLines = 1;
-            descLabel.TextTrimming = TextTrimming.CharacterEllipsis;
-            ToolTipService.SetToolTip(descLabel, defaultYaml);
-            var titleStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            titleStack.Children.Add(Horizontal(7, nameLabel, capBadge));
-            titleStack.Children.Add(descLabel);
+            NameControl(moreBtn, T($"{cleanTitle} 更多操作", $"More actions for {cleanTitle}"), $"Settings.Ai.More.{item.Id}");
+            actions.Children.Add(moreBtn);
 
-            var quickBtn = ActionButton(T("一键接入", "Connect"), async () =>
+            // Strict 4-Axis Grid: 16px pad + 32px icon + 12px gap = x=60px text & divider axis
+            var rowGrid = new Grid { ColumnSpacing = 12 };
+            rowGrid.ColumnDefinitions.Add(new() { Width = new(32) });
+            rowGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new() { Width = new(86) });
+            rowGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            Place(rowGrid, TintedIconBadge(
+                item.Status == McpClientStatus.NeedsRepair ? "\uE7BA" : ClientGlyph(item.Id),
+                item.Status == McpClientStatus.NeedsRepair ? "SystemFillColorCautionBrush" : ClientBadgeBrush(item.Id),
+                32, 14.5), 0);
+            Place(rowGrid, titleStack, 1);
+            Place(rowGrid, statusPill, 2);
+            Place(rowGrid, actions, 3);
+
+            var rowContent = new StackPanel { Spacing = 8 };
+            rowContent.Children.Add(rowGrid);
+
+            if (item.Status is McpClientStatus.NeedsRepair or McpClientStatus.ConfigInvalid)
             {
-                var result = await Task.Run(() => integrator.InstallDshYaml());
-                Notify(T("已写入 DSH 配置", "Updated DSH configuration"),
-                    T($"已{(result.ReplacedExisting ? "更新" : "添加")} mcp-filekite 到 {result.ConfigPath}（已备份原文件）。",
-                      $"{(result.ReplacedExisting ? "Updated" : "Added")} mcp-filekite in {result.ConfigPath} with backup."),
-                    InfoBarSeverity.Success);
-            }, canExecute: () => available);
-            quickBtn.Style = LocalStyle("SettingPrimaryButton");
-            quickBtn.MinWidth = 78;
-            AutomationProperties.SetAutomationId(quickBtn, "Settings.Ai.Install.Dsh");
+                var warnMessage = item.Status == McpClientStatus.NeedsRepair
+                    ? T("检测到旧版裸写配置缺少 - insert: 包裹，DSH 会静默跳过启动服务",
+                        "Legacy entry lacks '- insert:' wrapper, so DSH silently skips launching FileKite")
+                    : T($"配置解析失败（{item.ErrorDetail ?? "语法错误"}），未做修改",
+                        $"Could not parse config ({item.ErrorDetail ?? "syntax error"}); untouched");
+                var warnText = Label(warnMessage, "SettingWarning");
+                warnText.FontSize = 11.5;
+                var backupHint = Label(T("自动备份原文件", "Auto backup"), "SettingWarning");
+                backupHint.FontSize = 11;
+                backupHint.FontWeight = FontWeights.SemiBold;
+                backupHint.HorizontalAlignment = HorizontalAlignment.Right;
 
-            var pickCustomBtn = AiIconButton("\uE8E5", T("选择自定义 cordis.yml 文件", "Pick custom cordis.yml file"), async () =>
+                var bannerGrid = new Grid { ColumnSpacing = 8 };
+                bannerGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+                bannerGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+                Place(bannerGrid, warnText, 0);
+                if (item.Status == McpClientStatus.NeedsRepair)
+                    Place(bannerGrid, backupHint, 1);
+
+                rowContent.Children.Add(new Border
+                {
+                    Style = LocalStyle("SettingWarnBanner"),
+                    Margin = new(44, 0, 0, 0),
+                    Child = bannerGrid
+                });
+            }
+
+            var innerRow = new Border
             {
-                var picker = new FileOpenPicker();
-                picker.FileTypeFilter.Add(".yml");
-                picker.FileTypeFilter.Add(".yaml");
-                WinRT.Interop.InitializeWithWindow.Initialize(picker, App.WindowHandle);
-                if (await picker.PickSingleFileAsync() is not { } selected) return;
-                var result = await Task.Run(() => integrator.InstallDshYaml(selected.Path));
-                Notify(T("已写入 DSH 配置", "Updated DSH configuration"),
-                    T($"已{(result.ReplacedExisting ? "更新" : "添加")} mcp-filekite 到 {Path.GetFileName(result.ConfigPath)}（已备份原文件）。",
-                      $"{(result.ReplacedExisting ? "Updated" : "Added")} mcp-filekite in {Path.GetFileName(result.ConfigPath)} with backup."),
-                    InfoBarSeverity.Success);
-            });
-            AutomationProperties.SetAutomationId(pickCustomBtn, "Settings.Ai.Pick.Dsh");
+                Padding = new(16, 10, 16, 10),
+                MinHeight = 56,
+                Child = rowContent
+            };
 
-            var grid = new Grid { ColumnSpacing = 10 };
-            grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            Place(grid, AiIconBadge("\uE756"), 0);
-            Place(grid, titleStack, 1);
-            Place(grid, Horizontal(6, quickBtn, pickCustomBtn), 2);
-            return Card(grid, 60);
+            if (item.Status != McpClientStatus.NeedsRepair)
+            {
+                AutomationProperties.SetAutomationId(innerRow, $"Settings.Ai.Card.{item.Id}");
+                return innerRow;
+            }
+
+            // Overlay 3px warning accent bar without shifting innerRow padding by 3px
+            innerRow.Style = LocalStyle("SettingWarnRow");
+            innerRow.CornerRadius = new(isFirst ? 11 : 0, isFirst ? 11 : 0, isLast ? 11 : 0, isLast ? 11 : 0);
+            var warnAccentBar = new Border
+            {
+                Width = 3,
+                CornerRadius = new(0, 2, 2, 0),
+                Margin = new(0, 8, 0, 8),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Background = (Brush)Resources["SettingsWarnAccentBrush"],
+                IsHitTestVisible = false
+            };
+            var warnContainer = new Grid();
+            warnContainer.Children.Add(innerRow);
+            warnContainer.Children.Add(warnAccentBar);
+            AutomationProperties.SetAutomationId(warnContainer, $"Settings.Ai.Card.{item.Id}");
+            return warnContainer;
         }
 
-        // Section 1: Auto-detected clients with header action buttons (same pattern as Engines page)
-        AddSection("本机 AI 客户端", "Local AI clients",
-            "一键接入 自动检测 Antigravity Codex CLI Claude Code Gemini CLI Cursor Windsurf VS Code Claude Desktop DSH",
+        var initialSnapshot = integrator.InspectAll();
+
+        // Section 1: Auto-detected clients in a single refined BentoGroup
+        AddSection("本机已检测到的 AI 客户端", "Detected local AI clients",
+            "一键接入 重新同步 一键修复 立即更新 已接入 未接入 待修复 待更新 自动检测 DSH DeepSeek Harness Antigravity Codex CLI Claude Code Trae WorkBuddy Gemini CLI Cursor Windsurf VS Code Claude Desktop",
             cards =>
         {
-            cards.Children.Add(detectedList);
-
-            SwitchRow(cards,
-                T("程序目录或版本变更时自动同步", "Auto-sync connected clients on move or update"),
-                s => s.AutoSyncAiClients,
-                (s, v) => s with { AutoSyncAiClients = v },
-                T("移动便携目录或软件升级后，后台静默更新已接入客户端中的服务路径（不影响未接入项）。",
-                  "Silently refreshes server paths in already-connected clients after moving or updating FileKite."),
-                "\uE895");
-
-            var otherTitle = T("其他支持的 AI 客户端", "Other supported AI clients");
-            otherClientsExpander = Disclosure(otherTitle, Texts(otherTitle,
-                T("未在本机检测到的客户端（含 Windsurf、Gemini CLI、DSH 等），可展开按需接入",
-                  "Clients not detected on this PC (including Windsurf, Gemini CLI, DSH); expand to connect")),
-                undetectedList, expanded: false);
-            AutomationProperties.SetAutomationId(otherClientsExpander, "Settings.Ai.OtherClients");
-            cards.Children.Add(otherClientsExpander);
-
-            RenderClientLists(integrator.InspectAll());
+            cards.Children.Add(detectedGroupHost);
         }, () =>
         {
             installAllButton = ActionButton(T("一键接入全部", "Connect all"), async () =>
@@ -451,8 +657,8 @@ public sealed partial class SettingsDialog
                 if (updated.Count > 0)
                 {
                     var names = string.Join("、", updated.Select(r => r.Client.DisplayName));
-                    Notify(T($"已完成 {updated.Count} 个客户端接入", $"Connected {updated.Count} client(s)"),
-                        T($"已同步：{names}。新开对话说「{testPrompt}」即可使用。",
+                    Notify(T($"已完成 {updated.Count} 个客户端同步", $"Updated {updated.Count} client(s)"),
+                        T($"已处理：{names}。新开对话说「{testPrompt}」即可使用。",
                           $"Updated: {names}. Start a new chat and say \"{testPrompt}\"."),
                         InfoBarSeverity.Success);
                 }
@@ -464,21 +670,18 @@ public sealed partial class SettingsDialog
             var refreshBtn = ActionButton(T("重新检测", "Rescan"), RefreshClientsAsync);
             AutomationProperties.SetAutomationId(refreshBtn, "Settings.Ai.RefreshClients");
 
-            // Ensure initial button visibility matches current detected state
-            RenderClientLists(integrator.InspectAll());
             return Horizontal(6, installAllButton, refreshBtn);
         });
 
-        // Section 2: Decluttered Advanced / Manual Setup + Diagnostics & Safety
-        AddSection("高级配置与安全规范", "Advanced setup & safety",
-            "手动配置 复制 JSON 命令 诊断 能不能删 风险 取证 工具 清单 隐私 回收站 inspect recycle sidebar prompt skill",
+        // Section 2: Unified Sync, Other Clients, Manual Templates, Diagnostics & Safety
+        AddSection("同步、手动配置与安全", "Sync, manual setup & safety",
+            "自动同步 手动配置 复制 JSON 命令 DSH insert 诊断 能不能删 风险 取证 工具 清单 隐私 回收站 inspect recycle sidebar prompt skill",
             cards =>
         {
-            // Collapsible Manual Configuration (keeps page uncluttered while preserving all 7 templates)
             string[] clients = ["Antigravity", "Codex CLI", "Claude Code", "DSH", "Cursor", "VS Code", T("通用 stdio JSON", "Generic stdio JSON")];
             var selector = new SelectionDropDown
             {
-                Style = LocalStyle("SettingDropDownStyle"), Width = 160,
+                Style = LocalStyle("SettingDropDownStyle"), Width = 164,
                 ItemsSource = clients.Select((client, i) => new SelectionOption(i, client)).ToArray()
             };
             AutomationProperties.SetName(selector, T("选择智能体客户端", "Select agent client"));
@@ -502,14 +705,14 @@ public sealed partial class SettingsDialog
             var previewBox = new Border
             {
                 Style = LocalStyle("SettingInset"),
-                BorderThickness = new(1), CornerRadius = new(6),
-                Padding = new(10, 8, 10, 8),
+                BorderThickness = new(1), CornerRadius = new(10),
+                Padding = new(12, 9, 12, 9),
                 Child = previewCode
             };
             var previewTitle = T("查看接入配置", "Preview client setup");
             var previewDisclosure = Disclosure(previewTitle, Texts(previewTitle,
                 T("自动指向当前目录的 FileKite.McpServer.exe 与共享索引资料目录",
-                  "Targets this installation's FileKite.McpServer.exe and local profile directory")),
+                  "Targets this installation's FileKite.McpServer.exe and local profile directory"), "\uE943"),
                 previewBox, expanded: false);
 
             var manualBody = new StackPanel { Spacing = 10 };
@@ -520,26 +723,29 @@ public sealed partial class SettingsDialog
                 manualFormats, 400));
             manualBody.Children.Add(previewDisclosure);
 
-            var manualTitle = T("手动配置与自定义客户端", "Manual setup & custom clients");
+            var otherTitle = T("其他支持的 AI 客户端", "Other supported AI clients");
+            otherClientsExpander = Disclosure(otherTitle, Texts(otherTitle,
+                T("未在本机检测到的客户端，可展开提前写入配置或自定义接入",
+                  "Clients not detected on this PC; expand to pre-configure"), "\uE71D"),
+                undetectedList, expanded: false, inline: true, flushContent: true);
+            AutomationProperties.SetAutomationId(otherClientsExpander, "Settings.Ai.OtherClients");
+
+            var manualTitle = T("手动配置模板（含 DSH insert 补丁）", "Manual setup templates (incl. DSH insert patch)");
             var manualExpander = Disclosure(manualTitle, Texts(manualTitle,
-                T("展开复制 JSON、PowerShell 命令或 DSH YAML 配置片段",
-                  "Expand to copy JSON, PowerShell commands, or DSH YAML snippets")),
-                manualBody, expanded: false);
+                T("展开复制 JSON、PowerShell 命令或 DSH cordis.patch.yml 补丁片段",
+                  "Expand to copy JSON, CLI commands, or DSH cordis.patch.yml snippets"), "\uE756"),
+                manualBody, expanded: false, inline: true);
             AutomationProperties.SetAutomationId(manualExpander, "Settings.Ai.ManualSetup");
-            cards.Children.Add(manualExpander);
 
             var copyInstructions = McpCopyButton(T("复制 AI 调用指令", "Copy AI instructions"), () => instructions);
             AutomationProperties.SetAutomationId(copyInstructions, "Settings.Ai.CopyInstructions");
-            Row(cards, T("AI 文件诊断指令", "AI file diagnostic instructions"), copyInstructions,
-                T("可粘贴到自定义智能体提示词中，约束其先取证再建议删除、所有修改先预览后确认。",
-                  "Paste into custom agent prompts to enforce evidence-first diagnostics and preview-before-action."));
 
             var guideBody = new StackPanel { Spacing = 8 };
             guideBody.Children.Add(new Border
             {
                 Style = LocalStyle("SettingInset"),
-                BorderThickness = new(1), CornerRadius = new(6),
-                Padding = new(10, 8, 10, 8),
+                BorderThickness = new(1), CornerRadius = new(10),
+                Padding = new(12, 9, 12, 9),
                 Child = new TextBlock
                 {
                     Text = instructions, FontSize = 12,
@@ -581,31 +787,73 @@ public sealed partial class SettingsDialog
             guideBody.Children.Add(toolsList);
 
             var guideTitle = T("内置工作台工具清单（14 项）", "Built-in workbench tools (14)");
-            cards.Children.Add(Disclosure(guideTitle, Texts(guideTitle,
+            var toolsExpander = Disclosure(guideTitle, Texts(guideTitle,
                 T("查看空间、搜索、暂存、批处理、诊断与安全清理 MCP 工具说明",
-                  "Inspect all 14 MCP tools for space, search, staging, batch, diagnostics, and cleanup")),
-                guideBody, expanded: false));
+                  "Inspect all 14 MCP tools for space, search, staging, batch, diagnostics, and cleanup"), "\uE90F"),
+                guideBody, expanded: false, inline: true);
 
-            Row(cards, T("本地隐私与安全边界", "Local privacy & safety guardrails"),
-                desc: T("智能体仅收到所选路径、指令与取证摘要；查重与转换均在本地执行，批处理、回收与解锁均需二次确认。",
-                    "Agents receive only selected paths, commands, and evidence. Scans and conversions stay local; mutations require explicit approval."),
-                glyph: "\uE72E");
+            cards.Children.Add(BentoGroup(g =>
+            {
+                g.SwitchRow(
+                    T("程序移动或升级时自动同步已接入客户端", "Auto-sync connected clients on move or update"),
+                    s => s.AutoSyncAiClients,
+                    (s, v) => s with { AutoSyncAiClients = v },
+                    T("便携目录变动后后台静默刷新服务路径，不触碰未接入项。",
+                      "Silently refreshes server paths in already-connected clients after moving or updating FileKite."),
+                    "\uE895");
+                g.AddInlineElement(otherClientsExpander, dividerLeft: 60);
+                g.AddInlineElement(manualExpander, dividerLeft: 60);
+                g.Row(T("AI 文件诊断指令", "AI file diagnostic instructions"), copyInstructions,
+                    T("可粘贴到自定义智能体提示词中，约束其先取证再建议删除、所有修改先预览后确认。",
+                      "Paste into custom agent prompts to enforce evidence-first diagnostics and preview-before-action."), "\uE8F2");
+                g.AddInlineElement(toolsExpander, dividerLeft: 60);
+                g.Row(T("本地隐私与安全边界", "Local privacy & safety guardrails"),
+                    desc: T("智能体仅收到所选路径、指令与取证摘要；查重与转换均在本地执行，批处理、回收与解锁均需二次确认。",
+                        "Agents receive only selected paths, commands, and evidence. Scans and conversions stay local; mutations require explicit approval."),
+                    glyph: "\uE72E");
+            }));
+
+            RenderClientLists(initialSnapshot);
         });
     }
 
-    private Border AiIconBadge(string glyph)
+    private Grid BuildMetricCell(string label, TextBlock valueBlock)
     {
-        var icon = Icon(glyph, 16);
-        icon.Style = LocalStyle("SettingEngineIconGlyph");
-        icon.HorizontalAlignment = HorizontalAlignment.Center;
-        icon.VerticalAlignment = VerticalAlignment.Center;
-        return new Border
-        {
-            Width = 36, Height = 36, CornerRadius = new(8), BorderThickness = new(1),
-            Style = LocalStyle("SettingInset"), VerticalAlignment = VerticalAlignment.Center,
-            Child = icon
-        };
+        var grid = new Grid { ColumnSpacing = 8 };
+        grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        var cap = Label(label, "SettingCaption");
+        cap.FontSize = 11.5;
+        valueBlock.HorizontalAlignment = HorizontalAlignment.Right;
+        Place(grid, cap, 0);
+        Place(grid, valueBlock, 1);
+        return grid;
     }
+
+    private static string CompactUserPath(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath)) return "";
+        var normalized = fullPath.Replace('/', '\\');
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        if (!string.IsNullOrEmpty(appData) && normalized.StartsWith(appData, StringComparison.OrdinalIgnoreCase))
+            return "%APPDATA%" + normalized[appData.Length..];
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrEmpty(localAppData) && normalized.StartsWith(localAppData, StringComparison.OrdinalIgnoreCase))
+            return "%LOCALAPPDATA%" + normalized[localAppData.Length..];
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrEmpty(profile) && normalized.StartsWith(profile, StringComparison.OrdinalIgnoreCase))
+            return "~" + normalized[profile.Length..];
+        return normalized;
+    }
+
+    private static string ClientSnippet(string exe, McpClientId id) => id switch
+    {
+        McpClientId.Dsh => McpConfig(exe, "DSH"),
+        McpClientId.Codex => McpConfig(exe, "Codex CLI"),
+        McpClientId.ClaudeCode => McpConfig(exe, "Claude Code"),
+        McpClientId.VsCode => McpConfig(exe, "VS Code"),
+        _ => McpConfig(exe, "Generic")
+    };
 
     private Button AiIconButton(string glyph, string tooltip, Func<Task> action)
     {
@@ -614,7 +862,7 @@ public sealed partial class SettingsDialog
         {
             Content = icon,
             Style = LocalStyle("SettingButton"),
-            Width = 30, Height = 28, Padding = new(0),
+            Width = 31, Height = 31, Padding = new(0),
             VerticalAlignment = VerticalAlignment.Center
         };
         NameControl(button, tooltip);
@@ -629,11 +877,20 @@ public sealed partial class SettingsDialog
         return button;
     }
 
+    private static string ClientBadgeBrush(McpClientId id) => id switch
+    {
+        McpClientId.Antigravity => "WorkspaceAccentBrush",
+        McpClientId.Dsh or McpClientId.Codex or McpClientId.ClaudeCode or McpClientId.GeminiCli => "WorkspaceCategoryDocumentBrush",
+        McpClientId.Trae or McpClientId.WorkBuddy or McpClientId.Cursor or McpClientId.Windsurf or McpClientId.VsCode => "WorkspaceCategoryMediaBrush",
+        McpClientId.ClaudeDesktop => "WorkspaceCategoryFolderBrush",
+        _ => "WorkspaceAccentBrush"
+    };
+
     private static string ClientGlyph(McpClientId id) => id switch
     {
         McpClientId.Antigravity => "\uE99A",
-        McpClientId.Codex or McpClientId.ClaudeCode or McpClientId.GeminiCli => "\uE756",
-        McpClientId.Cursor or McpClientId.Windsurf or McpClientId.VsCode => "\uE943",
+        McpClientId.Dsh or McpClientId.Codex or McpClientId.ClaudeCode or McpClientId.GeminiCli => "\uE756",
+        McpClientId.Trae or McpClientId.WorkBuddy or McpClientId.Cursor or McpClientId.Windsurf or McpClientId.VsCode => "\uE943",
         McpClientId.ClaudeDesktop => "\uE8BD",
         _ => "\uE99A"
     };
@@ -663,9 +920,7 @@ public sealed partial class SettingsDialog
         }
         var json = new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         if (client == "DSH")
-        {
-            return $"- id: mcp-filekite\n  name: '@deepseek-ai/dsh-mcp-client'\n  config:\n    serverName: filekite\n    transport: stdio\n    toolCallTimeoutMs: 300000\n    command: {JsonSerializer.Serialize(exe, json)}\n    args: [\"--profile\", {JsonSerializer.Serialize(App.ProfileDirectory, json)}]";
-        }
+            return McpClientIntegrator.BuildDshPatchSnippet(exe, App.ProfileDirectory);
         object config = client == "VS Code"
             ? new { servers = new { filekite = new { type = "stdio", command = exe, args } } }
             : new { mcpServers = new { filekite = new { command = exe, args } } };

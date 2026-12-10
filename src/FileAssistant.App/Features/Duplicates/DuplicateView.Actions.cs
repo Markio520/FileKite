@@ -176,43 +176,50 @@ public sealed partial class DuplicateView
         if (plan.Length == 0) return;
 
         string size = FileDisplay.Size(plan.Sum(file => Math.Max(0, file.Allocated)));
-        string explanation = T(
-            $"将 {plan.Length:N0} 份文件（{size}）移入回收站。",
-            $"Move {plan.Length:N0} file{(plan.Length == 1 ? "" : "s")} ({size}) to the Recycle Bin.");
+        int keptGroups = scope.Length - allFiles.Count;
+        string explanation = allFiles.Count > 0
+            ? T($"其中 {allFiles.Count:N0} 组将回收全部文件（剩余 0 份）{(wholeGroups && scope.Any(g => g.KeepsOriginal) ? "，含标为保留原件的文件" : "")}；移入 Windows 回收站后可还原。",
+                $"{allFiles.Count:N0} group(s) will have all files recycled (0 remaining). Items can be restored from the Windows Recycle Bin.")
+            : T("每组将保留 1 份原件，其余副本移入系统回收站，可随时恢复。",
+                "One original is kept per group; selected duplicate copies will move to the Recycle Bin.");
+
+        var badges = new List<BentoDialogBadge>
+        {
+            new(T($"预计释放 {size}", $"Est. free {size}"), BentoBadgeTone.Success)
+        };
+        if (keptGroups > 0)
+            badges.Add(new(T($"保留原件 {keptGroups:N0} 份", $"Keep {keptGroups:N0} original(s)")));
         if (allFiles.Count > 0)
-            explanation += T(
-                $"其中 {allFiles.Count:N0} 组将回收全部文件，剩余 0 份。",
-                $" {allFiles.Count:N0} group{(allFiles.Count == 1 ? "" : "s")} will have all files recycled (0 remaining).");
-        if (wholeGroups && scope.Any(group => group.KeepsOriginal))
-            explanation += T("这包括标为保留原件的文件。", " This includes files marked as originals.");
-        if (allFiles.Count < scope.Length)
-            explanation += T("其余各组至少留一份。", " At least one copy will remain in all other groups.");
-        explanation += T("可从 Windows 回收站还原。", " You can restore them from the Windows Recycle Bin.");
+            badges.Add(new(T($"整组回收 {allFiles.Count:N0} 组", $"{allFiles.Count:N0} full group(s)"), BentoBadgeTone.Caution));
+
+        var previewPaths = plan.Take(40).Select(f => f.Path).ToList();
+        if (plan.Length > 40)
+            previewPaths.Add(T($"… 另有 {plan.Length - 40:N0} 份文件", $"… and {plan.Length - 40:N0} more files"));
+
         var snapshot = review;
         int revision = navigation;
         confirmingRecycle = true;
-        var confirm = DialogDismiss.Attach(new ContentDialog
+        bool confirmed;
+        try
         {
-            XamlRoot = XamlRoot,
-            RequestedTheme = ActualTheme,
-            Title = allFiles.Count > 0 ? T("回收整组", "Recycle whole group") : T("移入回收站", "Move to Recycle Bin"),
-            Content = new TextBlock
+            confirmed = await BentoDialog.ConfirmAsync(this, new BentoConfirmOptions
             {
-                Text = explanation,
-                TextWrapping = TextWrapping.Wrap
-            },
-            PrimaryButtonText = allFiles.Count == scope.Length
-                ? T("回收全部文件", "Recycle all files")
-                : T("移入回收站", "Move to Recycle Bin"),
-            CloseButtonText = T("取消", "Cancel"),
-            DefaultButton = ContentDialogButton.Close
-        });
-        confirm.Background = ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceDialogBrush");
-        confirm.Resources["ContentDialogTopOverlay"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        ContentDialogResult answer;
-        try { answer = await confirm.ShowAsync(); }
+                Title = allFiles.Count > 0
+                    ? T("回收整组", "Recycle whole group") + T($" · {plan.Length:N0} 份文件", $" · {plan.Length:N0} file(s)")
+                    : T("移入回收站", "Move to Recycle Bin") + T($" · {plan.Length:N0} 个重复副本", $" · {plan.Length:N0} duplicate(s)"),
+                Subtitle = explanation,
+                Glyph = "\uE74D",
+                Danger = allFiles.Count > 0,
+                Badges = badges,
+                Items = previewPaths,
+                PrimaryText = allFiles.Count == scope.Length
+                    ? T("回收全部文件", "Recycle all files")
+                    : T("确认移入回收站", "Move to Recycle Bin"),
+                AutomationId = "DuplicateRecycleConfirm"
+            });
+        }
         finally { confirmingRecycle = false; }
-        if (answer == ContentDialogResult.Primary && active && !App.Stopping.IsCancellationRequested &&
+        if (confirmed && active && !App.Stopping.IsCancellationRequested &&
             operation is null && revision == navigation && ReferenceEquals(snapshot, review))
             Recycle(scope, plan, showReceipt, allFiles);
     }

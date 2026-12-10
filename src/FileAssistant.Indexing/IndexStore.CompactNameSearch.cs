@@ -61,7 +61,8 @@ public sealed partial class IndexStore
         private readonly byte[] needle = Encoding.UTF8.GetBytes(text.ToUpperInvariant());
         private readonly List<int> found = new(Math.Min(take, PageSize));
         private readonly ArrayBufferWriter<byte> pinyinName = new();
-        private readonly SqliteCommand readIds = Command(db, tx, "SELECT ids FROM name_pages WHERE page=$p0", 0);
+        private SqliteCommand? readIds;
+        private SqliteCommand? gramCmd;
         private int total;
 
         public (List<int> Found, int Total) Read(bool pinyin, bool live, long? extension, int? knownTotal)
@@ -149,8 +150,13 @@ public sealed partial class IndexStore
 
         private SortedDictionary<int, ulong> PagesForGram(int gram, SortedDictionary<int, ulong>? intersect = null)
         {
-            using var cmd = Command(db, tx, "SELECT section,mask FROM name_page_grams WHERE gram=$p0 ORDER BY section", gram);
-            using var rows = cmd.ExecuteReader();
+            if (gramCmd is null)
+            {
+                gramCmd = Command(db, tx, "SELECT section,mask FROM name_page_grams WHERE gram=$p0 ORDER BY section", 0);
+                gramCmd.Prepare();
+            }
+            gramCmd.Parameters[0].Value = gram;
+            using var rows = gramCmd.ExecuteReader();
             var pages = new SortedDictionary<int, ulong>();
             while (rows.Read())
             {
@@ -384,6 +390,11 @@ public sealed partial class IndexStore
             bool needVisibility = ranks != null && !ranks.TryRead(page, out hidden!);
             if (ids.IsEmpty && (needVisibility || found.Count < take))
             {
+                if (readIds is null)
+                {
+                    readIds = Command(db, tx, "SELECT ids FROM name_pages WHERE page=$p0", 0);
+                    readIds.Prepare();
+                }
                 readIds.Parameters[0].Value = page;
                 using var row = readIds.ExecuteReader();
                 if (!row.Read()) throw IncompleteNames();
@@ -420,7 +431,11 @@ public sealed partial class IndexStore
             return excluded;
         }
 
-        public void Dispose() => readIds.Dispose();
+        public void Dispose()
+        {
+            readIds?.Dispose();
+            gramCmd?.Dispose();
+        }
     }
 
     private static void SetRange(Span<ulong> bits, int first, int end)

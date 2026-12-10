@@ -11,7 +11,6 @@ public sealed partial class SettingsDialog
 {
     private void BuildShortcutFocus(StackPanel cards)
     {
-        var group = new StackPanel { Spacing = 14 };
         var status = Label("", "SettingCaption");
         status.FontSize = 11.5;
         AutomationProperties.SetAutomationId(status, "Settings.Focus.Status");
@@ -23,8 +22,8 @@ public sealed partial class SettingsDialog
         var statusPill = new Border
         {
             Style = LocalStyle("SettingStatusPillOk"),
-            BorderThickness = new(1), CornerRadius = new(10),
-            Padding = new(8, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center,
+            BorderThickness = new(1), CornerRadius = new(11),
+            Padding = new(9, 2, 9, 2), VerticalAlignment = VerticalAlignment.Center,
             Child = Horizontal(5, statusDot, status)
         };
         var guardTitle = Label(T("智能游戏守护", "Game focus guard"), "SettingHeading");
@@ -32,7 +31,7 @@ public sealed partial class SettingsDialog
         var duration = Select(T("暂停时长", "Pause duration"), s => s.ShortcutFocus.Duration,
             v => Save(s => s with { ShortcutFocus = s.ShortcutFocus.SetManualPause(s.ShortcutFocus.IsManuallyPaused(DateTimeOffset.UtcNow), v, DateTimeOffset.UtcNow) }),
             new[] { (PauseDuration.UntilResumed, T("直到手动恢复", "Until resumed")), (PauseDuration.OneHour, T("1 小时", "1 hour")),
-                (PauseDuration.ThisSession, T("本次退出前", "Until app exits")) }, 132);
+                (PauseDuration.ThisSession, T("本次退出前", "Until app exits")) }, 136);
         AutomationProperties.SetAutomationId(duration, "Settings.Focus.Duration");
         var pause = ActionButton("", () => Save(s => s with { ShortcutFocus = s.ShortcutFocus.SetManualPause(
             !s.ShortcutFocus.IsManuallyPaused(DateTimeOffset.UtcNow), s.ShortcutFocus.Duration, DateTimeOffset.UtcNow) }));
@@ -55,12 +54,14 @@ public sealed partial class SettingsDialog
             bool watching = !paused && (settings.PauseInFullscreen || settings.ExcludedProcesses.Length > 0);
             if (paused)
             {
-                bool light = ActualTheme == ElementTheme.Light;
-                var c = light ? Windows.UI.Color.FromArgb(255, 0xA6, 0x65, 0x1A) : Windows.UI.Color.FromArgb(255, 0xE8, 0xB8, 0x6D);
-                statusDot.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(c);
-                status.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(c);
-                statusPill.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(28, c.R, c.G, c.B));
-                statusPill.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(65, c.R, c.G, c.B));
+                statusPill.Style = LocalStyle("SettingStatusPillWarn");
+                statusDot.Style = LocalStyle("SettingStatusDotWarn");
+                statusPill.ClearValue(Border.BackgroundProperty);
+                statusPill.ClearValue(Border.BorderBrushProperty);
+                statusDot.ClearValue(Border.BackgroundProperty);
+                status.Style = LocalStyle("SettingWarning");
+                status.FontSize = 11.5;
+                status.ClearValue(TextBlock.ForegroundProperty);
             }
             else if (watching)
             {
@@ -88,19 +89,11 @@ public sealed partial class SettingsDialog
         status.Loaded += (_, _) => { App.GlobalInputPauseChanged += RenderStatus; RenderStatus(); };
         status.Unloaded += (_, _) => App.GlobalInputPauseChanged -= RenderStatus;
         Bind(_ => RenderStatus());
-        group.Children.Add(new Border
-        {
-            Style = LocalStyle("SettingInset"), BorderThickness = new(1), CornerRadius = new(8), Padding = new(12, 9, 12, 9),
-            Child = Pair(Leading(Icon("\uEA18", 16), guardLead), Flow(6, duration, pause), 440)
-        });
 
         string full = T("全屏 / 游戏模式自动暂停", "Pause automatically in full screen or games");
         var toggle = Switch(full, s => s.ShortcutFocus.PauseInFullscreen,
             (s, v) => s with { ShortcutFocus = s.ShortcutFocus with { PauseInFullscreen = v } });
         AutomationProperties.SetAutomationId(toggle, "Settings.Focus.Fullscreen");
-        group.Children.Add(Pair(Texts(full, T("全屏游戏和演示期间释放全局热键与轮盘手势，离开后自动恢复。",
-            "Release global hotkeys and wheel gestures during full-screen games and presentations. Resume when you leave.")), toggle, 285));
-        group.Children.Add(new Border { Height = 1, Style = LocalStyle("SettingRule"), Opacity = 0.65 });
 
         string exclusions = T("指定应用自动暂停", "Pause for selected apps");
         var list = new StackPanel { Spacing = 8 };
@@ -127,13 +120,33 @@ public sealed partial class SettingsDialog
         count.FontSize = 11;
         var countBadge = new Border
         {
-            Style = LocalStyle("SettingInset"), BorderThickness = new(1), CornerRadius = new(10),
-            Padding = new(8, 1, 8, 1), VerticalAlignment = VerticalAlignment.Center, Child = count
+            Style = LocalStyle("SettingAccentPill"),
+            VerticalAlignment = VerticalAlignment.Center, Child = count
         };
-        var header = Horizontal(8, Label(exclusions), countBadge);
-        var disclosure = Disclosure(exclusions, header, list, false);
+        var exclusionStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        exclusionStack.Children.Add(Horizontal(8, Label(exclusions), countBadge));
+        exclusionStack.Children.Add(Label(T("当名单中的程序位于前台时自动暂停热键", "Automatically pause hotkeys while any listed app is active."), "SettingCaption"));
+        var header = Leading(IconBadge("\uE71D"), exclusionStack);
+        var disclosure = Disclosure(exclusions, header, list, expanded: false, inline: true);
         AutomationProperties.SetAutomationId(disclosure, "Settings.Focus.Exclusions");
-        group.Children.Add(disclosure);
+
+        var guardDesc = Label(T("手动暂停或命中下方场景时，自动释放全局热键与轮盘手势",
+            "Releases global hotkeys and wheel gestures while paused or matching a scene below."), "SettingCaption");
+        var guardStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        guardStack.Children.Add(guardLead);
+        guardStack.Children.Add(guardDesc);
+
+        cards.Children.Add(BentoGroup(g =>
+        {
+            var (guardRow, _) = g.AddCustom(
+                Pair(Leading(TintedIconBadge("\uEA18", "WorkspaceSuccessBrush", 34, 15.5), guardStack), Flow(6, duration, pause), 440),
+                minHeight: 62, padding: new(16, 12, 16, 12), dividerLeft: 0, rowStyle: LocalStyle("SettingSubheaderBar"));
+            guardRow.BorderThickness = new(0);
+            g.Row(full, toggle, T("全屏游戏和演示期间释放全局热键与轮盘手势，离开后自动恢复。",
+                "Release global hotkeys and wheel gestures during full-screen games and presentations. Resume when you leave."), "\uE7FC", 285);
+            g.AddInlineElement(disclosure, dividerLeft: 60);
+        }));
+
         string[]? displayed = null;
         Bind(s =>
         {
@@ -153,9 +166,6 @@ public sealed partial class SettingsDialog
                 chips.Children.Add(remove);
             }
         });
-        var focusCard = Card(group);
-        focusCard.Padding = new(16, 13, 16, 13);
-        cards.Children.Add(focusCard);
     }
 
     private static List<string> RunningApps()

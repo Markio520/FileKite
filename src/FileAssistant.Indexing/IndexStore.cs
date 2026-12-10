@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FileAssistant.Core.Features.SpaceAnalysis;
+using FileAssistant.Core.Settings;
 using Microsoft.Data.Sqlite;
 using SQLitePCL;
 using System.Text;
@@ -10,6 +11,7 @@ public sealed partial class IndexStore
 {
     private const long ApplicationId = 0x46414958; // FAIX
     private const int SchemaVersion = 3;
+    private const string BulkWriteSettings = "PRAGMA journal_mode=WAL; PRAGMA cache_size=-16384;";
     private readonly string path;
     private readonly string root;
     internal IndexStore(string path, string root) => (this.path, this.root) = (path, root);
@@ -22,7 +24,7 @@ public sealed partial class IndexStore
             DataSource = path,
             Mode = write ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadOnly,
             Pooling = false,
-            DefaultTimeout = 5
+            DefaultTimeout = 15
         }.ToString());
         try
         {
@@ -42,8 +44,9 @@ public sealed partial class IndexStore
                         raw.sqlite3_result_text(context, string.Empty);
                 }), db.Handle);
             using var setup = db.CreateCommand();
-            setup.CommandText = write ? "PRAGMA cache_size=-2048; PRAGMA temp_store=FILE;"
-                : "PRAGMA cache_size=-1024; PRAGMA temp_store=FILE;";
+            setup.CommandText = write
+                ? "PRAGMA cache_size=-4096; PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-4096; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=33554432;"
+                : "PRAGMA cache_size=-4096; PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048;";
             setup.ExecuteNonQuery();
             return db;
         }
@@ -104,6 +107,35 @@ public sealed partial class IndexStore
         return version;
     }
 
+    internal readonly record struct SearchScanHeader(
+        string Root,
+        string Generation,
+        int Files,
+        int Folders,
+        string Method,
+        string Notice,
+        int AccessErrors)
+    {
+        public bool IsBuildingNames => Method == NameIndexMethod && Notice == PartialNameNotice;
+    }
+
+    internal static SearchScanHeader? ReadSearchHeader(SqliteConnection db, SqliteTransaction? tx)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT root,generation,files,folders,method,notice,issue_counts FROM scan WHERE id=1;";
+        using var r = cmd.ExecuteReader();
+        if (!r.Read()) return null;
+        int accessErrors = 0;
+        var countsJson = r.GetString(6);
+        if (countsJson.Length > 2 && countsJson != "{}")
+        {
+            var counts = JsonSerializer.Deserialize(countsJson, SpaceDataJsonContext.Default.DictionarySpaceIssueKindInt32);
+            if (counts is not null) accessErrors = counts.GetValueOrDefault(SpaceIssueKind.Access);
+        }
+        return new(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3), r.GetString(4), r.GetString(5), accessErrors);
+    }
+
     internal static IndexInfo? ReadInfo(SqliteConnection db, SqliteTransaction? tx)
     {
         using var cmd = db.CreateCommand();
@@ -113,13 +145,76 @@ public sealed partial class IndexStore
         if (!r.Read()) return null;
         return new(r.GetString(0), r.GetString(1), DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(2)),
             r.GetInt32(3), r.GetInt32(4), r.GetInt64(5), r.GetString(6), r.GetString(7),
-            JsonSerializer.Deserialize<SpaceVolume>(r.GetString(8)),
-            JsonSerializer.Deserialize<Dictionary<SpaceIssueKind, int>>(r.GetString(9))!,
-            JsonSerializer.Deserialize<List<SpaceIssue>>(r.GetString(10))!);
+            JsonSerializer.Deserialize(r.GetString(8), SpaceDataJsonContext.Default.SpaceVolume),
+            JsonSerializer.Deserialize(r.GetString(9), SpaceDataJsonContext.Default.DictionarySpaceIssueKindInt32)!,
+            JsonSerializer.Deserialize(r.GetString(10), SpaceDataJsonContext.Default.ListSpaceIssue)!);
     }
 
-    internal static CancellationTokenRegistration InterruptOnCancel(SqliteConnection db, CancellationToken token)
-        => token.Register(() => SQLitePCL.raw.sqlite3_interrupt(db.Handle));
+    internal sealed class SqliteInterruptScope : IDisposable
+    {
+        private readonly object gate = new();
+        private SqliteConnection? db;
+        private readonly CancellationTokenRegistration registration;
+
+        public SqliteInterruptScope(SqliteConnection connection, CancellationToken token)
+        {
+            db = connection;
+            if (!token.CanBeCanceled) return;
+            registration = token.Register(static state => ((SqliteInterruptScope)state!).Interrupt(), this);
+        }
+
+        private void Interrupt()
+        {
+            lock (gate)
+            {
+                if (db is null) return;
+                try
+                {
+                    var handle = db.Handle;
+                    if (handle is { IsInvalid: false, IsClosed: false })
+                        raw.sqlite3_interrupt(handle);
+                }
+                catch (ObjectDisposedException) { }
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (gate) db = null;
+            registration.Dispose();
+        }
+    }
+
+    internal static SqliteInterruptScope InterruptOnCancel(SqliteConnection db, CancellationToken token)
+        => new(db, token);
+
+    internal static bool HasIndex(SqliteConnection db, SqliteTransaction? tx, string indexName)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT 1 FROM sqlite_schema WHERE type='index' AND name=$name";
+        cmd.Parameters.AddWithValue("$name", indexName);
+        return cmd.ExecuteScalar() is not null;
+    }
+
+    public static bool IsRecoverableCorruption(Exception ex) => ex switch
+    {
+        SqliteException { SqliteErrorCode: 11 or 26 } => true, // SQLITE_CORRUPT or SQLITE_NOTADB
+        InvalidDataException => true,
+        System.Text.Json.JsonException => true,
+        _ => false
+    };
+
+    public void QuarantineCorruptStore()
+    {
+        try { SqliteConnection.ClearAllPools(); } catch { }
+        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        {
+            var target = path + suffix;
+            try { if (File.Exists(target)) File.Delete(target); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
 
     /// <summary>SQLite publishes schema, rows, navigation indexes and scan metadata in one commit.
     /// Readers stay on the previous complete generation while the writer works.</summary>
@@ -145,7 +240,7 @@ public sealed partial class IndexStore
         using var db = Open(path, true);
         CheckVersion(db);
         using var configure = db.CreateCommand();
-        configure.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA cache_size=-4096;";
+        configure.CommandText = BulkWriteSettings;
         configure.ExecuteNonQuery();
         using var stop = InterruptOnCancel(db, token);
         try
@@ -164,7 +259,7 @@ public sealed partial class IndexStore
 
     private IndexInfo FinishSnapshot(SqliteConnection db, SqliteTransaction tx, SqliteCommand command, SpaceScanMetadata scan,
         long counted, SpaceTypeTotal[] types, bool wideIds, CancellationToken token, bool live, JournalCursor? cursor,
-        string? excludedDirectory)
+        string? excludedDirectory, bool reuseDirectories = false)
     {
         token.ThrowIfCancellationRequested();
         foreach (var item in types.Where(t => t.Count > 0))
@@ -180,7 +275,7 @@ public sealed partial class IndexStore
         command.Parameters.Clear();
         command.CommandText = CreateIndexes + (live ? "" : OfflineNameIndex);
         command.ExecuteNonQuery();
-        if (live) InitializeLive(db, tx, root, cursor, wideIds);
+        if (live) InitializeLive(db, tx, root, cursor, wideIds, reuseDirectories);
         token.ThrowIfCancellationRequested();
         var info = new IndexInfo(root, Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow, scan.Files, scan.Folders,
             counted, scan.ScanMethod, scan.ScanNotice, scan.Volume, scan.IssueCounts, scan.Issues);
@@ -196,9 +291,9 @@ public sealed partial class IndexStore
         command.Parameters.AddWithValue("$bytes", counted);
         command.Parameters.AddWithValue("$method", info.Method);
         command.Parameters.AddWithValue("$notice", info.Notice);
-        command.Parameters.AddWithValue("$volume", JsonSerializer.Serialize(info.Volume));
-        command.Parameters.AddWithValue("$counts", JsonSerializer.Serialize(info.IssueCounts));
-        command.Parameters.AddWithValue("$issues", JsonSerializer.Serialize(info.Issues));
+        command.Parameters.AddWithValue("$volume", JsonSerializer.Serialize(info.Volume, SpaceDataJsonContext.Default.SpaceVolume));
+        command.Parameters.AddWithValue("$counts", JsonSerializer.Serialize(info.IssueCounts, SpaceDataJsonContext.Default.IReadOnlyDictionarySpaceIssueKindInt32));
+        command.Parameters.AddWithValue("$issues", JsonSerializer.Serialize(info.Issues, SpaceDataJsonContext.Default.IReadOnlyListSpaceIssue));
         command.ExecuteNonQuery();
         token.ThrowIfCancellationRequested();
         if (live)
@@ -210,6 +305,13 @@ public sealed partial class IndexStore
         BuildNamePages(db, tx, token, live, freshLive: live);
         token.ThrowIfCancellationRequested();
         tx.Commit();
+        try
+        {
+            using var shrink = db.CreateCommand();
+            shrink.CommandText = "PRAGMA shrink_memory;";
+            shrink.ExecuteNonQuery();
+        }
+        catch { }
         ReleaseBootstrapLookup();
         Volatile.Write(ref lastVisibility, null);
         return info;
@@ -218,7 +320,8 @@ public sealed partial class IndexStore
     // Replacing a whole scan already has a complete source. Recreate the two payload tables in its
     // transaction so replacing a v1/v2 snapshot goes directly to the current physical layout.
     private const string ResetSnapshot = """
-        DROP TABLE IF EXISTS bootstrap_pages; DROP TABLE IF EXISTS entries; DROP TABLE IF EXISTS live_dirs;
+        DROP TABLE IF EXISTS bootstrap_pages; DROP TABLE IF EXISTS bootstrap_ranges;
+        DROP TABLE IF EXISTS entries; DROP TABLE IF EXISTS live_dirs;
         DROP TABLE IF EXISTS live_dirty; DROP TABLE IF EXISTS live_state;
         """ + Schema + "DELETE FROM types; DELETE FROM name_pages;";
 

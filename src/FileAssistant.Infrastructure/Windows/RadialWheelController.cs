@@ -35,7 +35,7 @@ public sealed class RadialWheelController : IDisposable
     private bool enabled, dark, animations = true, altRegistered, captured, moveQueued, pairedClick, tabDown, disposed;
     private ShortcutChord registeredChord;
     private bool animTimerRunning, flipActive, hoverAnimActive;
-    private int page, epoch, pendingPresses, hover = -1, prevHover = -1, flipFromPage, flipDir = 1;
+    private int page, epoch, pendingPresses, hover = -1, prevHover = -1, hoverHubPage = -1, flipFromPage, flipDir = 1;
     private long flipStartTicks, hoverStartTicks;
     public bool IsOpen => surface != null;
     public int LastRegistrationError { get; private set; }
@@ -95,6 +95,7 @@ public sealed class RadialWheelController : IDisposable
             page = Math.Clamp(page, 0, settings.Pages.Length - 1);
             hover = -1;
             prevHover = -1;
+            hoverHubPage = -1;
             flipActive = false;
             hoverAnimActive = false;
             StopAnimTimer();
@@ -246,6 +247,7 @@ public sealed class RadialWheelController : IDisposable
             if (keyHook == 0 || !EnsureMouseHook()) throw new Win32Exception(Marshal.GetLastWin32Error());
             page = settings.ActivePage;
             hover = -1;
+            hoverHubPage = -1;
             surface = RadialWheelSurface.AtCursor(origin, iconDirectory);
             foregroundHook = SetWinEventHook(3, 3, 0, foregroundProc, 0, 0, 0);
             Render();
@@ -259,6 +261,9 @@ public sealed class RadialWheelController : IDisposable
             case Work.Move:
                 cursor = pointer;
                 int hit = Hit();
+                int nextHubPage = hit < 0 ? surface.HitHubPage(cursor, settings.Style, settings.Pages.Length) : -1;
+                bool hubChanged = nextHubPage != hoverHubPage;
+                hoverHubPage = nextHubPage;
                 if (hit != hover)
                 {
                     if (animations)
@@ -277,11 +282,20 @@ public sealed class RadialWheelController : IDisposable
                     }
                     Render();
                 }
+                else if (hubChanged)
+                {
+                    Render();
+                }
                 break;
             case Work.Next: Turn(1); break;
             case Work.Previous: Turn(-1); break;
             case Work.Click:
-                if (surface.InCenter(input.At, settings.Style)) Turn(1);
+                if (surface.InCenter(input.At, settings.Style))
+                {
+                    int targetPage = surface.HitHubPage(input.At, settings.Style, settings.Pages.Length);
+                    if (targetPage >= 0 && targetPage != page) JumpTo(targetPage);
+                    else Turn(1);
+                }
                 else if (!input.Held) Complete();
                 break;
             case Work.Release: Complete(); break;
@@ -311,17 +325,33 @@ public sealed class RadialWheelController : IDisposable
     private void Turn(int delta)
     {
         if (settings.Pages.Length < 2) return;
+        int next = (page + delta + settings.Pages.Length) % settings.Pages.Length;
+        SwitchPage(next, delta >= 0 ? 1 : -1);
+    }
+
+    private void JumpTo(int targetPage)
+    {
+        if (settings.Pages.Length < 2) return;
+        int target = Math.Clamp(targetPage, 0, settings.Pages.Length - 1);
+        if (target == page) { Turn(1); return; }
+        int dir = RadialWheelSettings.ShortestFlipDirection(page, target, settings.Pages.Length);
+        SwitchPage(target, dir);
+    }
+
+    private void SwitchPage(int nextPage, int direction)
+    {
         int previous = page;
-        page = (page + delta + settings.Pages.Length) % settings.Pages.Length;
+        page = nextPage;
         hover = -1;
         prevHover = -1;
+        hoverHubPage = -1;
         hoverAnimActive = false;
         origin = cursor;
         if (animations)
         {
             flipActive = true;
             flipFromPage = previous;
-            flipDir = delta >= 0 ? 1 : -1;
+            flipDir = direction;
             flipStartTicks = Stopwatch.GetTimestamp();
             EnsureAnimTimer();
         }
@@ -409,7 +439,7 @@ public sealed class RadialWheelController : IDisposable
     {
         surface!.ConfigureTheme(accentArgb, brandIconPath);
         surface.SetMotion(SampleMotion());
-        surface.Paint(settings, page, hover, dark, language, label);
+        surface.Paint(settings, page, hover, dark, language, label, hoverHubPage);
     }
 
     private void MaintainMouseHook()
@@ -432,6 +462,7 @@ public sealed class RadialWheelController : IDisposable
         }
         tabDown = false;
         hover = -1;
+        hoverHubPage = -1;
         if (keyHook != 0) { UnhookWindowsHookEx(keyHook); keyHook = 0; }
         if (foregroundHook != 0) { UnhookWinEvent(foregroundHook); foregroundHook = 0; }
         surface?.Dispose();

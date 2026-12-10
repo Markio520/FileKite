@@ -188,10 +188,11 @@ public sealed partial class IndexStore
     private static List<int> SelectStreamingNames(SqliteConnection db, SqliteTransaction tx, string term, int offset,
         int take, SearchVisibility? visibility, bool pinyin, CancellationToken token, out int total, int visibleTotal)
     {
+        string nameOrderHint = HasIndex(db, tx, "live_name_order") ? " INDEXED BY live_name_order" : "";
         if (term.Length == 0)
         {
             total = visibleTotal;
-            return OrderedIds("entries e INDEXED BY live_name_order CROSS JOIN live_dirs d ON d.id=e.parent" +
+            return OrderedIds("entries e" + nameOrderHint + " CROSS JOIN live_dirs d ON d.id=e.parent" +
                 (visibility == null ? "" : " WHERE SEARCH_VISIBLE(e.id)"), null);
         }
         using var pages = Command(db, tx, "SELECT first,keys FROM bootstrap_pages ORDER BY first");
@@ -234,7 +235,7 @@ public sealed partial class IndexStore
         {
             hits.Freeze();
             db.CreateFunction<int, bool>("BOOTSTRAP_HIT", id => !hits.Allows(id), isDeterministic: true);
-            source = "entries e INDEXED BY live_name_order CROSS JOIN live_dirs d ON d.id=e.parent WHERE BOOTSTRAP_HIT(e.id)";
+            source = "entries e" + nameOrderHint + " CROSS JOIN live_dirs d ON d.id=e.parent WHERE BOOTSTRAP_HIT(e.id)";
         }
         return OrderedIds(source, few ? sparse : null);
 
@@ -242,7 +243,7 @@ public sealed partial class IndexStore
         {
             using var select = Command(db, tx, "SELECT e.id FROM " + from +
                 " ORDER BY e.name COLLATE WINORD,(d.prefix||e.name) COLLATE WINORD,(d.prefix||e.name) COLLATE BINARY LIMIT $p0 OFFSET $p1", take, offset);
-            if (candidates != null) select.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(candidates));
+            if (candidates != null) select.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(candidates, FileAssistant.Core.Settings.SpaceDataJsonContext.Default.ListInt32));
             using var result = select.ExecuteReader();
             var ids = new List<int>(Math.Min(take, 512));
             while (result.Read()) ids.Add(result.GetInt32(0));

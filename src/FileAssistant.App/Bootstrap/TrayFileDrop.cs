@@ -36,15 +36,15 @@ internal sealed class TrayFileDrop : IDisposable
     private void Poll(DispatcherQueueTimer sender, object args)
     {
         if (dropping) return;
-        var down = (GetAsyncKeyState(1) & 0x8000) != 0;
+        var down = NativeWindowChrome.IsPrimaryMouseButtonDown();
         if (!down)
         {
             if (previousDown && target?.AppWindow.IsVisible == true) target.AppWindow.Hide();
             previousDown = beganOutside = false;
             return;
         }
-        if (!GetCursorPos(out var point) || !shell.TryGetIconRect(out var rect)) return;
-        var over = point.X >= rect.Left && point.X < rect.Right && point.Y >= rect.Top && point.Y < rect.Bottom;
+        if (!NativeWindowChrome.TryGetCursorPoint(out var ptX, out var ptY) || !shell.TryGetIconRect(out var rect)) return;
+        var over = ptX >= rect.Left && ptX < rect.Right && ptY >= rect.Top && ptY < rect.Bottom;
         if (!previousDown) beganOutside = !over;
         previousDown = true;
         if (!beganOutside || !over)
@@ -69,11 +69,9 @@ internal sealed class TrayFileDrop : IDisposable
         dropIcon.Foreground = Resources.WorkspaceMaterials.ThemeBrush(activeTheme, hovering ? "WorkspaceAccentBrush" : "WorkspaceTextBrush");
 
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(target);
-        int dark = activeTheme == ElementTheme.Dark ? 1 : 0;
-        _ = DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+        NativeWindowChrome.SetDwmDarkMode(hwnd, activeTheme == ElementTheme.Dark);
         // Align border tint with LauncherWindow rim colors (COLORREF is 0x00BBGGRR).
-        int borderColor = activeTheme == ElementTheme.Dark ? 0x003D332E : 0x00D2DADD;
-        _ = DwmSetWindowAttribute(hwnd, 34, ref borderColor, sizeof(int));
+        NativeWindowChrome.SetDwmBorderColor(hwnd, activeTheme == ElementTheme.Dark ? 0x003D332E : 0x00D2DADD);
     }
 
     private Window CreateTarget()
@@ -135,29 +133,12 @@ internal sealed class TrayFileDrop : IDisposable
             presenter.IsMaximizable = false;
             presenter.IsMinimizable = false;
         }
-        ConfigureNativeFrame(WinRT.Interop.WindowNative.GetWindowHandle(window));
+        NativeWindowChrome.ApplyBorderlessToolWindow(
+            WinRT.Interop.WindowNative.GetWindowHandle(window),
+            cornerPreference: NativeWindowChrome.DwmCornerRound,
+            borderColor: null);
         return window;
     }
 
-    private static void ConfigureNativeFrame(nint hwnd)
-    {
-        const int style = -16, extended = -20;
-        const int caption = 0x00C00000, thickFrame = 0x00040000, toolWindow = 0x0080, appWindow = 0x00040000;
-        const int dialogFrame = 0x0001, windowEdge = 0x0100, clientEdge = 0x0200, staticEdge = 0x00020000;
-        SetWindowLong(hwnd, style, GetWindowLong(hwnd, style) & ~(caption | thickFrame));
-        SetWindowLong(hwnd, extended, (GetWindowLong(hwnd, extended)
-            & ~(appWindow | dialogFrame | windowEdge | clientEdge | staticEdge)) | toolWindow);
-        _ = SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0037);
-        // Native Win11 rounded corners (DWMWCP_ROUND = 2) with DWM drop shadow.
-        int rounded = 2;
-        _ = DwmSetWindowAttribute(hwnd, 33, ref rounded, sizeof(int));
-    }
-
     public void Dispose() { timer.Stop(); timer.Tick -= Poll; target?.Close(); target = null; frameBorder = null; dropIcon = null; }
-    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 point);
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint window, int index);
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern int SetWindowLong(nint window, int index, int value);
-    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
-    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 }

@@ -12,6 +12,55 @@ public sealed class CompactSchemaTests : IDisposable
     private string Root => Path.Join(temp, "offline-volume");
     private IndexStore Store => new IndexCatalog(temp).ForRoot(Root);
 
+    [Fact]
+    public void IdleCheckpointSkipsAnActiveReaderAndTruncatesTheLogAfterItCloses()
+    {
+        var store = CreateLegacy(2);
+        using var writer = Open();
+        using var reader = Open();
+        Assert.Equal("wal", Scalar(writer, "PRAGMA journal_mode=WAL"));
+        Scalar(writer, "PRAGMA wal_autocheckpoint=0");
+        using (var snapshot = reader.BeginTransaction(deferred: true))
+        using (var read = reader.CreateCommand())
+        {
+            read.Transaction = snapshot;
+            read.CommandText = "SELECT count(*) FROM entries";
+            var count = read.ExecuteScalar();
+            using var append = writer.CreateCommand();
+            append.CommandText = "CREATE TABLE wal_probe(data BLOB); INSERT INTO wal_probe VALUES(zeroblob(35651584))";
+            append.ExecuteNonQuery();
+            store.TrimWriteAheadLog(default);
+            Assert.True(new FileInfo(store.DatabasePath + "-wal").Length > 32 * 1024 * 1024);
+            Assert.Equal(count, read.ExecuteScalar());
+        }
+
+        store.TrimWriteAheadLog(default);
+        Assert.Equal(0, new FileInfo(store.DatabasePath + "-wal").Length);
+        Assert.Equal("ok", Scalar(writer, "PRAGMA integrity_check"));
+    }
+
+    [Fact]
+    public void StandaloneSnapshotsSupportSearchAndSpaceBrowsingBeforeAndAfterMigration()
+    {
+        var store = CreateLegacy(1);
+        string folder = Path.Join(Root, "MÉlange");
+        string file = Path.Join(folder, "ſub.µ");
+
+        CheckReaders();
+        Assert.True(store.CompactStorage(default));
+        CheckReaders();
+
+        void CheckReaders()
+        {
+            var search = new SearchRequest { Text = "ſub" };
+            Assert.Equal(file, Assert.Single(IndexedFileSearch.Query([store], search, default).Items).FullPath);
+            var folderSearch = search with { Scope = SearchScope.Folder, Folder = folder, IncludeSubfolders = false };
+            Assert.Equal(file, Assert.Single(IndexedFileSearch.Query([store], folderSearch, default).Items).FullPath);
+            using var snapshot = store.OpenSpace(folder, default);
+            Assert.Equal(file, snapshot.PathOf(Assert.Single(snapshot.Children(0))));
+        }
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]

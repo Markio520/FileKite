@@ -38,9 +38,7 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
         Post(() =>
         {
             if (connected) Publish();
-            if (Native.IsIconic(hwnd)) Native.ShowWindow(hwnd, 9);
-            Native.SetWindowPos(hwnd, pinned ? -1 : 0, 0, 0, 0, 0, 0x43);
-            Native.SetForegroundWindow(hwnd);
+            BringToFront();
         });
     }
 
@@ -216,6 +214,7 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
             {
                 connected = true;
                 Publish();
+                BringToFront();
                 ready.TrySetResult();
                 return;
             }

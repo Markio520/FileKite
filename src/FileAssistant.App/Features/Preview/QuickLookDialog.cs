@@ -11,12 +11,15 @@ using FileAssistant.App.Resources;
 using FileAssistant.Core.Engines;
 using FileAssistant.Core.Features.Search;
 using FileAssistant.Core.Settings;
+using FileAssistant.Infrastructure.Windows;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Storage.Streams;
 using Windows.System;
@@ -24,8 +27,8 @@ using Windows.System;
 namespace FileAssistant.App.Features.Preview;
 
 /// <summary>
-/// Spacebar / Button QuickLook modal with responsive viewport sizing, Left/Right navigation,
-/// crash-safe mounted MediaPlayerElement lifecycle, backdrop click-to-close, and before/after quality comparison.
+/// Spacebar / Button QuickLook modal with gallery top/footer bars, keycap hints, segmented pager,
+/// crash-safe mounted MediaPlayerElement lifecycle, non-upscaling image decode, and before/after quality comparison.
 /// </summary>
 internal static class QuickLookDialog
 {
@@ -41,7 +44,7 @@ internal static class QuickLookDialog
     }
 
     public static async Task ShowAsync(FrameworkElement owner, IReadOnlyList<SearchFile> files, int initialIndex = 0, bool compare = false,
-        (ConversionTarget Target, int Quality)? conversion = null)
+        (ConversionTarget Target, int Quality)? conversion = null, ContentPreviewQuery? contentQuery = null)
     {
         if (open || owner.XamlRoot is null || files.Count == 0) return;
         open = true;
@@ -49,95 +52,63 @@ internal static class QuickLookDialog
         var activeTheme = WorkspaceMaterials.IsActiveLightTheme(App.Preferences.Current) ? ElementTheme.Light : ElementTheme.Dark;
         var index = Math.Clamp(initialIndex, 0, files.Count - 1);
         var dialogOpen = false;
+        var currentTextContent = string.Empty;
         CancellationTokenSource? cts = null;
-        Windows.Media.Playback.MediaPlayer? player = null;
-        Windows.Media.Core.MediaSource? mediaSource = null;
-        MediaPlayerElement? activeMediaElement = null;
-        Border? mediaHost = null;
+        QuickLookShared.PreviewMediaSession? media = null;
         TypedEventHandler<XamlRoot, XamlRootChangedEventArgs>? rootChanged = null;
 
-        // Always detach MediaPlayerElement BEFORE disposing MediaPlayer so WinUI 3's MediaTransportControls
-        // never calls into a disposed WinRT MediaPlayer during popup teardown (0x80004004 / CoreMessagingXP 0xc000027b).
-        void CleanupMedia()
-        {
-            var p = player;
-            var src = mediaSource;
-            var el = activeMediaElement;
-            player = null;
-            mediaSource = null;
-            activeMediaElement = null;
-            try { p?.Pause(); } catch (Exception error) { App.LogWarning("QuickLook.MediaPause", error); }
-            try { el?.SetMediaPlayer(null); } catch (Exception error) { App.LogWarning("QuickLook.MediaDetach", error); }
-            if (mediaHost is not null)
-            {
-                mediaHost.Child = null;
-                mediaHost.Visibility = Visibility.Collapsed;
-            }
-            if (p is not null)
-            {
-                try { p.Source = null; p.Dispose(); } catch (Exception error) { App.LogWarning("QuickLook.MediaDispose", error); }
-            }
-            try { src?.Dispose(); } catch (Exception error) { App.LogWarning("QuickLook.MediaSourceDispose", error); }
-        }
+        void CleanupMedia() => media?.Cleanup();
 
         try
         {
+            var textBrush = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceTextBrush");
+            var secondaryBrush = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceSecondaryBrush");
+            var cardBrush = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceCardBrush");
+            var subtleBrush = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceSubtleBrush");
+            var borderBrush = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceBorderBrush");
+            var dialogBrush = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceDialogBrush");
+
             var titleText = new TextBlock
             {
-                FontSize = 15,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceTextBrush"),
+                FontSize = 14.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = textBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxLines = 1,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            var metaText = new TextBlock
-            {
-                FontSize = 12,
-                Foreground = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceSecondaryBrush"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxLines = 1,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var counterBadge = new TextBlock
+            var dirText = new TextBlock
             {
                 FontSize = 11.5,
-                Foreground = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceSecondaryBrush"),
-                Margin = new Thickness(0, 0, 4, 0),
+                Foreground = secondaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1,
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            var prevBtn = new Button
+            var iconBtnStyle = (Style)Application.Current.Resources["WorkspaceIconButtonStyle"];
+            Button MakeTopIconBtn(string glyph, string tip)
             {
-                Content = InterfaceText.Get("‹ 上一项", "‹ Previous"),
-                Style = (Style)Application.Current.Resources["WorkspaceToolbarButtonStyle"],
-                MinHeight = 30,
-                Padding = new Thickness(10, 4, 10, 4),
-                Visibility = files.Count > 1 ? Visibility.Visible : Visibility.Collapsed
-            };
-            var nextBtn = new Button
-            {
-                Content = InterfaceText.Get("下一项 ›", "Next ›"),
-                Style = (Style)Application.Current.Resources["WorkspaceToolbarButtonStyle"],
-                MinHeight = 30,
-                Padding = new Thickness(10, 4, 10, 4),
-                Visibility = files.Count > 1 ? Visibility.Visible : Visibility.Collapsed
-            };
-            var closeLabel = InterfaceText.Get("关闭预览（Esc）", "Close preview (Esc)");
-            var closeBtn = new Button
-            {
-                Content = new FontIcon { Glyph = "\uE711", FontSize = 13 },
-                Style = (Style)Application.Current.Resources["WorkspaceIconButtonStyle"],
-                Width = 32,
-                Height = 32,
-                VerticalAlignment = VerticalAlignment.Top
-            };
-            AutomationProperties.SetName(closeBtn, closeLabel);
-            ToolTipService.SetToolTip(closeBtn, closeLabel);
+                var b = new Button
+                {
+                    Content = new FontIcon { Glyph = glyph, FontSize = 13.5 },
+                    Style = iconBtnStyle,
+                    Width = 30,
+                    Height = 30,
+                    CornerRadius = new CornerRadius(7),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                AutomationProperties.SetName(b, tip);
+                ToolTipService.SetToolTip(b, tip);
+                WorkspaceMotion.AttachTactilePress(b);
+                return b;
+            }
 
-            WorkspaceMotion.AttachTactilePress(prevBtn);
-            WorkspaceMotion.AttachTactilePress(nextBtn);
-            WorkspaceMotion.AttachTactilePress(closeBtn);
+            var copyTextBtn = MakeTopIconBtn("\uE8C8", InterfaceText.Get("复制文本内容", "Copy text content"));
+            copyTextBtn.Visibility = Visibility.Collapsed;
+            var openBtn = MakeTopIconBtn("\uE8A7", InterfaceText.Get("默认程序打开（Enter）", "Open with default app (Enter)"));
+            var revealBtn = MakeTopIconBtn("\uED25", InterfaceText.Get("在资源管理器中定位", "Reveal in File Explorer"));
+            var closeBtn = MakeTopIconBtn("\uE711", InterfaceText.Get("关闭预览（Esc / Space）", "Close preview (Esc / Space)"));
 
             var baseImage = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             var compareOverlayImage = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.94 };
@@ -156,7 +127,7 @@ internal static class QuickLookDialog
 
             var imageStage = new Grid
             {
-                MinHeight = 280,
+                MinHeight = 260,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Visibility = Visibility.Collapsed
@@ -165,27 +136,29 @@ internal static class QuickLookDialog
             imageStage.Children.Add(compareOverlayImage);
             imageStage.Children.Add(curtainLine);
 
-            mediaHost = new Border
+            var mediaHost = new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Center,
                 Visibility = Visibility.Collapsed
             };
+            media = new QuickLookShared.PreviewMediaSession(mediaHost, "QuickLook");
 
             var textScroll = new ScrollViewer
             {
                 Visibility = Visibility.Collapsed,
-                Padding = new Thickness(14),
+                Padding = new Thickness(16),
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto
             };
-            var textBlock = new TextBlock
+            var textBlock = new RichTextBlock
             {
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 12.5,
-                Foreground = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceTextBrush"),
+                Foreground = textBrush,
                 TextWrapping = TextWrapping.Wrap,
-                IsTextSelectionEnabled = true
+                IsTextSelectionEnabled = true,
+                LineHeight = 19
             };
             textScroll.Content = textBlock;
 
@@ -193,7 +166,7 @@ internal static class QuickLookDialog
             {
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceSecondaryBrush"),
+                Foreground = secondaryBrush,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 MaxWidth = 460
@@ -202,14 +175,15 @@ internal static class QuickLookDialog
 
             var compareBar = new Border
             {
-                Background = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceCardBrush"),
-                BorderBrush = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceBorderBrush"),
+                Background = cardBrush,
+                BorderBrush = borderBrush,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(12, 8, 12, 8),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14, 9, 14, 8),
+                Margin = new Thickness(16, 0, 16, 10),
                 Visibility = Visibility.Collapsed
             };
-            var leftLabel = new TextBlock { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceTextBrush") };
+            var leftLabel = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = textBrush };
             var rightLabel = new TextBlock { FontSize = 12, Foreground = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceSuccessBrush"), HorizontalAlignment = HorizontalAlignment.Right };
             var compareSlider = new Slider { Minimum = 5, Maximum = 95, Value = 50, StepFrequency = 1 };
 
@@ -240,10 +214,11 @@ internal static class QuickLookDialog
             var viewportBorder = new Border
             {
                 CornerRadius = new CornerRadius(10),
-                Background = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceSubtleBrush"),
-                BorderBrush = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceBorderBrush"),
+                Background = subtleBrush,
+                BorderBrush = borderBrush,
                 BorderThickness = new Thickness(1),
-                MinHeight = 320,
+                Margin = new Thickness(16, 12, 16, 12),
+                MinHeight = 280,
                 Padding = new Thickness(12)
             };
             var stageGrid = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
@@ -254,40 +229,141 @@ internal static class QuickLookDialog
             stageGrid.Children.Add(ring);
             viewportBorder.Child = stageGrid;
 
-            var headerGrid = new Grid { ColumnSpacing = 12 };
+            // Top bar
+            var headerGrid = new Grid { ColumnSpacing = 12, Padding = new Thickness(18, 12, 14, 10) };
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var titleStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            var titleStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
             titleStack.Children.Add(titleText);
-            titleStack.Children.Add(metaText);
+            titleStack.Children.Add(dirText);
             headerGrid.Children.Add(titleStack);
 
-            var navStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-            navStack.Children.Add(counterBadge);
-            navStack.Children.Add(prevBtn);
-            navStack.Children.Add(nextBtn);
-            Grid.SetColumn(navStack, 1);
-            headerGrid.Children.Add(navStack);
+            var topActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            topActions.Children.Add(copyTextBtn);
+            topActions.Children.Add(openBtn);
+            topActions.Children.Add(revealBtn);
+            topActions.Children.Add(new Border { Width = 1, Height = 16, Margin = new Thickness(4, 0, 4, 0), Background = borderBrush, VerticalAlignment = VerticalAlignment.Center });
+            topActions.Children.Add(closeBtn);
+            Grid.SetColumn(topActions, 1);
+            headerGrid.Children.Add(topActions);
 
-            Grid.SetColumn(closeBtn, 2);
-            headerGrid.Children.Add(closeBtn);
+            var headerBar = new Border
+            {
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Child = headerGrid
+            };
 
-            var contentGrid = new Grid { RowSpacing = 12, Padding = new Thickness(20, 16, 20, 18), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+            var metaPillText = new TextBlock
+            {
+                FontSize = 11.5,
+                Foreground = secondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(metaPillText, FontNumeralAlignment.Tabular);
+            var metaPill = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Background = cardBrush,
+                Padding = new Thickness(8, 3, 8, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = metaPillText
+            };
+
+            var hintsStack = QuickLookShared.BuildKeycapHints(
+                includeSwitchArrows: files.Count > 1,
+                cardBrush, borderBrush, textBrush, secondaryBrush);
+
+            var counterText = new TextBlock
+            {
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = textBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 6, 0)
+            };
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(counterText, FontNumeralAlignment.Tabular);
+
+            Button MakePagerBtn(string glyph, string tip)
+            {
+                var b = new Button
+                {
+                    Content = new FontIcon { Glyph = glyph, FontSize = 11 },
+                    Style = iconBtnStyle,
+                    Width = 26,
+                    Height = 24,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                AutomationProperties.SetName(b, tip);
+                ToolTipService.SetToolTip(b, tip);
+                WorkspaceMotion.AttachTactilePress(b);
+                return b;
+            }
+            var prevBtn = MakePagerBtn("\uE76B", InterfaceText.Get("上一项（←）", "Previous (←)"));
+            var nextBtn = MakePagerBtn("\uE76C", InterfaceText.Get("下一项（→）", "Next (→)"));
+
+            var pagerPill = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = cardBrush,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(3, 2, 3, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = files.Count > 1 ? Visibility.Visible : Visibility.Collapsed,
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 2,
+                    Children =
+                    {
+                        prevBtn,
+                        new Border { Width = 1, Height = 12, Background = borderBrush, VerticalAlignment = VerticalAlignment.Center },
+                        counterText,
+                        new Border { Width = 1, Height = 12, Background = borderBrush, VerticalAlignment = VerticalAlignment.Center },
+                        nextBtn
+                    }
+                }
+            };
+
+            var footerGrid = new Grid { ColumnSpacing = 12, Padding = new Thickness(16, 9, 16, 9) };
+            footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            footerGrid.Children.Add(metaPill);
+            Grid.SetColumn(hintsStack, 1);
+            footerGrid.Children.Add(hintsStack);
+            Grid.SetColumn(pagerPill, 2);
+            footerGrid.Children.Add(pagerPill);
+
+            var footerBar = new Border
+            {
+                Background = subtleBrush,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Child = footerGrid
+            };
+
+            var contentGrid = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
             contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            contentGrid.Children.Add(headerGrid);
+            contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            contentGrid.Children.Add(headerBar);
             Grid.SetRow(viewportBorder, 1);
             contentGrid.Children.Add(viewportBorder);
             Grid.SetRow(compareBar, 2);
             contentGrid.Children.Add(compareBar);
+            Grid.SetRow(footerBar, 3);
+            contentGrid.Children.Add(footerBar);
 
             var rootGrid = new Grid
             {
                 Name = "QuickLookShell",
-                Background = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceDialogBrush"),
+                Background = dialogBrush,
                 CornerRadius = new CornerRadius(12),
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
@@ -298,44 +374,29 @@ internal static class QuickLookDialog
             void ResizeDialog()
             {
                 var size = xamlRoot.Size;
-                var maxW = Math.Max(360, size.Width - 28);
-                var maxH = Math.Max(300, size.Height - 28);
-                var w = customWidth.HasValue ? Math.Clamp(customWidth.Value, Math.Min(480, maxW), maxW) : Math.Clamp(size.Width - 96, 320, 860);
-                var h = customHeight.HasValue ? Math.Clamp(customHeight.Value, Math.Min(360, maxH), maxH) : Math.Clamp(size.Height - 96, 360, 660);
+                var maxW = Math.Max(1, size.Width - 28);
+                var maxH = Math.Max(1, size.Height - 28);
+                var w = customWidth.HasValue ? Math.Clamp(customWidth.Value, Math.Min(500, maxW), maxW) : Math.Min(maxW, Math.Clamp(size.Width - 64, 380, 880));
+                var h = customHeight.HasValue ? Math.Clamp(customHeight.Value, Math.Min(360, maxH), maxH) : Math.Min(maxH, Math.Clamp(size.Height - 64, 380, 680));
                 rootGrid.Width = w;
                 rootGrid.Height = h;
-                currentStageMaxHeight = Math.Max(180, h - (compareBar.Visibility == Visibility.Visible ? 176 : 112));
+                currentStageMaxHeight = Math.Max(180, h - (compareBar.Visibility == Visibility.Visible ? 210 : 148));
                 baseImage.MaxHeight = currentStageMaxHeight;
                 compareOverlayImage.MaxHeight = currentStageMaxHeight;
                 imageStage.MaxHeight = currentStageMaxHeight + 8;
-                if (activeMediaElement is not null) activeMediaElement.MaxHeight = currentStageMaxHeight;
+                media?.SetMaxHeight(currentStageMaxHeight);
                 textScroll.MaxHeight = currentStageMaxHeight;
-                viewportBorder.MinHeight = Math.Min(260, currentStageMaxHeight);
+                viewportBorder.MinHeight = Math.Min(240, currentStageMaxHeight);
+                hintsStack.Visibility = w >= 600 ? Visibility.Visible : Visibility.Collapsed;
             }
             ResizeDialog();
 
-            var dialog = new ContentDialog
-            {
-                Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
-                XamlRoot = xamlRoot,
-                RequestedTheme = activeTheme,
-                Background = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceDialogBrush"),
-                Foreground = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceTextBrush"),
-                BorderBrush = WorkspaceMaterials.ThemeBrush(activeTheme, "WorkspaceBorderBrush"),
-                CornerRadius = new CornerRadius(12),
-                Content = rootGrid
-            };
-            dialog.Resources["ContentDialogMinWidth"] = 320d;
-            dialog.Resources["ContentDialogMinHeight"] = 0d;
-            dialog.Resources["ContentDialogPadding"] = new Thickness(0);
-            dialog.Resources["ContentDialogTitleMargin"] = new Thickness(0);
-            dialog.Resources["ContentDialogSeparatorThickness"] = new Thickness(0);
-            dialog.Resources["ContentDialogTopOverlay"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            var dialog = ResizableDialogShell.CreateFramelessDialog(xamlRoot, activeTheme, rootGrid, cornerRadius: 12, minWidth: 0);
             DialogDismiss.Attach(dialog);
             ResizableDialogShell.Attach(
                 dialog,
                 rootGrid,
-                minWidth: 480,
+                minWidth: 500,
                 minHeight: 360,
                 onResized: (w, h) => { customWidth = w; customHeight = h; ResizeDialog(); },
                 onReset: () => { customWidth = null; customHeight = null; ResizeDialog(); });
@@ -343,17 +404,20 @@ internal static class QuickLookDialog
             rootChanged = (_, _) => ResizeDialog();
             xamlRoot.Changed += rootChanged;
 
-            void UpdateHeaderMeta()
+            var shellInteraction = new WindowsFileInteraction();
+
+            void UpdateHeaderMeta(string? extraDimension = null)
             {
                 var file = files[index];
                 titleText.Text = file.Name;
                 ToolTipService.SetToolTip(titleText, file.Name);
-                var sizeStr = file.IsFolder
-                    ? InterfaceText.Get("文件夹", "Folder")
-                    : (file.Size is { } s ? WorkspaceFile.FormatSize(s) : InterfaceText.Get("大小未知", "Unknown size"));
-                metaText.Text = $"{sizeStr}  ·  {file.FullPath}";
-                ToolTipService.SetToolTip(metaText, file.FullPath);
-                counterBadge.Text = files.Count > 1 ? $"{index + 1} / {files.Count}" : string.Empty;
+                var folder = Path.GetDirectoryName(file.FullPath) ?? file.FullPath;
+                dirText.Text = folder;
+                ToolTipService.SetToolTip(dirText, file.FullPath);
+
+                metaPillText.Text = QuickLookShared.FormatMetaText(file, extraDimension);
+
+                counterText.Text = files.Count > 1 ? $"{index + 1} / {files.Count}" : string.Empty;
                 prevBtn.IsEnabled = index > 0;
                 nextBtn.IsEnabled = index < files.Count - 1;
             }
@@ -364,6 +428,10 @@ internal static class QuickLookDialog
                 cts?.Cancel();
                 cts?.Dispose();
                 CleanupMedia();
+                currentTextContent = string.Empty;
+                textBlock.TextHighlighters.Clear();
+                textBlock.Blocks.Clear();
+                copyTextBtn.Visibility = Visibility.Collapsed;
                 imageStage.Visibility = Visibility.Collapsed;
                 textScroll.Visibility = Visibility.Collapsed;
                 compareBar.Visibility = Visibility.Collapsed;
@@ -382,8 +450,16 @@ internal static class QuickLookDialog
 
                 if (file.IsFolder)
                 {
-                    ring.IsActive = false;
-                    statusText.Text = InterfaceText.Get("文件夹不支持快速图像预览，可双击进入查看内容。", "Double-click a folder to browse its contents.");
+                    ring.IsActive = true;
+                    try
+                    {
+                        var summary = await Task.Run(() => QuickLookShared.SummarizeFolder(file.FullPath, token), token);
+                        if (dialogOpen && !token.IsCancellationRequested)
+                            statusText.Text = summary;
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex) { if (dialogOpen && !token.IsCancellationRequested) statusText.Text = ex.Message; }
+                    finally { if (!token.IsCancellationRequested) ring.IsActive = false; }
                     return;
                 }
 
@@ -393,61 +469,40 @@ internal static class QuickLookDialog
                     if (Features.Search.SearchResultItem.Category(file) is 4 or 5)
                     {
                         if (!File.Exists(file.FullPath)) throw new FileNotFoundException(InterfaceText.Get("文件已移动或删除。", "The file was moved or deleted."), file.FullPath);
-                        // Ensure the ContentDialog visual tree has completed its initial layout pass before mounting MediaPlayerElement
                         await Task.Yield();
                         if (!dialogOpen || token.IsCancellationRequested) return;
 
-                        var el = new MediaPlayerElement
-                        {
-                            AreTransportControlsEnabled = true,
-                            AutoPlay = false,
-                            Stretch = Stretch.Uniform,
-                            MaxHeight = currentStageMaxHeight,
-                            HorizontalAlignment = HorizontalAlignment.Stretch,
-                            VerticalAlignment = VerticalAlignment.Center
-                        };
-                        if (el.TransportControls is { } tc)
-                        {
-                            tc.IsCompact = true;
-                            tc.IsZoomButtonVisible = false;
-                        }
-
-                        activeMediaElement = el;
-                        mediaHost.Child = el;
-                        mediaHost.Visibility = Visibility.Visible;
-                        mediaHost.UpdateLayout();
-
-                        var playback = App.Preferences.Current.Playback;
-                        mediaSource = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(file.FullPath));
-                        var mp = new Windows.Media.Playback.MediaPlayer { AutoPlay = false, IsMuted = playback == MediaPlayback.Muted };
-                        player = mp;
-                        mp.MediaFailed += (_, failure) => owner.DispatcherQueue.TryEnqueue(() =>
-                        {
-                            if (dialogOpen && !token.IsCancellationRequested)
-                            {
-                                CleanupMedia();
-                                statusText.Text = failure.ErrorMessage;
-                            }
-                        });
-                        el.SetMediaPlayer(mp);
-                        mp.Source = mediaSource;
-                        if (playback != MediaPlayback.Paused) mp.Play();
+                        media.Start(
+                            file.FullPath,
+                            currentStageMaxHeight,
+                            VerticalAlignment.Center,
+                            owner.DispatcherQueue,
+                            isAlive: () => dialogOpen && !token.IsCancellationRequested,
+                            onFailed: msg => statusText.Text = msg);
                         return;
                     }
 
-                    var result = await App.FileProcessing.PreviewAsync(file.FullPath, 960, token);
+                    var isImage = Features.Search.SearchResultItem.Category(file) == 2;
+                    var sourceDimsTask = isImage
+                        ? Task.Run(() => PngImageSizing.TryReadSourceImageDimensions(file.FullPath, out int sw, out int sh) ? (sw, sh) : (0, 0), token)
+                        : Task.FromResult((0, 0));
+
+                    var matchText = await SearchTextPreview.ReadAsync(file, contentQuery, token);
+                    var result = matchText is not null
+                        ? new PreviewResult(PreviewKind.Text, Text: matchText, Message: InterfaceText.Get("正文命中附近", "Text around the first match"))
+                        : await App.FileProcessing.PreviewAsync(file.FullPath, 960, token);
                     token.ThrowIfCancellationRequested();
                     if (!dialogOpen) return;
 
                     if (result.Png is { } png)
                     {
-                        using var stream = new InMemoryRandomAccessStream();
-                        await stream.WriteAsync(png.AsBuffer());
-                        stream.Seek(0);
-                        var bmp = new BitmapImage();
-                        await bmp.SetSourceAsync(stream);
-                        token.ThrowIfCancellationRequested();
+                        var (sw, sh) = await sourceDimsTask;
+                        var (bmp, target) = await PngImageSizing.DecodeBitmapAsync(png, 1280, token);
                         if (!dialogOpen) return;
+                        if (sw > 0 && sh > 0)
+                            UpdateHeaderMeta($"{sw} × {sh}");
+                        else if (target.Width > 0 && target.Height > 0)
+                            UpdateHeaderMeta($"{target.Width} × {target.Height}");
 
                         baseImage.Source = bmp;
                         imageStage.Visibility = Visibility.Visible;
@@ -458,12 +513,7 @@ internal static class QuickLookDialog
                         {
                             var (format, quality) = conversion ?? (ConversionTarget.WebP, App.Preferences.Current.ImageQuality);
                             var sample = await Infrastructure.Engines.PreviewComparison.EncodeAsync(png, format, quality, token);
-                            using var afterStream = new InMemoryRandomAccessStream();
-                            await afterStream.WriteAsync(sample.DecodedPng.AsBuffer());
-                            afterStream.Seek(0);
-                            var after = new BitmapImage();
-                            await after.SetSourceAsync(afterStream);
-                            token.ThrowIfCancellationRequested();
+                            var (after, _) = await PngImageSizing.DecodeBitmapAsync(sample.DecodedPng, 1280, token);
                             if (!dialogOpen) return;
 
                             compareOverlayImage.Opacity = 1;
@@ -473,13 +523,18 @@ internal static class QuickLookDialog
                             rightLabel.Text = $"{InterfaceText.Get("原图预览", "Original preview")} · {sample.Width} × {sample.Height}";
                             compareBar.Visibility = Visibility.Visible;
                             curtainLine.Visibility = Visibility.Visible;
+                            ResizeDialog();
                             owner.DispatcherQueue.TryEnqueue(UpdateCurtain);
                         }
                     }
                     else if (result.Kind == PreviewKind.Text)
                     {
-                        textBlock.Text = result.Text;
+                        if (!string.IsNullOrEmpty(result.Message)) UpdateHeaderMeta(result.Message);
+                        currentTextContent = result.Text ?? string.Empty;
                         textScroll.Visibility = Visibility.Visible;
+                        SearchTextPreview.Render(textBlock, textScroll, currentTextContent, file.FullPath, activeTheme, 12.5,
+                            matchText is not null ? contentQuery!.Terms : null);
+                        copyTextBtn.Visibility = string.IsNullOrEmpty(currentTextContent) ? Visibility.Collapsed : Visibility.Visible;
                         WorkspaceMotion.AnimateFadeIn(textScroll, 180);
                     }
                     else
@@ -494,6 +549,26 @@ internal static class QuickLookDialog
                 finally { if (!token.IsCancellationRequested) ring.IsActive = false; }
             }
 
+            copyTextBtn.Click += (_, _) =>
+            {
+                if (string.IsNullOrEmpty(currentTextContent)) return;
+                var pkg = new DataPackage();
+                pkg.SetText(currentTextContent);
+                Clipboard.SetContent(pkg);
+                WorkspaceMotion.FlashCopied(copyTextBtn);
+            };
+            openBtn.Click += (_, _) =>
+            {
+                if (!dialogOpen) return;
+                try { shellInteraction.Open(files[index]); dialog.Hide(); }
+                catch (Exception ex) { statusText.Text = ex.Message; }
+            };
+            revealBtn.Click += (_, _) =>
+            {
+                if (!dialogOpen) return;
+                try { shellInteraction.Reveal(files[index]); }
+                catch (Exception ex) { statusText.Text = ex.Message; }
+            };
             prevBtn.Click += async (_, _) => { if (dialogOpen && index > 0) { index--; await LoadCurrentAsync(); } };
             nextBtn.Click += async (_, _) => { if (dialogOpen && index < files.Count - 1) { index++; await LoadCurrentAsync(); } };
             closeBtn.Click += (_, _) => { if (dialogOpen) dialog.Hide(); };
@@ -511,6 +586,12 @@ internal static class QuickLookDialog
             {
                 if (!dialogOpen) return;
                 if (IsPreviewShortcut(e.OriginalKey)) { e.Handled = true; dialog.Hide(); }
+                else if (e.Key == VirtualKey.Enter)
+                {
+                    e.Handled = true;
+                    try { shellInteraction.Open(files[index]); dialog.Hide(); }
+                    catch (Exception ex) { statusText.Text = ex.Message; }
+                }
                 else if (e.Key == VirtualKey.Left && index > 0) { e.Handled = true; index--; await LoadCurrentAsync(); }
                 else if (e.Key == VirtualKey.Right && index < files.Count - 1) { e.Handled = true; index++; await LoadCurrentAsync(); }
             };

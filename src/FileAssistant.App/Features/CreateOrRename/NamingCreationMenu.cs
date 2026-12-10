@@ -79,16 +79,48 @@ internal static class NamingCreationMenu
     }
     private static async Task RenameAsync(FrameworkElement owner, DirectoryDraft node)
     {
-        var name = new TextBox { Text = node.Name, Header = T("新名称", "New name"), MinWidth = 260 };
-        var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var content = new StackPanel { Spacing = 10 }; content.Children.Add(name); content.Children.Add(error);
-        var dialog = FileCollectionDialogs.Dialog(owner, T("重命名待创建项", "Rename draft item"), content, T("保存", "Save"));
-        dialog.PrimaryButtonClick += (_, args) =>
+        var name = new TextBox
         {
-            try { App.Naming.RenameCreationDraft(node, name.Text); }
-            catch (ArgumentException failure) { error.Text = failure.Message; args.Cancel = true; }
+            Text = node.Name,
+            CornerRadius = new CornerRadius(8),
+            PlaceholderText = T("输入新名称", "Enter a new name"),
+            MinWidth = 260
         };
-        try { await dialog.ShowAsync(); }
+        var error = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            Foreground = Controls.ResizableDialogShell.ResolveBrush(owner.ActualTheme, "SystemFillColorCriticalBrush"),
+            Visibility = Visibility.Collapsed
+        };
+        var content = new StackPanel { Spacing = 8 };
+        content.Children.Add(name);
+        content.Children.Add(error);
+        try
+        {
+            await Controls.BentoDialog.ConfirmCustomAsync(
+                owner,
+                title: T("重命名待创建项", "Rename draft item"),
+                subtitle: T("修改即将创建的目录或文件名称。", "Update the name of the folder or file to be created."),
+                customBody: content,
+                primaryText: T("保存", "Save"),
+                glyph: "\uE8AC",
+                validatePrimary: () =>
+                {
+                    try
+                    {
+                        App.Naming.RenameCreationDraft(node, name.Text);
+                        return true;
+                    }
+                    catch (ArgumentException failure)
+                    {
+                        error.Text = failure.Message;
+                        error.Visibility = Visibility.Visible;
+                        return false;
+                    }
+                },
+                automationId: "RenameDraftDialog");
+        }
         catch (Exception failure) { App.Naming.Feedback = failure.Message; }
     }
 }

@@ -430,7 +430,8 @@ public sealed class WorkspacePageResourceTests
         var spaceTreeCs = File.ReadAllText(Path.Combine(appRoot, "Features/SpaceAnalysis/SpaceAnalysisView.Tree.cs"));
         var workspacePageCs = File.ReadAllText(Path.Combine(appRoot, "Features/Workspace/WorkspacePage.xaml.cs"));
         var dialogsCs = File.ReadAllText(Path.Combine(appRoot, "Features/FileInput/FileCollectionDialogs.cs"));
-        Assert.Contains("AnimateSidePaneToggle", spaceTreeCs);
+        var handoffCardXaml = File.ReadAllText(Path.Combine(appRoot, "Controls/BatchOutputHandoffCard.xaml"));
+        Assert.Contains("UpdateLeftSidePane", spaceTreeCs);
         Assert.Contains("DialogDismiss.RegisterWindowRoot", workspacePageCs);
         Assert.Contains("DialogDismiss.Attach", dialogsCs);
 
@@ -448,7 +449,8 @@ public sealed class WorkspacePageResourceTests
 
         Assert.Contains("用新文件去转换", namingXaml);
         Assert.Contains("用新文件去整理", namingXaml);
-        Assert.Contains("新文件加入暂存区", namingXaml);
+        Assert.Contains("controls:BatchOutputHandoffCard", namingXaml);
+        Assert.Contains("新文件加入暂存区", handoffCardXaml);
         Assert.Contains("x:Name=\"ModalHeader\"", destPickerXaml);
         Assert.Contains("x:Name=\"ModalConfirmButton\"", destPickerXaml);
         Assert.Contains("SortColumn_Click", fileInputXaml);
@@ -478,10 +480,10 @@ public sealed class WorkspacePageResourceTests
         // Result card 1-click handoff in Convert & Copy
         Assert.Contains("用新文件去改名", convertXaml);
         Assert.Contains("用新文件去整理", convertXaml);
-        Assert.Contains("新文件加入暂存区", convertXaml);
+        Assert.Contains("controls:BatchOutputHandoffCard", convertXaml);
         Assert.Contains("用新文件去改名", copyXaml);
         Assert.Contains("用新文件去转换", copyXaml);
-        Assert.Contains("新文件加入暂存区", copyXaml);
+        Assert.Contains("controls:BatchOutputHandoffCard", copyXaml);
 
         // Task entry and one-click light/dark switch in the title bar.
         var page = XElement.Load(Path.Combine(appRoot, "Features/Workspace/WorkspacePage.xaml"));
@@ -520,7 +522,7 @@ public sealed class WorkspacePageResourceTests
         Assert.Contains("ResizableDialogShell.Attach", taskDialogCs);
         Assert.Contains("ResizableDialogShell.Attach", settingsCs);
         Assert.Contains("ResizableDialogShell.Attach", dialogsCs);
-        Assert.Contains("ResizableDialogShell.Attach", quickLookCs);
+        Assert.Contains("ResizableDialogShell.CreateFramelessDialog", quickLookCs);
         Assert.DoesNotContain("Transform(WorkbenchSheet, nameof(UIElement.Scale)", workspacePageCs);
 
         // Unified dialog background token, auto-attached outer resize/move chrome, and TitleBar pin toggle
@@ -584,7 +586,10 @@ public sealed class WorkspacePageResourceTests
         Assert.Contains("x:Name=\"FavoriteInsertionLine\"", launcherXaml);
         Assert.Contains("x:Name=\"FooterToast\"", launcherXaml);
         Assert.DoesNotContain("Title=\"纸鸢 · FileKite\"", mainWindowXaml);
-        Assert.Contains("DwmSetWindowAttribute", trayDropCs);
+        var nativeChromeCs = File.ReadAllText(Path.Combine(dir!.FullName, "src/FileAssistant.Infrastructure/Windows/NativeWindowChrome.cs"));
+        Assert.Contains("AnimateSidePaneToggle", motionCs);
+        Assert.Contains("NativeWindowChrome.SetDwmBorderColor", trayDropCs);
+        Assert.Contains("DwmSetWindowAttribute", nativeChromeCs);
 
         // TitleBar global end-analysis & memory release button, SpaceAnalysis button removal, and multi-copy fullscreen compare
         var spaceXaml = File.ReadAllText(Path.Combine(appRoot, "Features/SpaceAnalysis/SpaceAnalysisView.xaml"));

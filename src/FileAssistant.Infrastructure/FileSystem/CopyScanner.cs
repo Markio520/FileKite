@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Enumeration;
 using FileAssistant.Core.Engines;
 using FileAssistant.Core.Features.Organize;
 using FileAssistant.Core.Settings;
@@ -7,6 +8,13 @@ namespace FileAssistant.Infrastructure.FileSystem;
 
 internal static class CopyScanner
 {
+    private static readonly EnumerationOptions ChildEnumerationOptions = new()
+    {
+        IgnoreInaccessible = false,
+        AttributesToSkip = 0,
+        BufferSize = 64 * 1024
+    };
+
     public static IReadOnlyList<CopySource> Scan(CopyRequest request, IProgress<ProcessingProgress>? progress, CancellationToken token)
     {
         if (request.Location == OutputLocation.Fixed) CopyFileSystem.CheckPath(CopyPlanner.Normalize(request.Destination));
@@ -39,7 +47,7 @@ internal static class CopyScanner
             if (isDirectory && CopyPlanner.Within(destination, path))
                 throw new IOException($"目标目录位于待{verb}源目录内部或与源目录相同，请调整目标位置。");
             if (isDirectory) directories.Add(path);
-            Visit(path, isDirectory ? path : "", "");
+            VisitRoot(path, isDirectory ? path : "", attributes);
         }
 
         if (request.Location != OutputLocation.Fixed && directories.Count > 0)
@@ -53,44 +61,79 @@ internal static class CopyScanner
         progress?.Report(new(sources.Count, sources.Count, $"扫描完成：{sources.Count:N0} 项"));
         return sources;
 
-        void Visit(string path, string root, string relative)
+        void VisitRoot(string path, string root, FileAttributes? knownAttributes)
         {
             token.ThrowIfCancellationRequested();
             if (!known.Add(path)) return;
             var folder = false;
             try
             {
-                var attributes = CopyFileSystem.Attributes(path) ?? throw new FileNotFoundException("源文件已不存在。", path);
+                var attributes = knownAttributes ?? CopyFileSystem.Attributes(path) ?? throw new FileNotFoundException("源文件已不存在。", path);
                 folder = (attributes & FileAttributes.Directory) != 0;
                 CopyFileSystem.CheckPath(path);
-                if (folder)
-                {
-                    sources.Add(new(path, root, relative, true, null));
-                    var entries = skeletonOnly
-                        ? Directory.EnumerateDirectories(path)
-                        : Directory.EnumerateFileSystemEntries(path);
-                    // Enumeration errors leave a visible rejected entry, never a silently incomplete scan.
-                    foreach (var child in entries.Select(entry => { token.ThrowIfCancellationRequested(); return entry; }).Order(StringComparer.OrdinalIgnoreCase))
-                        Visit(child, root, Path.GetRelativePath(root, child));
-                }
-                else if (!skeletonOnly)
-                {
-                    var stamp = CopyFileSystem.Stamp(path, false, token);
-                    if (identities.Add(stamp.Identity))
-                    {
-                        var mediaTicks = readMediaDate ? MediaDateReader.TryReadTakenUtcTicks(path) : null;
-                        sources.Add(new(path, root, relative, false, stamp) { MediaTakenUtcTicks = mediaTicks });
-                    }
-                }
-                if (clock.ElapsedMilliseconds - last >= 100)
-                {
-                    last = clock.ElapsedMilliseconds;
-                    progress?.Report(new(sources.Count, 0, $"正在扫描：{sources.Count:N0} 项 · {path}"));
-                }
+                VisitVerified(path, root, "", folder, attributes);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                sources.Add(new(path, root, "", folder, null, CopyFileSystem.Friendly(error)));
+            }
+        }
+
+        void VisitChild(string path, string root, string relative, bool folder, FileAttributes attributes)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!known.Add(path)) return;
+            try
+            {
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("首版不跟随目录链接或重解析点，请选择原始磁盘路径。");
+                VisitVerified(path, root, relative, folder, attributes);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 sources.Add(new(path, root, relative, folder, null, CopyFileSystem.Friendly(error)));
+            }
+        }
+
+        void VisitVerified(string path, string root, string relative, bool folder, FileAttributes attributes)
+        {
+            if (folder)
+            {
+                sources.Add(new(path, root, relative, true, null));
+                var children = new List<(string FullPath, string Name, bool IsDirectory, FileAttributes Attributes)>();
+                var enumerable = new FileSystemEnumerable<(string FullPath, string Name, bool IsDirectory, FileAttributes Attributes)>(
+                    path,
+                    (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.FileName.ToString(), entry.IsDirectory, entry.Attributes),
+                    ChildEnumerationOptions)
+                {
+                    ShouldIncludePredicate = (ref FileSystemEntry entry) => !skeletonOnly || entry.IsDirectory
+                };
+                // Enumeration errors leave a visible rejected entry, never a silently incomplete scan.
+                foreach (var child in enumerable)
+                {
+                    token.ThrowIfCancellationRequested();
+                    children.Add(child);
+                }
+                children.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.FullPath, b.FullPath));
+                foreach (var child in children)
+                {
+                    var childRel = relative.Length == 0 ? child.Name : string.Concat(relative, "\\", child.Name);
+                    VisitChild(child.FullPath, root, childRel, child.IsDirectory, child.Attributes);
+                }
+            }
+            else if (!skeletonOnly)
+            {
+                var stamp = CopyFileSystem.StampTrustedParent(path, false, token);
+                if (identities.Add(stamp.Identity))
+                {
+                    var mediaTicks = readMediaDate ? MediaDateReader.TryReadTakenUtcTicks(path) : null;
+                    sources.Add(new(path, root, relative, false, stamp) { MediaTakenUtcTicks = mediaTicks });
+                }
+            }
+            if (clock.ElapsedMilliseconds - last >= 100)
+            {
+                last = clock.ElapsedMilliseconds;
+                progress?.Report(new(sources.Count, 0, $"正在扫描：{sources.Count:N0} 项 · {path}"));
             }
         }
     }

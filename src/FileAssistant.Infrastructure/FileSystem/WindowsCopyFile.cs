@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 using FileAssistant.Core.Features.Organize;
 
@@ -21,8 +23,6 @@ internal static class WindowsCopyFile
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation information);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, nint security, uint creation, uint flags, nint template);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int informationClass, nint information, uint size);
 
     public static void Copy(string source, string target, Action<long> progress, CancellationToken token)
     {
@@ -50,6 +50,41 @@ internal static class WindowsCopyFile
         }
         // A cancellation arriving after native completion is handled before commit by the caller.
     }
+
+    public static string StreamCopyAndHash(FileStream source, string target, Action<long> progress, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        source.Position = 0;
+        var buffer = ArrayPool<byte>.Shared.Rent(256 * 1024);
+        try
+        {
+            using var dst = new FileStream(Extended(target), FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.SequentialScan);
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long total = 0;
+            int read;
+            while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                token.ThrowIfCancellationRequested();
+                hasher.AppendData(buffer, 0, read);
+                dst.Write(buffer, 0, read);
+                total += read;
+                progress(total);
+            }
+            dst.Flush(flushToDisk: false);
+            try
+            {
+                File.SetCreationTimeUtc(dst.SafeFileHandle, File.GetCreationTimeUtc(source.SafeFileHandle));
+                File.SetLastWriteTimeUtc(dst.SafeFileHandle, File.GetLastWriteTimeUtc(source.SafeFileHandle));
+            }
+            catch { }
+            token.ThrowIfCancellationRequested();
+            return Convert.ToHexString(hasher.GetHashAndReset());
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
     public static FileStamp Stamp(FileStream stream)
     {
         if (!GetFileInformationByHandle(stream.SafeFileHandle, out var info)) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -72,23 +107,8 @@ internal static class WindowsCopyFile
         if (handle.IsInvalid) { var error = Marshal.GetLastWin32Error(); handle.Dispose(); throw new IOException(new Win32Exception(error).Message, unchecked((int)(0x80070000u | (uint)error))); }
         return new FileStream(handle, FileAccess.Read);
     }
-    public static void RenameLocked(FileStream stream, string target)
-    {
-        var name = System.Text.Encoding.Unicode.GetBytes(Extended(Path.GetFullPath(target)));
-        var offset = IntPtr.Size == 8 ? 20 : 12;
-        var size = offset + name.Length + sizeof(char);
-        var buffer = Marshal.AllocHGlobal(size);
-        try
-        {
-            for (var i = 0; i < offset; i++) Marshal.WriteByte(buffer, i, 0);
-            Marshal.WriteInt32(buffer, offset - 4, name.Length);
-            Marshal.Copy(name, 0, buffer + offset, name.Length);
-            Marshal.WriteInt16(buffer, offset + name.Length, 0);
-            if (!SetFileInformationByHandle(stream.SafeFileHandle, 3, buffer, (uint)size))
-            { var error = Marshal.GetLastWin32Error(); throw new IOException(new Win32Exception(error).Message, unchecked((int)(0x80070000u | (uint)error))); }
-        }
-        finally { Marshal.FreeHGlobal(buffer); }
-    }
-    private static string Extended(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path
-        : path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
+    public static void RenameLocked(FileStream stream, string target) =>
+        Win32FileOperations.RenameByHandle(stream.SafeFileHandle, Path.GetFullPath(target), replaceIfExists: false);
+
+    private static string Extended(string path) => Win32FileOperations.ExtendedPath(path);
 }

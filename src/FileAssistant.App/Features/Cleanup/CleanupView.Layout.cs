@@ -1,4 +1,5 @@
 ﻿using FileAssistant.App.Controls;
+using FileAssistant.App.Features.Workspace;
 using FileAssistant.Core.Features.Cleanup;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -32,58 +33,20 @@ public sealed partial class CleanupView
     {
         if (FoldersResizeHandle is null) return;
         var open = foldersOpen;
-        var toggled = lastFoldersOpen is not null && lastFoldersOpen != open;
-        lastFoldersOpen = open;
         DetailsPane.MinimumContentWidth = 380 + (open ? DesiredFoldersWidth : 48);
-
-        if (toggled && IsLoaded && InputSurface.ActualWidth > 0)
-        {
-            WorkspaceMotion.AnimateSidePaneToggle(
-                this,
-                FoldersColumn,
-                FoldersGapColumn,
-                FolderSidebar,
-                CollapsedFolders,
-                FoldersResizeHandle,
-                MainListBorder,
-                opening: open,
-                expandedWidth: Math.Min(DesiredFoldersWidth, AvailableFoldersWidth),
-                collapsedWidth: 48,
-                applyRestingGeometry: () => ApplyFoldersRestingGeometry(open));
-            return;
-        }
-
-        WorkspaceMotion.CancelWidthAnimation(this);
-        FolderSidebar.Opacity = 1;
-        ApplyFoldersRestingGeometry(open);
-    }
-    private void ApplyFoldersRestingGeometry(bool open)
-    {
-        FolderSidebar.Visibility = FoldersResizeHandle.Visibility = Visible(open);
-        CollapsedFolders.Visibility = Visible(!open);
-        if (open)
-        {
-            var width = Math.Min(DesiredFoldersWidth, AvailableFoldersWidth);
-            FoldersGapColumn.Width = new(ResizeHandle.HitTargetThickness);
-            FoldersColumn.Width = new(Math.Max(0, width - ResizeHandle.HitTargetOverlap));
-            Grid.SetColumn(FolderSidebar, 0);
-            Grid.SetColumnSpan(FolderSidebar, 2);
-            FolderSidebar.Margin = new(0, 0, ResizeHandle.HitTargetOverlap, 0);
-            Grid.SetColumn(MainListBorder, 1);
-            Grid.SetColumnSpan(MainListBorder, 2);
-            MainListBorder.Margin = new(ResizeHandle.HitTargetOverlap, 0, 0, 0);
-        }
-        else
-        {
-            FoldersGapColumn.Width = new(0);
-            FoldersColumn.Width = new(48);
-            Grid.SetColumn(FolderSidebar, 0);
-            Grid.SetColumnSpan(FolderSidebar, 1);
-            FolderSidebar.Margin = new(0);
-            Grid.SetColumn(MainListBorder, 2);
-            Grid.SetColumnSpan(MainListBorder, 1);
-            MainListBorder.Margin = new(0);
-        }
+        WorkspaceMotion.UpdateLeftSidePane(
+            this,
+            InputSurface.ActualWidth,
+            FoldersColumn,
+            FoldersGapColumn,
+            FolderSidebar,
+            CollapsedFolders,
+            FoldersResizeHandle,
+            MainListBorder,
+            open,
+            ref lastFoldersOpen,
+            Math.Min(DesiredFoldersWidth, AvailableFoldersWidth),
+            collapsedWidth: 48);
     }
     private void CollapseFolders_Click(object sender, RoutedEventArgs e) { foldersOpen = false; UpdateFoldersWidth(); }
     private void ExpandFolders_Click(object sender, RoutedEventArgs e) { foldersOpen = true; UpdateFoldersWidth(); }
@@ -114,7 +77,7 @@ public sealed partial class CleanupView
         }
         Search.PlaceholderText = files ? T("搜索目标名称或路径", "Search target names or paths") : T("搜索软件名称或发布者", "Search apps or publishers");
         var category = files ? filesCategory : softwareCategory;
-        CategoryTitle.Text = files ? T("清理目标", "Targets") : T("软件分类", "Categories");
+        CategoryTitle.Text = files ? T("粉碎目标", "Shred targets") : T("软件分类", "Categories");
         AllCategoryLabel.Text = files ? T("全部目标", "All targets") : T("全部软件", "All apps");
         AvailableCategoryLabel.Text = files ? T("未完成", "Unfinished") : T("可卸载", "Uninstallable");
         ProtectedCategoryLabel.Text = T("受保护 / 无入口", "Protected / System");
@@ -146,7 +109,12 @@ public sealed partial class CleanupView
             if (!viewingResults && Model.SelectedIsInstalled && SoftwareList.SelectedItem is null) Model.ClearSoftwareSelection();
         }
         SoftwareEmpty.Visibility = Visible(SoftwareList.Items.Count == 0);
-        SoftwareEmpty.Text = Model.IsBusy ? T("正在读取软件…", "Loading installed apps…") : Model.HasLoaded ? T("没有匹配的软件。", "No matching apps.") : T("点击刷新，读取已安装软件。", "Click Refresh to load installed apps.");
+        SoftwareListEmptyTitle.Text = Model.IsBusy ? T("正在读取软件…", "Loading installed apps…")
+            : Model.HasLoaded ? T("没有匹配的软件", "No matching apps")
+            : T("尚未读取软件列表", "Installed apps not loaded");
+        SoftwareListEmptyHint.Text = Model.IsBusy ? T("正在扫描系统已安装的桌面与商店程序，请稍候。", "Scanning installed desktop and Store applications…")
+            : Model.HasLoaded ? T("可调整搜索关键词、切换左侧分类或点击右上角刷新列表。", "Try adjusting search keywords, switching categories, or clicking Refresh.")
+            : T("点击右上角「刷新软件」，即可读取本机已安装的软件列表。", "Click Refresh in the top right to load installed apps.");
         if (files && (!ReferenceEquals(pathsSource, Model.Paths) || !ReferenceEquals(planSource, Model.Plan) || !ReferenceEquals(resultsSource, Model.Results) ||
             displayedMethod != Model.Method || filesQuery != filesCategory + query))
         {
@@ -157,15 +125,48 @@ public sealed partial class CleanupView
             fileProblemPaths.IntersectWith(Model.Paths);
             fileProblemPaths.UnionWith(Model.Results.Where(x => x.Status is CleanupStatus.Failed or CleanupStatus.Partial or CleanupStatus.NeedsAttention or CleanupStatus.Cancelled).Select(x => x.Path));
             fileProblemPaths.UnionWith(Model.Plan?.Issues.Select(x => x.Path) ?? []);
+            var results = Model.Results.ToLookup(item => item.Path, StringComparer.OrdinalIgnoreCase);
+            var issues = (Model.Plan?.Issues ?? []).ToLookup(item => item.Path, StringComparer.OrdinalIgnoreCase);
+            var roots = (Model.Plan?.Roots ?? []).ToLookup(root => root.Path, StringComparer.OrdinalIgnoreCase);
+            var parentPaths = roots.Select(group => group.Key.TrimEnd('\\'))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var parents = parentPaths.GetAlternateLookup<ReadOnlySpan<char>>();
+            var defaultDetail = Model.Method switch
+            {
+                CleanupMethod.ShredQuick => T("拟快速粉碎（1 遍覆写）", "Quick shred (1-pass)"),
+                CleanupMethod.ShredStandard => T("拟标准粉碎（3 遍覆写）", "Standard shred (3-pass)"),
+                CleanupMethod.Permanent => T("拟永久删除", "Permanent delete"),
+                _ => T("拟移入回收站", "To Recycle Bin")
+            };
             var rows = Model.Paths.Where(path => (filesCategory == 0 || fileProblemPaths.Contains(path)) && path.Contains(Search.Text, StringComparison.CurrentCultureIgnoreCase))
                 .Select(path => new CleanupFileRow(path, FileDetail(path)))
                 .Where(row => Search.SelectedValue == 0 || (Search.SelectedValue == 1 ? row.IsDirectory : !row.IsDirectory)).ToArray();
             FilesList.ItemsSource = rows;
             foreach (var row in rows.Where(row => selected.Contains(row.Path))) FilesList.SelectedItems.Add(row);
+
+            string FileDetail(string path)
+            {
+                if (results[path].FirstOrDefault() is { } result) return result.Message;
+                if (issues[path].FirstOrDefault() is { } issue) return issue.Message;
+                if (roots[path].FirstOrDefault() is { } root)
+                    return T($"可处理 · {WorkspaceFile.FormatSize(root.Bytes)} · {root.Nodes.Count:N0} 个项目",
+                        $"Ready · {WorkspaceFile.FormatSize(root.Bytes)} · {root.Nodes.Count:N0} items");
+                if (parentPaths.Count > 0)
+                {
+                    for (var prefix = path.AsSpan(); ; )
+                    {
+                        int separator = prefix.LastIndexOf('\\');
+                        if (separator < 0) break;
+                        prefix = prefix[..separator];
+                        if (parents.Contains(prefix)) return T("已包含在上级目标中", "Included in parent target");
+                    }
+                }
+                return defaultDetail;
+            }
         }
         FilesEmpty.Visibility = Visible(FilesList.Items.Count == 0);
-        FilesEmptyTitle.Text = Model.Paths.Length == 0 ? T("将文件或文件夹拖到这里", "Drop files or folders here") : T("没有匹配的目标", "No matching targets");
-        FilesEmptyHint.Text = Model.Paths.Length == 0 ? T("也可点击右上角添加文件，或从暂存区导入。", "Or add files from the top right or Staging.") : T("调整分类或清空搜索，即可查看其他目标。", "Change category or clear the search to view other targets.");
+        FilesEmptyTitle.Text = Model.Paths.Length == 0 ? T("将需要粉碎或无法删除的文件拖到这里", "Drop files or folders to shred") : T("没有匹配的目标", "No matching targets");
+        FilesEmptyHint.Text = Model.Paths.Length == 0 ? T("支持占用解锁、提权接管与防恢复覆写粉碎；也可从右上角或暂存区导入。", "Supports lock removal, ownership takeover, and overwrite shredding. Add from top right or Staging.") : T("调整分类或清空搜索，即可查看其他目标。", "Change category or clear the search to view other targets.");
         ListCount.Text = T($"{(files ? FilesList.Items.Count : residue ? Model.Residues.Length : SoftwareList.Items.Count):N0} 项", $"{(files ? FilesList.Items.Count : residue ? Model.Residues.Length : SoftwareList.Items.Count):N0} items");
         UpdateCategoryCounts(files);
     }

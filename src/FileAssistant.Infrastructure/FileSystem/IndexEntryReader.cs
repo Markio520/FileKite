@@ -6,11 +6,22 @@ namespace FileAssistant.Infrastructure.FileSystem;
 /// <summary>Reads names and metadata without following reparse points or opening file contents.</summary>
 public static class IndexEntryReader
 {
+    public static void CheckAncestors(string directory) => SpaceScanner.CheckAncestors(directory);
     public static SpaceEntry? Read(string path)
     {
         try
         {
             if (Path.GetDirectoryName(path) is { } parent) SpaceScanner.CheckAncestors(parent);
+            return SpaceScanner.MakeEntry(Path.GetFileName(path), -1, SpaceFileMetadata.ReadForScan(path, 0));
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or Win32Exception { NativeErrorCode: 2 or 3 })
+        { return null; }
+    }
+
+    public static SpaceEntry? ReadTrustedParentChild(string path)
+    {
+        try
+        {
             return SpaceScanner.MakeEntry(Path.GetFileName(path), -1, SpaceFileMetadata.ReadForScan(path, 0));
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or Win32Exception { NativeErrorCode: 2 or 3 })

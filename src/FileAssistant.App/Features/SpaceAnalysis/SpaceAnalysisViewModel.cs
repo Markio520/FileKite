@@ -6,8 +6,8 @@ using FileAssistant.Core.Features.CreateOrRename;
 
 namespace FileAssistant.App.Features.SpaceAnalysis;
 
-public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler recycler, IFileInteraction interaction, string programDirectory,
-    Func<AppSettings>? preferences = null)
+public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler recycler, IFileInteraction interaction, string programDirectory,
+    Func<AppSettings>? preferences = null, ISpaceBaselineStore? baselines = null)
 {
     private AppSettings? appliedPreferences = preferences?.Invoke();
     public bool LogicalSize => appliedPreferences?.LogicalSpaceSize == true;
@@ -26,6 +26,11 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
             CancelTypes();
             TypeTotals = [];
             typesReady = false;
+            capturedCurrent = null;
+            GrowthReport = null;
+            QuickGrowthDeltaBytes = null;
+            if (Snapshot is { } snap && (View == SpaceView.Growth || SelectedBaselineId is not null))
+                StartGrowthCompare(snap, notify: false);
             StartQuery();
         }
         else Notify();
@@ -116,15 +121,16 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
                     var folder = FindSurvivingFolder(candidate, path);
                     var program = candidate.Find(programDirectory);
                     var map = SpaceQueries.Map(candidate, folder, read.Token, logical);
-                    var rows = view == SpaceView.Types ? null : SpaceQueries.List(candidate, folder, view, filter, sort, descending, read.Token, logical);
+                    var rows = view is SpaceView.Types or SpaceView.Growth ? null : SpaceQueries.List(candidate, folder, view, filter, sort, descending, read.Token, logical);
                     var types = SpaceQueries.Types(candidate, read.Token, logical);
                     return (folder, program, map, rows, types);
                 }, read.Token);
                 if (read.IsCancellationRequested || !indexViewActive || !ReferenceEquals(Snapshot, snapshot) ||
                     pending.Length != 0 || IsBusy) continue;
-                var readers = Task.WhenAll(releasingView, activeQuery, activeTypes);
+                var readers = Task.WhenAll(releasingView, activeQuery, activeTypes, activeGrowth);
                 CancelQuery();
                 CancelTypes();
+                CancelGrowth();
                 Snapshot = next;
                 next = null;
                 Folder = updated.folder;
@@ -133,6 +139,7 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
                 Result = updated.rows;
                 if (!TypeTotals.SequenceEqual(updated.types)) TypeTotals = updated.types;
                 typesReady = true;
+                RefreshGrowthForUpdatedSnapshot(Snapshot);
                 try { Notify(); }
                 finally { releasingView = ReleaseAfterReadersAsync(snapshot, readers); }
             }
@@ -354,7 +361,8 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
         await cleanupRefresh;
         CancelQuery();
         CancelTypes();
-        await Task.WhenAll(activeQuery, activeTypes);
+        CancelGrowth();
+        await Task.WhenAll(activeQuery, activeTypes, activeGrowth);
         await indexRefresh;
     }
 
@@ -412,6 +420,7 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
             Folder = locations.Folder;
             ProgramFolder = locations.Program;
             StartQuery();
+            if (!snapshot.Cancelled) StartBaselineSync(snapshot, autoCapture: !liveRefresh);
         }
         finally
         {
@@ -431,7 +440,7 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
     public Task EndAnalysisAsync()
     {
         if (!CanEndAnalysis) return Task.CompletedTask;
-        var readers = Task.WhenAll(activeQuery, activeTypes);
+        var readers = Task.WhenAll(activeQuery, activeTypes, activeGrowth);
         stopVersion++;
         indexDelay?.Cancel();
         pathUpdates.Clear();
@@ -449,9 +458,10 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
         indexRead?.Cancel();
         CancelQuery();
         CancelTypes();
+        CancelGrowth();
         typesReady = false;
         if (Snapshot is { Entries: IIndexedSpaceView } prior)
-            releasingView = ReleaseAfterReadersAsync(prior, Task.WhenAll(releasingView, activeQuery, activeTypes));
+            releasingView = ReleaseAfterReadersAsync(prior, Task.WhenAll(releasingView, activeQuery, activeTypes, activeGrowth));
         Snapshot = null;
         Result = null;
         TypeTotals = [];
@@ -459,6 +469,7 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
         Folder = 0;
         ProgramFolder = null;
         Highlight = null;
+        ClearGrowthState();
     }
 
     private static async Task ReleaseAfterReadersAsync(SpaceSnapshot view,Task readers)
@@ -488,6 +499,8 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
         View = view;
         Highlight = null;
         StartQuery();
+        if (view == SpaceView.Growth && Snapshot is { } snap && GrowthReport is null && growthQuery is null)
+            StartGrowthCompare(snap);
     }
 
     public void SetFilter(SpaceFilter filter)
@@ -544,7 +557,7 @@ public sealed class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpaceRecycler
                 var (result, map) = await Task.Run(() =>
                 {
                     var map = currentMap ?? SpaceQueries.Map(snapshot, folder, token, logical);
-                    var rows = view == SpaceView.Types ? null : SpaceQueries.List(snapshot, folder, view, filter, sort, descending, token, logical);
+                    var rows = view is SpaceView.Types or SpaceView.Growth ? null : SpaceQueries.List(snapshot, folder, view, filter, sort, descending, token, logical);
                     return (rows, map);
                 }, token);
                 if (!ReferenceEquals(query, request) || token.IsCancellationRequested) return;

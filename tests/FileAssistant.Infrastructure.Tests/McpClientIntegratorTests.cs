@@ -42,7 +42,7 @@ public sealed class McpClientIntegratorTests : IDisposable
         commands.Add("claude");
 
         var all = CreateIntegrator().InspectAll();
-        Assert.Equal(8, all.Count);
+        Assert.Equal(11, all.Count);
 
         var byId = all.ToDictionary(x => x.Id);
         Assert.True(byId[McpClientId.Antigravity].IsDetected);
@@ -52,6 +52,9 @@ public sealed class McpClientIntegratorTests : IDisposable
         Assert.True(byId[McpClientId.ClaudeCode].IsDetected);
         Assert.Equal(McpClientStatus.NotConfigured, byId[McpClientId.ClaudeCode].Status);
 
+        Assert.False(byId[McpClientId.Dsh].IsDetected);
+        Assert.False(byId[McpClientId.Trae].IsDetected);
+        Assert.False(byId[McpClientId.WorkBuddy].IsDetected);
         Assert.False(byId[McpClientId.GeminiCli].IsDetected);
         Assert.False(byId[McpClientId.Cursor].IsDetected);
         Assert.Equal(McpClientStatus.NotInstalled, byId[McpClientId.Cursor].Status);
@@ -270,6 +273,81 @@ public sealed class McpClientIntegratorTests : IDisposable
             Assert.False(claudeDoc.RootElement.GetProperty("mcpServers").TryGetProperty("filekite", out _));
             Assert.True(claudeDoc.RootElement.GetProperty("mcpServers").TryGetProperty("other", out _));
         }
+    }
+
+    [Fact]
+    public void Dsh_DesktopPatch_DetectsLegacyBareEntry_RepairsWithInsert_AndRemovesCleanly()
+    {
+        var desktopDir = Path.Combine(userProfile, ".dsh", "profiles", "desktop");
+        Directory.CreateDirectory(desktopDir);
+        var patchPath = Path.Combine(desktopDir, "cordis.patch.yml");
+        var legacyYaml = """
+            - id: agent-default-model
+              name: "@deepseek-ai/dsh-agent-default-model"
+              config:
+                provider: ds
+
+            - id: mcp-filekite
+              name: "@deepseek-ai/dsh-mcp-client"
+              config:
+                serverName: filekite
+                transport: stdio
+                toolCallTimeoutMs: 300000
+                command: C:\Old\FileKite.McpServer.exe
+                args:
+                  - --profile
+                  - C:\Old\Profile
+            """;
+        File.WriteAllText(patchPath, legacyYaml + "\n", new UTF8Encoding(false));
+
+        var integrator = CreateIntegrator();
+        var inspected = integrator.Inspect(McpClientId.Dsh);
+        Assert.True(inspected.IsDetected);
+        Assert.Equal(patchPath, inspected.ConfigPath);
+        Assert.Equal(McpClientStatus.NeedsRepair, inspected.Status);
+
+        var repaired = integrator.InstallOrUpdate(McpClientId.Dsh);
+        Assert.Equal(McpClientStatus.Connected, repaired.Client.Status);
+        Assert.True(File.Exists(patchPath + ".filekite.bak"));
+
+        var updatedYaml = File.ReadAllText(patchPath, Encoding.UTF8);
+        Assert.Contains("- id: agent-default-model", updatedYaml);
+        Assert.Contains("- insert:", updatedYaml);
+        Assert.Contains("    - id: mcp-filekite", updatedYaml);
+        Assert.Contains("cwd:", updatedYaml);
+        Assert.DoesNotContain(@"C:\Old\FileKite.McpServer.exe", updatedYaml);
+        Assert.Equal(1, updatedYaml.Split("id: mcp-filekite").Length - 1);
+
+        var removed = integrator.Remove(McpClientId.Dsh);
+        Assert.Equal(McpClientStatus.NotConfigured, removed.Client.Status);
+        var afterRemove = File.ReadAllText(patchPath, Encoding.UTF8);
+        Assert.Contains("- id: agent-default-model", afterRemove);
+        Assert.DoesNotContain("mcp-filekite", afterRemove);
+        Assert.DoesNotContain("- insert:", afterRemove);
+    }
+
+    [Fact]
+    public void TraeCn_AndWorkBuddy_DetectInstallAndRemoveCleanly()
+    {
+        Directory.CreateDirectory(Path.Combine(appData, "Trae CN", "User"));
+        Directory.CreateDirectory(Path.Combine(userProfile, ".workbuddy"));
+
+        var integrator = CreateIntegrator();
+        var trae = integrator.Inspect(McpClientId.Trae);
+        var wb = integrator.Inspect(McpClientId.WorkBuddy);
+        Assert.True(trae.IsDetected);
+        Assert.Equal("Trae CN", trae.DisplayName);
+        Assert.Equal(McpClientStatus.NotConfigured, trae.Status);
+        Assert.True(wb.IsDetected);
+        Assert.Equal(McpClientStatus.NotConfigured, wb.Status);
+
+        var batch = integrator.InstallOrUpdateDetected();
+        Assert.Equal(2, batch.Count);
+        Assert.Equal(McpClientStatus.Connected, integrator.Inspect(McpClientId.Trae).Status);
+        Assert.Equal(McpClientStatus.Connected, integrator.Inspect(McpClientId.WorkBuddy).Status);
+
+        Assert.Equal(McpClientStatus.NotConfigured, integrator.Remove(McpClientId.Trae).Client.Status);
+        Assert.Equal(McpClientStatus.NotConfigured, integrator.Remove(McpClientId.WorkBuddy).Client.Status);
     }
 
     public void Dispose()

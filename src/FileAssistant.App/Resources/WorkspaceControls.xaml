@@ -1,6 +1,10 @@
 ﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:FileAssistant.App.Controls">
+    <DataTemplate x:Key="BentoDialogEntryTemplate">
+        <TextBlock Text="{Binding}" Margin="12,8" FontFamily="Consolas" FontSize="12" LineHeight="17"
+                   TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource WorkspaceTextBrush}" />
+    </DataTemplate>
     <Style x:Key="WorkspaceListItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
         <Setter Property="controls:RowDensity.IsEnabled" Value="True" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -1075,6 +1079,83 @@
         <Setter Property="Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource OpFieldEdgeBrush}" />
         <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style x:Key="OpSegmentToggleStyle" TargetType="ToggleButton">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="27" />
+        <Setter Property="Padding" Value="10,3" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="Foreground" Value="{ThemeResource WorkspaceSecondaryBrush}" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-1" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border
+                        x:Name="SegRoot"
+                        Background="Transparent"
+                        BorderBrush="Transparent"
+                        BorderThickness="1"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Padding="{TemplateBinding Padding}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="SegRoot.Background" Value="{ThemeResource WorkspaceHoverBrush}" />
+                                        <Setter Target="SegText.Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="SegRoot.Background" Value="{ThemeResource WorkspaceHoverBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Checked">
+                                    <VisualState.Setters>
+                                        <Setter Target="SegRoot.Background" Value="{ThemeResource OpChoiceBrush}" />
+                                        <Setter Target="SegRoot.BorderBrush" Value="{ThemeResource WorkspaceBorderBrush}" />
+                                        <Setter Target="SegText.Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
+                                        <Setter Target="SegText.FontWeight" Value="SemiBold" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="SegRoot.Background" Value="{ThemeResource OpChoiceBrush}" />
+                                        <Setter Target="SegRoot.BorderBrush" Value="{ThemeResource WorkspaceBorderBrush}" />
+                                        <Setter Target="SegText.Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
+                                        <Setter Target="SegText.FontWeight" Value="SemiBold" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="SegRoot.Background" Value="{ThemeResource WorkspaceHoverBrush}" />
+                                        <Setter Target="SegRoot.BorderBrush" Value="{ThemeResource WorkspaceBorderBrush}" />
+                                        <Setter Target="SegText.Foreground" Value="{ThemeResource WorkspaceTextBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="SegRoot.Opacity" Value="0.42" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter
+                            x:Name="SegText"
+                            Content="{TemplateBinding Content}"
+                            FontSize="{TemplateBinding FontSize}"
+                            Foreground="{TemplateBinding Foreground}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
     <Style x:Key="OpDisclosureStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
         <Setter Property="MinHeight" Value="32" />

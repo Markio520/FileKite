@@ -49,10 +49,11 @@ public sealed partial class LocksmithWindow : Window
         presenter.IsResizable = false;
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
         var work = area.WorkArea;
-        double scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
+        var monitor = Microsoft.UI.Win32Interop.GetMonitorFromDisplayId(area.DisplayId);
+        double scale = NativeWindowChrome.GetScaleForMonitor(monitor, WinRT.Interop.WindowNative.GetWindowHandle(this));
         var size = new SizeInt32(Math.Min(work.Width, (int)Math.Round(560 * scale)), Math.Min(work.Height, (int)Math.Round(390 * scale)));
-        AppWindow.MoveAndResize(new(work.X + area.OuterBounds.X + (work.Width - size.Width) / 2,
-            work.Y + area.OuterBounds.Y + (work.Height - size.Height) / 2, size.Width, size.Height));
+        AppWindow.MoveAndResize(new(work.X + (work.Width - size.Width) / 2,
+            work.Y + (work.Height - size.Height) / 2, size.Width, size.Height));
         App.Preferences.Changed += SettingsChanged;
         ((FrameworkElement)App.Window.Content).ActualThemeChanged += MainThemeChanged;
         ApplyAppearance();
@@ -253,7 +254,7 @@ public sealed partial class LocksmithWindow : Window
         UpdateAnimations(state);
 
         EmptyState.Visibility = occupied ? Visibility.Collapsed : Visibility.Visible;
-        ProcessScroller.Visibility = occupied ? Visibility.Visible : Visibility.Collapsed;
+        ProcessList.Visibility = occupied ? Visibility.Visible : Visibility.Collapsed;
         StateTitle.Text = clear ? T("当前未检出占用", "No locking processes found")
             : uncertain ? (mayNeedElevation ? T("当前权限下未发现占用程序", "No locks found with current permissions") : T("未能完整检测所选项目", "Could not inspect all selected items"))
             : unlocking ? T("正在解除文件占用…", "Unlocking files…")
@@ -302,12 +303,18 @@ public sealed partial class LocksmithWindow : Window
         ToolTipService.SetToolTip(Feedback, text);
     }
 
-    private async Task<bool> ConfirmAsync(string title, string body, string accept)
+    private async Task<bool> ConfirmAsync(string title, string subtitle, IReadOnlyList<string> items, string accept, bool danger)
     {
-        var dialog = new ContentDialog { XamlRoot = Surface.XamlRoot, RequestedTheme = Surface.ActualTheme,
-            Title = title, Content = new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap }, PrimaryButtonText = accept,
-            CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
-        return await dialog.ShowAsync() == ContentDialogResult.Primary && !closed;
+        return await Controls.BentoDialog.ConfirmAsync(Surface, new Controls.BentoConfirmOptions
+        {
+            Title = title,
+            Subtitle = subtitle,
+            Glyph = danger ? "\uE7BA" : "\uE74D",
+            Danger = danger,
+            Badges = items.Count > 0 ? [new Controls.BentoDialogBadge(T($"{items.Count:N0} 项", $"{items.Count:N0} item(s)"))] : null,
+            Items = items,
+            PrimaryText = accept
+        }) && !closed;
     }
 
     private async Task CloseOwnersAsync(CleanupLock[] selected, bool terminate)
@@ -315,9 +322,11 @@ public sealed partial class LocksmithWindow : Window
         if (selected.Length == 0) return;
         if (terminate)
         {
-            var title = selected.Length == 1 ? $"结束「{selected[0].Name}」？" : $"结束这 {selected.Length} 个仍在占用的进程？";
-            var list = string.Join(Environment.NewLine, selected.Select(p => $"{p.Name} · PID {p.ProcessId}"));
-            if (!await ConfirmAsync(title, "未保存的更改可能丢失。" + Environment.NewLine + list, "确认结束")) return;
+            var title = selected.Length == 1
+                ? string.Format(T("结束「{0}」？", "End \"{0}\"?"), selected[0].Name)
+                : string.Format(T("结束这 {0} 个仍在占用的进程？", "End {0} locking processes?"), selected.Length);
+            var list = selected.Select(p => $"{p.Name} · PID {p.ProcessId}").ToArray();
+            if (!await ConfirmAsync(title, T("强制结束进程可能导致未保存的工作丢失。", "Force-ending processes may cause unsaved work to be lost."), list, T("确认结束", "End process"), danger: true)) return;
         }
         state = ScanState.Unlocking;
         activeDetail = selected.Length == 1 ? $"{selected[0].Name} (PID {selected[0].ProcessId})" : $"共 {selected.Length} 个占用进程";
@@ -348,7 +357,8 @@ public sealed partial class LocksmithWindow : Window
         var plan = (await RunAsync(new(CleanupOperation.PlanFiles) { Paths = targets })).Plan ?? throw new IOException("未生成回收清单。");
         if (plan.Issues.Count > 0 || plan.Roots.Count == 0)
             throw new IOException(string.Join(Environment.NewLine, plan.Issues.Select(i => i.Path + " · " + i.Message).DefaultIfEmpty("没有可回收的项目。")));
-        if (!await ConfirmAsync("移入回收站？", string.Join(Environment.NewLine, plan.Roots.Select(r => r.Path)), "移入回收站")) return;
+        if (!await ConfirmAsync(T("确认移入回收站？", "Move to Recycle Bin?"), T("所选项目将移入 Windows 回收站，可随时还原。", "Selected items will move to the Windows Recycle Bin."),
+            plan.Roots.Select(r => r.Path).ToArray(), T("移入回收站", "Move to Recycle Bin"), danger: false)) return;
         var result = await RunAsync(new(CleanupOperation.RunFiles) { Plan = plan, Method = CleanupMethod.Recycle });
         var done = result.Results.Where(r => r.Status == CleanupStatus.Succeeded).SelectMany(r => r.RemovedPaths).ToHashSet(StringComparer.OrdinalIgnoreCase);
         targets = targets.Where(p => !done.Contains(p)).ToArray();
@@ -381,17 +391,6 @@ public sealed partial class LocksmithWindow : Window
     private async void Icon_Loaded(object sender, RoutedEventArgs args)
     {
         if (sender is not Image { Tag: string path } image || path.Length == 0) return;
-        try
-        {
-            var pixels = await Task.Run(() => ShellFileIcon.Read(path), stop);
-            if (closed || !image.IsLoaded || !Equals(image.Tag, path) || pixels is null) return;
-            var bitmap = new WriteableBitmap(pixels.Width, pixels.Height);
-            using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels.Bgra);
-            bitmap.Invalidate();
-            image.Source = bitmap;
-        }
-        catch (Exception e) when (e is OperationCanceledException or IOException or System.Runtime.InteropServices.COMException) { }
+        await Controls.ShellIconLoader.LoadIntoAsync(image, path, () => !closed && Equals(image.Tag, path), stop);
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
 }

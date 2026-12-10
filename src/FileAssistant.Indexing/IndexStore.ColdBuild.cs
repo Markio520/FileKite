@@ -18,7 +18,7 @@ public sealed partial class IndexStore
         {
             CheckVersion(db);
             using var setup = db.CreateCommand();
-            setup.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
+            setup.CommandText = BulkWriteSettings;
             setup.ExecuteNonQuery();
             var tx = db.BeginTransaction();
             if (CheckVersion(db, tx) != 0 && ReadInfo(db, tx) is { IsBuildingNames: false })
@@ -27,15 +27,20 @@ public sealed partial class IndexStore
                 db.Dispose();
                 return null;
             }
-            Run(db, tx, BootstrapSchema);
+            Run(db, tx, BootstrapTables + "CREATE TABLE bootstrap_ranges(parent INTEGER,first INTEGER,last INTEGER,PRIMARY KEY(parent,first)) WITHOUT ROWID;");
             return new(this, db, tx, published, token);
         }
         catch { db.Dispose(); throw; }
     }
 
-    private const string BootstrapSchema = ResetSnapshot + DirectorySchema + LiveEntryIndexes + """
+    // Defer random-order full filename B-trees (live_name_order) and size-sorted directory_items
+    // until FinishSnapshot so bulk streaming inserts append sequentially with minimal WAL write amplification.
+    private const string BootstrapSchema = BootstrapTables + "CREATE INDEX bootstrap_parent ON entries(parent);";
+
+    private const string BootstrapTables = ResetSnapshot + DirectorySchema + """
         CREATE TABLE bootstrap_pages(first INTEGER PRIMARY KEY,keys BLOB NOT NULL);
-        CREATE INDEX directory_items ON entries(parent,counted DESC);
+        CREATE INDEX IF NOT EXISTS live_directory_children ON entries(parent) WHERE kind=1;
+        CREATE INDEX IF NOT EXISTS bootstrap_dir_names ON entries(name COLLATE WINORD) WHERE kind=1;
         CREATE INDEX dir_paths ON live_dirs(path COLLATE WINORD);
         CREATE INDEX visibility_hidden ON entries(id) WHERE (attrs&6)<>0;
         CREATE INDEX visibility_denied ON live_dirs(id) WHERE (own_flags&32)<>0;
@@ -65,7 +70,7 @@ public sealed partial class IndexStore
         private SqliteTransaction tx;
         private readonly Action published;
         private readonly CancellationToken token;
-        private readonly CancellationTokenRegistration stop;
+        private readonly SqliteInterruptScope stop;
         private readonly List<SpaceEntry> rows = [];
         private readonly System.Collections.BitArray directoryIds = new(4096);
         private readonly List<(int Id, string Path, SpaceEntryFlags Flags)> directories = [];
@@ -94,7 +99,10 @@ public sealed partial class IndexStore
             if (row.IsDirectory)
                 directories.Add((id, id == 0 ? store.root : Path.Join(parentPath, row.Name), row.Flags));
             if (id != 0) AddBootstrapKey(keys, row.Name);
-            if (rows.Count >= (count == 0 ? 512 : 4096) || rows.Count >= (count == 0 ? 256 : 2) && Environment.TickCount64 >= nextPublish)
+            int batchTarget = count == 0 ? 512 : count < 12_288 ? 4096 : 65_536;
+            int minTimedRows = count == 0 ? 256 : count < 12_288 ? 2 : 1024;
+            if (rows.Count >= batchTarget || keys.WrittenCount >= 2 * 1024 * 1024 ||
+                rows.Count >= minTimedRows && Environment.TickCount64 >= nextPublish)
                 Flush();
         }
 
@@ -120,6 +128,7 @@ public sealed partial class IndexStore
                 dir.Parameters[2].Value = (int)flags;
                 dir.ExecuteNonQuery();
             }
+            WriteParentRanges();
             if (keys.WrittenCount > 0)
                 Run(db, tx, "INSERT INTO bootstrap_pages VALUES($p0,$p1)", Math.Max(1, count), keys.WrittenSpan.ToArray());
             count += rows.Count;
@@ -137,7 +146,26 @@ public sealed partial class IndexStore
             token.ThrowIfCancellationRequested();
             tx = db.BeginTransaction();
             if (ReadInfo(db, tx)?.Generation != generation) throw new IndexGenerationChangedException();
-            nextPublish = Environment.TickCount64 + 750;
+            nextPublish = Environment.TickCount64 + (count < 12_288 ? 750 : 4000);
+        }
+
+        private void WriteParentRanges()
+        {
+            // The directory walk emits siblings together. Record their row-ID ranges for
+            // visibility queries without building and then discarding a per-file parent index.
+            using var insert = Command(db, tx, "INSERT INTO bootstrap_ranges VALUES($p0,$p1,$p2)", 0, 0, 0);
+            insert.Prepare();
+            for (int start = count == 0 ? 1 : 0; start < rows.Count;)
+            {
+                int parent = rows[start].Parent;
+                int end = start + 1;
+                while (end < rows.Count && rows[end].Parent == parent) end++;
+                insert.Parameters[0].Value = parent;
+                insert.Parameters[1].Value = count + start;
+                insert.Parameters[2].Value = count + end - 1;
+                insert.ExecuteNonQuery();
+                start = end;
+            }
         }
 
         public void SetDirectoryTotals(int id, long logical, long counted, SpaceEntryFlags flags)
@@ -166,12 +194,11 @@ public sealed partial class IndexStore
                 throw new InvalidDataException("扫描记录数不一致。");
             directoryUpdate.Dispose();
             directoryUpdate = null;
-            // Reconstruct directory flags (including protected descendants) using the same
-            // finalization as MFT and offline snapshots. All file rows keep their original IDs.
-            Run(db, tx, "DROP TABLE bootstrap_pages; DROP TABLE live_dirs;");
+            // Paths and their index are already populated. Finalization only needs the settled directory flags.
+            Run(db, tx, "DROP TABLE bootstrap_pages; DROP TABLE bootstrap_ranges; DROP INDEX IF EXISTS bootstrap_dir_names;");
             using var command = db.CreateCommand();
             command.Transaction = tx;
-            return store.FinishSnapshot(db, tx, command, scan, bytes, types, wideIds, token, true, cursor, excludedDirectory);
+            return store.FinishSnapshot(db, tx, command, scan, bytes, types, wideIds, token, true, cursor, excludedDirectory, reuseDirectories: true);
         }
 
         public void Dispose()

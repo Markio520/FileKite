@@ -57,7 +57,7 @@
             <TextBox x:Name="ScopeBox" Style="{StaticResource WorkspaceToolbarFieldStyle}" Grid.Column="1" controls:WorkspaceLocalization.Placeholder="输入磁盘或文件夹路径（如 C:\ 或 D:\项目）" KeyDown="Scope_KeyDown" TextChanged="Scope_TextChanged" controls:WorkspaceLocalization.Name="扫描路径" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
             <Button x:Name="BrowseButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" Grid.Column="2" controls:WorkspaceLocalization.Content="选择文件夹" Click="Browse_Click" VerticalAlignment="Center" />
             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-
+                <Button x:Name="MigrationsLedgerButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="已迁移" Click="MigrationsLedger_Click" controls:WorkspaceLocalization.Tip="查看已无损搬家的目录账本、联接健康状态与一键迁回原盘" />
                 <Button x:Name="ScanButton" controls:WorkspaceLocalization.Content="开始扫描" Click="Scan_Click" Style="{StaticResource WorkspaceToolbarAccentStyle}" />
                 <Button x:Name="CancelButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="取消扫描" Click="Cancel_Click" Visibility="Collapsed" />
             </StackPanel>
@@ -133,6 +133,7 @@
                                     <ToggleButton x:Name="DirectoryTab" Tag="Directory" controls:WorkspaceLocalization.Content="目录内容" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="Tab_Click" />
                                     <ToggleButton x:Name="LargeTab" Tag="LargeFiles" controls:WorkspaceLocalization.Content="大文件" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="Tab_Click" />
                                     <ToggleButton x:Name="TypeTab" Tag="Types" controls:WorkspaceLocalization.Content="文件类型" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="Tab_Click" />
+                                    <ToggleButton x:Name="GrowthTab" Tag="Growth" controls:WorkspaceLocalization.Content="增量变化" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="Tab_Click" />
                                 </StackPanel>
                             </Grid>
 
@@ -158,7 +159,7 @@
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <StackPanel x:Name="Filters" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" VerticalAlignment="Center">
                                                 <controls:SelectionDropDown x:Name="KindMenu" controls:WorkspaceLocalization.Options="True" SelectionCommitted="Kind_SelectionCommitted" controls:WorkspaceLocalization.Name="筛选文件类型" />
-                                                <Button x:Name="FilterButton" controls:WorkspaceLocalization.Content="占用与日期" controls:WorkspaceLocalization.Name="按占用和修改日期筛选">
+                                                <Button x:Name="FilterButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="占用与日期" controls:WorkspaceLocalization.Name="按占用和修改日期筛选">
                                                     <Button.Flyout>
                                                         <Flyout x:Name="FilterFlyout" Placement="BottomEdgeAlignedLeft" Opening="Filter_Opening">
                                                             <StackPanel Width="292" Spacing="9">
@@ -172,15 +173,24 @@
                                                                 <CalendarDatePicker x:Name="ModifiedThrough" controls:WorkspaceLocalization.Header="修改日期到" controls:WorkspaceLocalization.Placeholder="不限" HorizontalAlignment="Stretch" />
                                                                 <TextBlock x:Name="FilterError" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" />
                                                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                    <Button controls:WorkspaceLocalization.Content="应用筛选" Click="ApplyFilter_Click" Style="{StaticResource AccentButtonStyle}" />
-                                                                    <Button controls:WorkspaceLocalization.Content="清除筛选" Click="ClearFilter_Click" />
+                                                                    <Button controls:WorkspaceLocalization.Content="应用筛选" Click="ApplyFilter_Click" Style="{StaticResource WorkspaceToolbarAccentStyle}" />
+                                                                    <Button controls:WorkspaceLocalization.Content="清除筛选" Click="ClearFilter_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" />
                                                                 </StackPanel>
                                                             </StackPanel>
                                                         </Flyout>
                                                     </Button.Flyout>
                                                 </Button>
                                             </StackPanel>
-                                            <Button x:Name="IssuesButton" controls:WorkspaceLocalization.Content="扫描详情" Click="Issues_Click" VerticalAlignment="Center" Visibility="Collapsed" />
+                                            <Button x:Name="GrowthQuickPill" Style="{StaticResource WorkspaceToolbarButtonStyle}" Click="GrowthQuickPill_Click" VerticalAlignment="Center" Visibility="Collapsed" FontSize="12" Padding="9,4" />
+                                            <StackPanel x:Name="GrowthControls" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" VerticalAlignment="Center">
+                                                <controls:SelectionDropDown x:Name="BaselineMenu" SelectionCommitted="Baseline_SelectionCommitted" controls:WorkspaceLocalization.Name="对比快照基线" />
+                                                <ToggleButton x:Name="HotspotsToggle" IsChecked="True" Style="{StaticResource WorkspaceToolbarModeStyle}" controls:WorkspaceLocalization.Content="变胖热点" Click="HotspotsToggle_Click" controls:WorkspaceLocalization.Tip="自动聚焦真正产生增量的末端目录，避免父目录重复刷屏" />
+                                                <Button x:Name="SaveBaselineButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="保存基线" Click="SaveBaseline_Click" />
+                                                <Button x:Name="DeleteBaselineButton" Style="{StaticResource WorkspaceIconButtonStyle}" Click="DeleteBaseline_Click" controls:WorkspaceLocalization.Name="删除当前对比快照" controls:WorkspaceLocalization.Tip="删除当前选中的历史快照">
+                                                    <FontIcon Glyph="&#xE74D;" FontSize="13" />
+                                                </Button>
+                                            </StackPanel>
+                                            <Button x:Name="IssuesButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="扫描详情" Click="Issues_Click" VerticalAlignment="Center" Visibility="Collapsed" />
                                         </StackPanel>
                                     </Grid>
 
@@ -222,13 +232,9 @@
                                                 <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center" Padding="0,0,8,0">
                                                     <TextBlock Text="{x:Bind PrimarySize}" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" FontSize="12" FontWeight="SemiBold" />
                                                     <Border Height="2.5" CornerRadius="1.25" Background="{ThemeResource WorkspaceSubtleBrush}" Visibility="{x:Bind ShowShareBar}" IsHitTestVisible="False">
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="{x:Bind ShareFillStar}" />
-                                                                <ColumnDefinition Width="{x:Bind ShareRestStar}" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <Border CornerRadius="1.25" Background="{x:Bind IconTone, Converter={StaticResource CategoryBrush}}" Opacity="0.68" />
-                                                        </Grid>
+                                                        <Border Background="{x:Bind IconTone, Converter={StaticResource CategoryBrush}}" Opacity="0.68" RenderTransformOrigin="0,0.5">
+                                                            <Border.RenderTransform><ScaleTransform ScaleX="{x:Bind ShareScale}" /></Border.RenderTransform>
+                                                        </Border>
                                                     </Border>
                                                 </StackPanel>
                                                 <TextBlock Grid.Column="2" Text="{x:Bind SecondarySize}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
@@ -257,6 +263,96 @@
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
+
+                                <Grid x:Name="GrowthPanel" Visibility="Collapsed" RowSpacing="0">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+                                    <Border x:Name="GrowthSummaryStrip" Margin="10,8,10,6" Padding="14,10" CornerRadius="10" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Background="{ThemeResource WorkspaceCardBrush}" Visibility="Collapsed">
+                                        <StackPanel Spacing="6">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <FontIcon Glyph="&#xE823;" FontSize="14" Foreground="{ThemeResource WorkspaceSecondaryBrush}" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="GrowthSummaryText" FontSize="12.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                                    <Border x:Name="GrowthNetBadge" CornerRadius="8" Padding="10,4" BorderThickness="1">
+                                                        <StackPanel Spacing="1" HorizontalAlignment="Center">
+                                                            <TextBlock controls:WorkspaceLocalization.Text="净变化" FontSize="10.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" />
+                                                            <TextBlock x:Name="GrowthNetValue" FontSize="12.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <Border x:Name="GrowthGrownBadge" CornerRadius="8" Padding="10,4">
+                                                        <StackPanel Spacing="1" HorizontalAlignment="Center">
+                                                            <TextBlock controls:WorkspaceLocalization.Text="增长" FontSize="10.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" />
+                                                            <TextBlock x:Name="GrowthGrownValue" FontSize="12.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <Border x:Name="GrowthShrunkBadge" CornerRadius="8" Padding="10,4">
+                                                        <StackPanel Spacing="1" HorizontalAlignment="Center">
+                                                            <TextBlock controls:WorkspaceLocalization.Text="释放" FontSize="10.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" HorizontalAlignment="Center" />
+                                                            <TextBlock x:Name="GrowthShrunkValue" FontSize="12.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </StackPanel>
+                                            </Grid>
+                                            <TextBlock x:Name="GrowthWarningText" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="GrowthHeader" Grid.Row="1" Style="{StaticResource WorkspaceFileListHeaderStyle}" Visibility="Collapsed">
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="2.3*" />
+                                                <ColumnDefinition Width="1.25*" />
+                                                <ColumnDefinition Width="1.15*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock controls:WorkspaceLocalization.Text="变化目录 / 路径" Style="{StaticResource WorkspaceCaptionStyle}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" controls:WorkspaceLocalization.Text="变化前 → 变化后" Style="{StaticResource WorkspaceCaptionStyle}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" controls:WorkspaceLocalization.Text="净增减" Style="{StaticResource WorkspaceCaptionStyle}" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                    <ListView x:Name="GrowthRows" Grid.Row="2" SelectionMode="Single" ItemContainerStyle="{StaticResource SpaceDataRowStyle}" DoubleTapped="GrowthRows_DoubleTapped" ContextRequested="GrowthRows_ContextRequested" AutomationProperties.Name="空间增量变化列表" ScrollViewer.HorizontalScrollMode="Disabled">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="local:SpaceGrowthRow">
+                                                <Grid ColumnSpacing="10" Padding="10,7" ToolTipService.ToolTip="{x:Bind FullPath}">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="2.3*" /><ColumnDefinition Width="1.25*" /><ColumnDefinition Width="1.15*" /></Grid.ColumnDefinitions>
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="26" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                        <Border Width="26" Height="26" CornerRadius="6" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
+                                                            <FontIcon Glyph="&#xE8B7;" FontSize="13" Foreground="{ThemeResource WorkspaceCategoryFolderBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" FontSize="13" FontWeight="SemiBold" />
+                                                                <Border Visibility="{x:Bind HasTag}" CornerRadius="5" Padding="5,1" Background="{ThemeResource WorkspaceSubtleBrush}" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{x:Bind StatusTag}" FontSize="10.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                                </Border>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{x:Bind ParentCaption}" Visibility="{x:Bind HasParent}" TextTrimming="CharacterEllipsis" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind BeforeAfter}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                    <StackPanel Grid.Column="2" Spacing="4" VerticalAlignment="Center">
+                                                        <Border HorizontalAlignment="Right" CornerRadius="6" Padding="7,2" Background="{x:Bind BadgeBackground}">
+                                                            <TextBlock Text="{x:Bind DeltaText}" Typography.NumeralAlignment="Tabular" FontSize="12" FontWeight="SemiBold" Foreground="{x:Bind DeltaBrush}" />
+                                                        </Border>
+                                                        <Border Height="2.5" CornerRadius="1.25" Background="{ThemeResource WorkspaceSubtleBrush}" IsHitTestVisible="False">
+                                                            <Border Background="{x:Bind DeltaBrush}" Opacity="0.72" RenderTransformOrigin="0,0.5">
+                                                                <Border.RenderTransform><ScaleTransform ScaleX="{x:Bind ShareScale}" /></Border.RenderTransform>
+                                                            </Border>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </Grid>
 
                                 <ContentControl x:Name="Empty" Style="{StaticResource WorkspaceCenteredStateStyle}">
                                     <Border MaxWidth="440" Padding="32,28" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
@@ -366,6 +462,12 @@
                                         <Button Grid.Row="1" controls:WorkspaceLocalization.Content="复制路径" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Copy_Click" />
                                         <Button x:Name="TransferButton" Grid.Row="1" Grid.Column="1" controls:WorkspaceLocalization.Content="使用到…" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Transfer_Click" />
                                     </Grid>
+                                    <Button x:Name="MigrateButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Migrate_Click" Visibility="Collapsed" controls:WorkspaceLocalization.Tip="将大文件夹搬到其他 NTFS 盘并在原位保留目录联接，原软件无感知">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                            <FontIcon Glyph="&#xE8DE;" FontSize="13" Foreground="{ThemeResource WorkspaceAccentBrush}" />
+                                            <TextBlock controls:WorkspaceLocalization.Text="无损搬家到其他盘" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Button>
                                 </StackPanel>
                             </StackPanel>
                         </ScrollViewer>
@@ -396,8 +498,8 @@
             <StackPanel Spacing="2" VerticalAlignment="Center">
                 <TextBlock x:Name="Feedback" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
-            <Button x:Name="CollapsedResultButton" Grid.Column="1" controls:WorkspaceLocalization.Content="处理结果" Click="Result_Click" Visibility="Collapsed" />
-            <Button x:Name="FooterReview" Grid.Column="2" controls:WorkspaceLocalization.Content="核对待处理" Click="Review_Click" Visibility="Collapsed" />
+            <Button x:Name="CollapsedResultButton" Grid.Column="1" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="处理结果" Click="Result_Click" Visibility="Collapsed" />
+            <Button x:Name="FooterReview" Grid.Column="2" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="核对待处理" Click="Review_Click" Visibility="Collapsed" />
         </Grid>
     </Grid>
 </UserControl>

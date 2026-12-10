@@ -27,11 +27,13 @@ public sealed partial class IndexStore
 
     private sealed class CompactNameWriter : IDisposable
     {
-        private readonly SqliteCommand insertPage, insertGram, insertBits;
+        private readonly sqlite3 handle;
+        private readonly sqlite3_stmt insertPage, insertGram, insertBits;
         private readonly CancellationToken token;
         private readonly SearchVisibility? folders;
         private readonly ArrayBufferWriter<byte> names = new(16 * 1024);
         private readonly ArrayBufferWriter<byte> encoded = new(16 * 1024);
+        private readonly byte[] numbersBuffer = new byte[4 + NamesPerPage * sizeof(ushort) + NamesPerPage * sizeof(int)];
         private readonly int[] starts = new int[NamesPerPage + 1];
         private readonly ushort[] ends = new ushort[NamesPerPage];
         private readonly int[] ids = new int[NamesPerPage];
@@ -39,6 +41,7 @@ public sealed partial class IndexStore
         private readonly Dictionary<long, ulong[]> tokenBits = [];
         private readonly Stack<ulong[]> spareMasks = new();
         private readonly Dictionary<long, ArrayBufferWriter<byte>> tokenBlock = [];
+        private readonly Stack<ArrayBufferWriter<byte>> spareTokenBuffers = new();
         private readonly int[] lastBigram = new int[36 * 36];
         private int indexedGroups;
         private int page, rows, groups;
@@ -46,6 +49,7 @@ public sealed partial class IndexStore
         public CompactNameWriter(SqliteConnection db, SqliteTransaction tx, bool live, CancellationToken token)
         {
             this.token = token;
+            handle = db.Handle!;
             Run(db, tx, """
                 DROP TABLE IF EXISTS name_page_grams;
                 DROP TABLE IF EXISTS name_tokens;
@@ -65,23 +69,40 @@ public sealed partial class IndexStore
                 while (list.Read()) folders.Exclude(list.GetInt32(0));
                 folders.Freeze();
             }
-            insertPage = Insert(db, tx, "INSERT INTO name_pages(page,keys,ids) VALUES($a,$b,$c)", SqliteType.Blob, SqliteType.Blob);
-            insertGram = Insert(db, tx, """
-                INSERT INTO name_page_grams(gram,section,mask) VALUES($a,$b,$c)
+            insertPage = PrepareNative(handle, "INSERT INTO name_pages(page,keys,ids) VALUES(?,?,?)");
+            insertGram = PrepareNative(handle, """
+                INSERT INTO name_page_grams(gram,section,mask) VALUES(?,?,?)
                 ON CONFLICT(gram,section) DO UPDATE SET mask=mask|excluded.mask
-                """, SqliteType.Integer, SqliteType.Integer);
-            insertBits = Insert(db, tx, "INSERT INTO name_tokens(term,page,bits) VALUES($a,$b,$c)", SqliteType.Integer, SqliteType.Blob);
-            if (live) Execute(insertGram, PinyinVersion, -1, (long)SearchPinyin.SearchKeyVersion);
+                """);
+            insertBits = PrepareNative(handle, "INSERT INTO name_tokens(term,page,bits) VALUES(?,?,?)");
+            if (live) StepGram(PinyinVersion, -1, SearchPinyin.SearchKeyVersion);
         }
 
-        private static SqliteCommand Insert(SqliteConnection db, SqliteTransaction tx, string sql, SqliteType second, SqliteType third)
+        private static sqlite3_stmt PrepareNative(sqlite3 db, string sql)
         {
-            var cmd = Command(db, tx, sql);
-            cmd.Parameters.Add("$a", SqliteType.Integer);
-            cmd.Parameters.Add("$b", second);
-            cmd.Parameters.Add("$c", third);
-            cmd.Prepare();
-            return cmd;
+            int rc = raw.sqlite3_prepare_v2(db, sql, out var stmt);
+            if (rc != raw.SQLITE_OK) SqliteException.ThrowExceptionForRC(rc, db);
+            return stmt;
+        }
+
+        private void CheckNative(int rc)
+        {
+            if (rc != raw.SQLITE_OK) SqliteException.ThrowExceptionForRC(rc, handle);
+        }
+
+        private void StepPrepared(sqlite3_stmt stmt)
+        {
+            int rc = raw.sqlite3_step(stmt);
+            if (rc != raw.SQLITE_DONE) SqliteException.ThrowExceptionForRC(rc, handle);
+            CheckNative(raw.sqlite3_reset(stmt));
+        }
+
+        private void StepGram(int gram, int section, ulong mask)
+        {
+            CheckNative(raw.sqlite3_bind_int(insertGram, 1, gram));
+            CheckNative(raw.sqlite3_bind_int(insertGram, 2, section));
+            CheckNative(raw.sqlite3_bind_int64(insertGram, 3, unchecked((long)mask)));
+            StepPrepared(insertGram);
         }
 
         public void Add(int id, ReadOnlySpan<byte> name)
@@ -134,22 +155,26 @@ public sealed partial class IndexStore
                     encoded.Advance(1);
                 }
             }
-            var numbers = new byte[4 + groups * sizeof(ushort) + rows * sizeof(int)];
+            int numbersLen = 4 + groups * sizeof(ushort) + rows * sizeof(int);
+            var numbers = numbersBuffer.AsSpan(0, numbersLen);
             BinaryPrimitives.WriteUInt16LittleEndian(numbers, (ushort)rows);
-            BinaryPrimitives.WriteUInt16LittleEndian(numbers.AsSpan(2), (ushort)groups);
-            MemoryMarshal.AsBytes(ends.AsSpan(0, groups)).CopyTo(numbers.AsSpan(4));
-            MemoryMarshal.AsBytes(ids.AsSpan(0, rows)).CopyTo(numbers.AsSpan(4 + groups * sizeof(ushort)));
-            Execute(insertPage, page, encoded.WrittenSpan.ToArray(), numbers);
+            BinaryPrimitives.WriteUInt16LittleEndian(numbers[2..], (ushort)groups);
+            MemoryMarshal.AsBytes(ends.AsSpan(0, groups)).CopyTo(numbers[4..]);
+            MemoryMarshal.AsBytes(ids.AsSpan(0, rows)).CopyTo(numbers[(4 + groups * sizeof(ushort))..]);
+            CheckNative(raw.sqlite3_bind_int(insertPage, 1, page));
+            CheckNative(raw.sqlite3_bind_blob(insertPage, 2, encoded.WrittenSpan));
+            CheckNative(raw.sqlite3_bind_blob(insertPage, 3, numbers));
+            StepPrepared(insertPage);
             foreach (var (term, bits) in tokenBits)
             {
                 var bytes = MemoryMarshal.AsBytes(bits.AsSpan());
                 if (bytes.IndexOfAnyExcept((byte)0) >= 0)
                 {
                     ref var block = ref CollectionsMarshal.GetValueRefOrAddDefault(tokenBlock, term, out _);
-                    block ??= new ArrayBufferWriter<byte>(64);
+                    block ??= spareTokenBuffers.TryPop(out var spareBuf) ? spareBuf : new ArrayBufferWriter<byte>(64);
                     AddTokenMask(block, page & (PagesPerTokenBlock - 1), bytes);
                 }
-                if (spareMasks.Count < 256)
+                if (spareMasks.Count < 4096)
                 {
                     bytes.Clear();
                     spareMasks.Push(bits);
@@ -230,7 +255,16 @@ public sealed partial class IndexStore
 
         private void IndexPinyin(ReadOnlySpan<byte> key, int first, int end, ulong pageBit)
         {
-            if (SearchPinyin.SearchKeyVersion == 0 || !SearchPinyin.TryGetSearchKeys(Encoding.UTF8.GetString(key), out var forms))
+            if (SearchPinyin.SearchKeyVersion == 0)
+            {
+                AddGram(UnindexedHan, pageBit);
+                return;
+            }
+            Span<char> decoded = key.Length <= 256 ? stackalloc char[key.Length] : default;
+            bool ok = !decoded.IsEmpty
+                ? SearchPinyin.TryGetSearchKeys(decoded[..Encoding.UTF8.GetChars(key, decoded)], out var forms)
+                : SearchPinyin.TryGetSearchKeys(Encoding.UTF8.GetString(key), out forms);
+            if (!ok)
             {
                 AddGram(UnindexedHan, pageBit);
                 return;
@@ -273,25 +307,65 @@ public sealed partial class IndexStore
 
         private void WriteTokens()
         {
+            int count = tokenBlock.Count;
+            if (count == 0) return;
             int firstPage = (page - 1) & ~(PagesPerTokenBlock - 1);
-            foreach (var (term, bytes) in tokenBlock)
-                Execute(insertBits, term, firstPage, bytes.WrittenSpan.ToArray());
-            tokenBlock.Clear();
+            var sorted = ArrayPool<(long Term, ArrayBufferWriter<byte> Buf)>.Shared.Rent(count);
+            try
+            {
+                int idx = 0;
+                foreach (var kv in tokenBlock) sorted[idx++] = (kv.Key, kv.Value);
+                Array.Sort(sorted, 0, count, TokenOrder);
+                CheckNative(raw.sqlite3_bind_int(insertBits, 2, firstPage));
+                for (int i = 0; i < count; i++)
+                {
+                    var (term, bytes) = sorted[i];
+                    CheckNative(raw.sqlite3_bind_int64(insertBits, 1, term));
+                    CheckNative(raw.sqlite3_bind_blob(insertBits, 3, bytes.WrittenSpan));
+                    StepPrepared(insertBits);
+                    bytes.ResetWrittenCount();
+                    if (spareTokenBuffers.Count < 4096)
+                        spareTokenBuffers.Push(bytes);
+                }
+            }
+            finally
+            {
+                Array.Clear(sorted, 0, count);
+                ArrayPool<(long Term, ArrayBufferWriter<byte> Buf)>.Shared.Return(sorted);
+                tokenBlock.Clear();
+            }
         }
 
         private void WriteGrams(int section)
         {
-            foreach (var (gram, mask) in grams) Execute(insertGram, gram, section, unchecked((long)mask));
-            grams.Clear();
+            int count = grams.Count;
+            if (count == 0) return;
+            var sorted = ArrayPool<(int Gram, ulong Mask)>.Shared.Rent(count);
+            try
+            {
+                int idx = 0;
+                foreach (var kv in grams) sorted[idx++] = (kv.Key, kv.Value);
+                Array.Sort(sorted, 0, count, GramOrder);
+                CheckNative(raw.sqlite3_bind_int(insertGram, 2, section));
+                for (int i = 0; i < count; i++)
+                {
+                    var (gram, mask) = sorted[i];
+                    CheckNative(raw.sqlite3_bind_int(insertGram, 1, gram));
+                    CheckNative(raw.sqlite3_bind_int64(insertGram, 3, unchecked((long)mask)));
+                    StepPrepared(insertGram);
+                }
+            }
+            finally
+            {
+                ArrayPool<(int Gram, ulong Mask)>.Shared.Return(sorted);
+                grams.Clear();
+            }
         }
 
-        private static void Execute(SqliteCommand cmd, object first, object second, object third)
-        {
-            cmd.Parameters[0].Value = first;
-            cmd.Parameters[1].Value = second;
-            cmd.Parameters[2].Value = third;
-            cmd.ExecuteNonQuery();
-        }
+        private static readonly Comparer<(long Term, ArrayBufferWriter<byte> Buf)> TokenOrder =
+            Comparer<(long Term, ArrayBufferWriter<byte> Buf)>.Create(static (a, b) => a.Term.CompareTo(b.Term));
+        private static readonly Comparer<(int Gram, ulong Mask)> GramOrder =
+            Comparer<(int Gram, ulong Mask)>.Create(static (a, b) => a.Gram.CompareTo(b.Gram));
 
         public void Dispose()
         {

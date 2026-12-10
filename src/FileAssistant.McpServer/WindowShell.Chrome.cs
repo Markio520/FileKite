@@ -10,27 +10,23 @@ namespace FileAssistant.McpServer;
 
 internal sealed partial class WindowShell
 {
-    private readonly record struct PaletteSpec(string Id, bool IsDark, Color ShellBg, uint ShellBgr, uint BorderBgr);
-
-    private static readonly Dictionary<string, PaletteSpec> Palettes = new(StringComparer.OrdinalIgnoreCase)
+    private readonly record struct PaletteSpec(string Id, bool IsDark, Color ShellBg, uint ShellBgr, uint BorderBgr)
     {
-        ["sand"] = new("sand", false, Color.FromArgb(255, 0xEE, 0xEE, 0xE8), 0xE8EEEEu, 0xD5DFDEu),
-        ["frost"] = new("frost", false, Color.FromArgb(255, 0xEE, 0xF3, 0xFA), 0xFAF3EEu, 0xEEE0D5u),
-        ["linen"] = new("linen", false, Color.FromArgb(255, 0xF2, 0xEB, 0xE0), 0xE0EBF2u, 0xC5D4DFu),
-        ["studio"] = new("studio", false, Color.FromArgb(255, 0xF4, 0xF4, 0xF7), 0xF7F4F4u, 0xE8E2E2u),
-        ["charcoal"] = new("charcoal", true, Color.FromArgb(255, 0x16, 0x18, 0x1D), 0x1D1816u, 0x403531u),
-        ["ocean"] = new("ocean", true, Color.FromArgb(255, 0x14, 0x1B, 0x26), 0x261B14u, 0x503A2Cu),
-        ["forest"] = new("forest", true, Color.FromArgb(255, 0x14, 0x1B, 0x18), 0x181B14u, 0x343D2Cu),
-        ["espresso"] = new("espresso", true, Color.FromArgb(255, 0x1D, 0x19, 0x16), 0x16191Du, 0x2C323Bu),
-    };
+        public static PaletteSpec FromCore(PaletteChromeSpec c) => new(
+            c.Id,
+            c.IsDark,
+            Color.FromArgb(255, (int)((c.ShellArgb >> 16) & 0xFF), (int)((c.ShellArgb >> 8) & 0xFF), (int)(c.ShellArgb & 0xFF)),
+            c.ShellBgr,
+            c.BorderBgr);
+    }
 
     private readonly string className = "FileKiteWorkbench-" + Guid.NewGuid().ToString("N");
     private Native.Procedure? procedure;
     private FileSystemWatcher? settingsWatcher;
     private bool dark, pinned, closing, initialized, manualThemeOverride;
-    private string palette = "sand";
-    private string preferredLightPalette = "sand";
-    private string preferredDarkPalette = "charcoal";
+    private string palette = WorkspacePalettes.DefaultLight;
+    private string preferredLightPalette = WorkspacePalettes.DefaultLight;
+    private string preferredDarkPalette = WorkspacePalettes.DefaultDark;
     private string appIcon = AppIconCatalog.Default;
     private string linkedClient = "";
     private nint smallIcon, bigIcon;
@@ -40,7 +36,7 @@ internal sealed partial class WindowShell
         ? Locale.Contains("TW") || Locale.Contains("HK") || Locale.Contains("Hant") ? tw : cn : en;
     private static string Title => L("纸鸢 · FileKite AI 工作台", "紙鳶 · FileKite AI 工作台", "FileKite AI Workbench");
     private int Px(int dip) => (int)Math.Round(dip * ((hwnd == 0 ? Native.GetDpiForSystem() : Native.GetDpiForWindow(hwnd)) / 96.0));
-    private PaletteSpec ActivePalette => Palettes.TryGetValue(palette, out var spec) ? spec : (dark ? Palettes["charcoal"] : Palettes["sand"]);
+    private PaletteSpec ActivePalette => PaletteSpec.FromCore(WorkspacePalettes.Resolve(palette, dark));
 
     private void CreateWindow()
     {
@@ -76,8 +72,32 @@ internal sealed partial class WindowShell
         ApplyWindowVisuals();
         StartSettingsWatcher();
         Resize();
-        Native.ShowWindow(hwnd, 5);
-        Native.SetForegroundWindow(hwnd);
+        BringToFront();
+    }
+
+    private void BringToFront()
+    {
+        if (hwnd == 0) return;
+        Native.AllowSetForegroundWindow(-1);
+        Native.ShowWindow(hwnd, Native.IsIconic(hwnd) ? 9 : 5);
+        // Topmost pulse defeats Windows foreground lock when launched from background Node/Electron MCP hosts (e.g. DSH).
+        Native.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0043);
+        if (!pinned)
+            Native.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0043);
+
+        nint foreground = Native.GetForegroundWindow();
+        uint currentThread = Native.GetCurrentThreadId();
+        uint foreThread = foreground != 0 ? Native.GetWindowThreadProcessId(foreground, out _) : 0;
+        bool attached = foreThread != 0 && foreThread != currentThread && Native.AttachThreadInput(currentThread, foreThread, true);
+        try
+        {
+            Native.BringWindowToTop(hwnd);
+            Native.SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached) Native.AttachThreadInput(currentThread, foreThread, false);
+        }
     }
 
     private void Resize()
@@ -93,7 +113,7 @@ internal sealed partial class WindowShell
     private void SetTheme(bool isDark, string? requestedPalette = null)
     {
         dark = isDark;
-        if (!string.IsNullOrWhiteSpace(requestedPalette) && Palettes.TryGetValue(requestedPalette, out var chosen) && chosen.IsDark == isDark)
+        if (!string.IsNullOrWhiteSpace(requestedPalette) && WorkspacePalettes.All.TryGetValue(requestedPalette, out var chosen) && chosen.IsDark == isDark)
         {
             palette = chosen.Id;
         }
@@ -141,7 +161,7 @@ internal sealed partial class WindowShell
             "dark" => true,
             _ => !SystemUsesLightTheme()
         };
-        if (!string.IsNullOrWhiteSpace(appearance.Palette) && Palettes.TryGetValue(appearance.Palette, out var spec))
+        if (!string.IsNullOrWhiteSpace(appearance.Palette) && WorkspacePalettes.All.TryGetValue(appearance.Palette, out var spec))
         {
             if (spec.IsDark) preferredDarkPalette = spec.Id;
             else preferredLightPalette = spec.Id;

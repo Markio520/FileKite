@@ -2,8 +2,8 @@ using FileAssistant.Core.Features.SpaceAnalysis;
 
 namespace FileAssistant.Core.Features.Cleanup;
 
-public enum CleanupOperation { ListSoftware, UninstallSoftware, ScanResidue, RemoveResidue, PlanFiles, RunFiles, FindLocks, CloseLocks, PlanDirectUninstall, RunDirectUninstall }
-public enum CleanupMethod { Recycle, Permanent }
+public enum CleanupOperation { ListSoftware, UninstallSoftware, ScanResidue, RemoveResidue, PlanFiles, RunFiles, FindLocks, CloseLocks, PlanDirectUninstall, RunDirectUninstall, ScheduleRebootDelete }
+public enum CleanupMethod { Recycle, Permanent, ShredQuick, ShredStandard }
 public enum CleanupStatus { Succeeded, Failed, Cancelled, Partial, NeedsAttention }
 public enum ResidueKind { File, Directory, RegistryKey, RegistryValue }
 
@@ -54,6 +54,7 @@ public sealed record CleanupRequest(CleanupOperation Operation)
     public bool BackupRegistry { get; init; } = true;
     public bool Terminate { get; init; }
     public bool QuickLockQuery { get; init; }
+    public bool TakeOwnership { get; init; }
 }
 
 public sealed record CleanupResponse

@@ -250,6 +250,20 @@ internal static class WorkspaceMotion
         fe.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler((_, _) => AnimateScale(fe, 1f, 160)), handledEventsToo: true);
     }
 
+    public static void AttachButtonsInSubtree(DependencyObject? root, float pressedScale = 0.97f)
+    {
+        if (root is null) return;
+        var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase btn)
+                AttachTactilePress(btn, pressedScale);
+            else
+                AttachButtonsInSubtree(child, pressedScale);
+        }
+    }
+
     public static void AttachHoverLift(UIElement? element, float liftY = -2.5f)
     {
         // Virtualized file tiles reuse the same container on each scroll.
@@ -725,6 +739,90 @@ internal static class WorkspaceMotion
         });
     }
 
+    public static void UpdateLeftSidePane(
+        FrameworkElement owner,
+        double hostActualWidth,
+        ColumnDefinition paneColumn,
+        ColumnDefinition gapColumn,
+        FrameworkElement paneSurface,
+        FrameworkElement collapsedRail,
+        FrameworkElement resizeHandle,
+        FrameworkElement mainContent,
+        bool open,
+        ref bool? lastOpen,
+        double expandedWidth,
+        double collapsedWidth = 48,
+        bool showCollapsedRail = true)
+    {
+        var toggled = lastOpen is not null && lastOpen != open;
+        lastOpen = open;
+        var effectiveCollapsedWidth = showCollapsedRail ? collapsedWidth : 0;
+
+        if (toggled && owner.IsLoaded && hostActualWidth > 0)
+        {
+            AnimateSidePaneToggle(
+                owner,
+                paneColumn,
+                gapColumn,
+                paneSurface,
+                collapsedRail,
+                resizeHandle,
+                mainContent,
+                opening: open,
+                expandedWidth: expandedWidth,
+                collapsedWidth: effectiveCollapsedWidth,
+                applyRestingGeometry: () => ApplyLeftSidePaneRestingGeometry(
+                    paneColumn, gapColumn, paneSurface, collapsedRail, resizeHandle, mainContent,
+                    open, expandedWidth, effectiveCollapsedWidth, showCollapsedRail));
+            return;
+        }
+
+        CancelWidthAnimation(owner);
+        paneSurface.Opacity = 1;
+        ApplyLeftSidePaneRestingGeometry(
+            paneColumn, gapColumn, paneSurface, collapsedRail, resizeHandle, mainContent,
+            open, expandedWidth, effectiveCollapsedWidth, showCollapsedRail);
+    }
+
+    public static void ApplyLeftSidePaneRestingGeometry(
+        ColumnDefinition paneColumn,
+        ColumnDefinition gapColumn,
+        FrameworkElement paneSurface,
+        FrameworkElement collapsedRail,
+        FrameworkElement resizeHandle,
+        FrameworkElement mainContent,
+        bool open,
+        double expandedWidth,
+        double collapsedWidth = 48,
+        bool showCollapsedRail = true)
+    {
+        paneSurface.Visibility = resizeHandle.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        collapsedRail.Visibility = !open && showCollapsedRail ? Visibility.Visible : Visibility.Collapsed;
+
+        if (open)
+        {
+            gapColumn.Width = new GridLength(ResizeHandle.HitTargetThickness);
+            paneColumn.Width = new GridLength(Math.Max(0, expandedWidth - ResizeHandle.HitTargetOverlap));
+            Grid.SetColumn(paneSurface, 0);
+            Grid.SetColumnSpan(paneSurface, 2);
+            paneSurface.Margin = new Thickness(0, 0, ResizeHandle.HitTargetOverlap, 0);
+            Grid.SetColumn(mainContent, 1);
+            Grid.SetColumnSpan(mainContent, 2);
+            mainContent.Margin = new Thickness(ResizeHandle.HitTargetOverlap, 0, 0, 0);
+        }
+        else
+        {
+            gapColumn.Width = new GridLength(0);
+            paneColumn.Width = new GridLength(showCollapsedRail ? collapsedWidth : 0);
+            Grid.SetColumn(paneSurface, 0);
+            Grid.SetColumnSpan(paneSurface, 1);
+            paneSurface.Margin = new Thickness(0);
+            Grid.SetColumn(mainContent, 2);
+            Grid.SetColumnSpan(mainContent, 1);
+            mainContent.Margin = new Thickness(0);
+        }
+    }
+
     public static void AnimateRollingBytes(TextBlock? label, long targetBytes, Func<long, string> formatter, double durationMs = 420)
     {
         if (label is null) return;
@@ -752,7 +850,14 @@ internal static class WorkspaceMotion
         timer.Start();
     }
 
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DependencyObject, object> AlignedInputRegistry = new();
+    private sealed class AlignedInputState
+    {
+        public bool Applied;
+        public double LeftPad;
+        public double RightPad;
+    }
+
+    private static readonly ConditionalWeakTable<DependencyObject, AlignedInputState> AlignedInputRegistry = new();
 
     /// <summary>
     /// Ensures WinUI 3 single-line TextBox, NumberBox, ComboBox, and AutoSuggestBox controls vertically center
@@ -768,13 +873,15 @@ internal static class WorkspaceMotion
         }
         if (root is NumberBox or ComboBox or AutoSuggestBox && root is FrameworkElement composite)
         {
-            if (!AlignedInputRegistry.TryGetValue(composite, out _))
+            if (!AlignedInputRegistry.TryGetValue(composite, out var state))
             {
-                AlignedInputRegistry.Add(composite, string.Empty);
-                composite.Loaded += (s, _) => AlignVisualDescendants((DependencyObject)s);
-                composite.SizeChanged += (s, _) => AlignVisualDescendants((DependencyObject)s);
+                state = new AlignedInputState();
+                AlignedInputRegistry.Add(composite, state);
+                composite.Loaded += (s, _) => { state.Applied = false; if (AlignVisualDescendants((DependencyObject)s)) state.Applied = true; };
+                composite.SizeChanged += (s, _) => { if (!state.Applied && AlignVisualDescendants((DependencyObject)s)) state.Applied = true; };
             }
-            AlignVisualDescendants(composite);
+            if (!state.Applied && AlignVisualDescendants(composite))
+                state.Applied = true;
             return;
         }
 
@@ -803,38 +910,69 @@ internal static class WorkspaceMotion
         }
     }
 
-    private static void AlignVisualDescendants(DependencyObject parent)
+    private static bool AlignVisualDescendants(DependencyObject parent)
     {
+        var any = false;
         var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent);
         for (var i = 0; i < count; i++)
         {
             var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i);
             if (child is TextBox innerTb && !innerTb.AcceptsReturn)
-                ApplyTextBoxVerticalCenter(innerTb);
+                any |= ApplyTextBoxVerticalCenter(innerTb);
             else
-                AlignVisualDescendants(child);
+                any |= AlignVisualDescendants(child);
         }
+        return any;
     }
 
     private static void AttachSingleLineCentering(TextBox tb)
     {
-        if (!AlignedInputRegistry.TryGetValue(tb, out _))
+        if (!AlignedInputRegistry.TryGetValue(tb, out var state))
         {
-            AlignedInputRegistry.Add(tb, string.Empty);
-            tb.Loaded += (s, _) => ApplyTextBoxVerticalCenter((TextBox)s);
-            tb.SizeChanged += (s, _) => ApplyTextBoxVerticalCenter((TextBox)s);
+            state = new AlignedInputState();
+            AlignedInputRegistry.Add(tb, state);
+            tb.Loaded += (s, _) =>
+            {
+                var box = (TextBox)s;
+                if (ApplyTextBoxVerticalCenter(box))
+                {
+                    state.Applied = true;
+                    state.LeftPad = box.Padding.Left;
+                    state.RightPad = box.Padding.Right;
+                }
+            };
+            tb.SizeChanged += (s, _) =>
+            {
+                var box = (TextBox)s;
+                if (state.Applied && state.LeftPad == box.Padding.Left && state.RightPad == box.Padding.Right)
+                    return;
+                if (ApplyTextBoxVerticalCenter(box))
+                {
+                    state.Applied = true;
+                    state.LeftPad = box.Padding.Left;
+                    state.RightPad = box.Padding.Right;
+                }
+            };
         }
-        ApplyTextBoxVerticalCenter(tb);
+        if (state.Applied && state.LeftPad == tb.Padding.Left && state.RightPad == tb.Padding.Right)
+            return;
+        if (ApplyTextBoxVerticalCenter(tb))
+        {
+            state.Applied = true;
+            state.LeftPad = tb.Padding.Left;
+            state.RightPad = tb.Padding.Right;
+        }
     }
 
-    private static void ApplyTextBoxVerticalCenter(TextBox tb)
+    private static bool ApplyTextBoxVerticalCenter(TextBox tb)
     {
-        if (tb.AcceptsReturn || Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(tb) == 0) return;
-        CenterTextBoxTemplateParts(tb, tb.Padding.Left, tb.Padding.Right);
+        if (tb.AcceptsReturn || Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(tb) == 0) return false;
+        return CenterTextBoxTemplateParts(tb, tb.Padding.Left, tb.Padding.Right);
     }
 
-    private static void CenterTextBoxTemplateParts(DependencyObject node, double leftPad, double rightPad)
+    private static bool CenterTextBoxTemplateParts(DependencyObject node, double leftPad, double rightPad)
     {
+        var found = false;
         var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(node);
         for (var i = 0; i < count; i++)
         {
@@ -844,12 +982,14 @@ internal static class WorkspaceMotion
                 scroller.VerticalAlignment = VerticalAlignment.Center;
                 scroller.Margin = new Thickness(0);
                 scroller.Padding = new Thickness(leftPad, 0, rightPad, 0);
+                found = true;
             }
             else if (child is TextBlock { Name: "PlaceholderTextContentPresenter" } placeholderTb)
             {
                 placeholderTb.VerticalAlignment = VerticalAlignment.Center;
                 placeholderTb.Margin = new Thickness(0);
                 placeholderTb.Padding = new Thickness(leftPad, 0, rightPad, 0);
+                found = true;
             }
             else if (child is ContentControl { Name: "PlaceholderTextContentPresenter" } placeholderCc)
             {
@@ -857,12 +997,14 @@ internal static class WorkspaceMotion
                 placeholderCc.VerticalContentAlignment = VerticalAlignment.Center;
                 placeholderCc.Margin = new Thickness(0);
                 placeholderCc.Padding = new Thickness(leftPad, 0, rightPad, 0);
+                found = true;
             }
             else
             {
-                CenterTextBoxTemplateParts(child, leftPad, rightPad);
+                found |= CenterTextBoxTemplateParts(child, leftPad, rightPad);
             }
         }
+        return found;
     }
 
     private static void UpdateCenterPoint(FrameworkElement fe, Microsoft.UI.Composition.Visual visual)

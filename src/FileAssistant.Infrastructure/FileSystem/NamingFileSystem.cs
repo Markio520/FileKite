@@ -15,9 +15,8 @@ internal static class NamingFileSystem
     }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, nint security, uint disposition, uint flags, nint template);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInfo info);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, nint buffer, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool CreateDirectoryW(string path, nint security);
-    private static string Extended(string path) => path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
+    private static string Extended(string path) => Win32FileOperations.ExtendedPath(path);
     public static SafeFileHandle Open(string path, bool writing)
     {
         CopyFileSystem.CheckPath(path);
@@ -62,17 +61,7 @@ internal static class NamingFileSystem
         CopyFileSystem.CheckPath(source); CopyFileSystem.CheckPath(target);
         using var handle = Open(source, true);
         if (!SameIdentity(expected, Stamp(handle))) throw new IOException("文件已被替换，请重新生成计划。");
-        var name = System.Text.Encoding.Unicode.GetBytes(Extended(target)); var offset = IntPtr.Size == 8 ? 20 : 12;
-        var buffer = Marshal.AllocHGlobal(offset + name.Length + 2);
-        try
-        {
-            for (var i = 0; i < offset; i++) Marshal.WriteByte(buffer, i, 0); // ReplaceIfExists = false.
-            Marshal.WriteInt32(buffer, offset - 4, name.Length); Marshal.Copy(name, 0, buffer + offset, name.Length);
-            Marshal.WriteInt16(buffer, offset + name.Length, 0);
-            if (!SetFileInformationByHandle(handle, 3, buffer, (uint)(offset + name.Length + 2)))
-            { var code = Marshal.GetLastWin32Error(); throw new IOException(new Win32Exception(code).Message, unchecked((int)(0x80070000u | (uint)code))); }
-        }
-        finally { Marshal.FreeHGlobal(buffer); }
+        Win32FileOperations.RenameByHandle(handle, target, replaceIfExists: false);
     }
     public static void CreateDirectory(string path)
     {
@@ -91,12 +80,6 @@ internal static class NamingFileSystem
             if (!SameContents(stamp, actual)) throw new IOException("创建的文件后来被修改，未执行撤销。");
         }
         if (directory && Directory.EnumerateFileSystemEntries(path).Any()) throw new IOException("目录包含其他内容，未执行撤销。");
-        var buffer = Marshal.AllocHGlobal(1);
-        try
-        {
-            Marshal.WriteByte(buffer, 1);
-            if (!SetFileInformationByHandle(handle, 4, buffer, 1)) throw new IOException(new Win32Exception(Marshal.GetLastWin32Error()).Message);
-        }
-        finally { Marshal.FreeHGlobal(buffer); }
+        Win32FileOperations.DeleteByHandle(handle, ignoreReadOnly: false);
     }
 }

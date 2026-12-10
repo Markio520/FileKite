@@ -15,7 +15,7 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
     private bool overflow, journalDisabled, initialized, stopped;
     private JournalCursor? cursor;
     private long lastCheckpoint = Environment.TickCount64;
-    private long nextStorageCheck;
+    private long nextStorageCheck, nextWalCheck;
     private JournalCursor? savedCursor;
     private SpaceIdentity identity;
     private IndexInfo? current;
@@ -31,11 +31,18 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
 
     public void CompactWhenIdle(CancellationToken token)
     {
-        if (Environment.TickCount64 < nextStorageCheck || !writer.Wait(0, token)) return;
+        long now = Environment.TickCount64;
+        if (now < nextStorageCheck && now < nextWalCheck || !writer.Wait(0, token)) return;
         try
         {
             if (stopped || !initialized) return;
-            nextStorageCheck = Environment.TickCount64 + (long)TimeSpan.FromMinutes(5).TotalMilliseconds;
+            if (now >= nextWalCheck)
+            {
+                nextWalCheck = now + 30_000;
+                store.TrimWriteAheadLog(token);
+            }
+            if (now < nextStorageCheck) return;
+            nextStorageCheck = now + (long)TimeSpan.FromMinutes(5).TotalMilliseconds;
             if (store.NeedsStorageCompaction())
             {
                 store.CompactStorage(token);
@@ -58,9 +65,19 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
         {
             ObjectDisposedException.ThrowIf(stopped, this);
             if (initialized) return false;
-            if (!searchNamesReady && store.GetLiveState() is null &&
+            if (!searchNamesReady && TryGetLiveStateSafe() is null &&
                 files.Read(root) is { IsDirectory: true, IsSkipped: false, IsCloud: false })
-                searchNamesReady = store.PublishSearchNames(excluded, token, firstPageAvailable);
+            {
+                try
+                {
+                    searchNamesReady = store.PublishSearchNames(excluded, token, firstPageAvailable);
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested && IndexStore.IsRecoverableCorruption(ex))
+                {
+                    store.QuarantineCorruptStore();
+                    searchNamesReady = store.PublishSearchNames(excluded, token, firstPageAvailable);
+                }
+            }
             return searchNamesReady;
         }
         catch (Microsoft.Data.Sqlite.SqliteException) when (token.IsCancellationRequested)
@@ -68,6 +85,16 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             throw new OperationCanceledException(token);
         }
         finally { writer.Release(); }
+    }
+
+    private LiveIndexState? TryGetLiveStateSafe()
+    {
+        try { return store.GetLiveState(); }
+        catch (Exception ex) when (IndexStore.IsRecoverableCorruption(ex))
+        {
+            store.QuarantineCorruptStore();
+            return null;
+        }
     }
 
     public async Task UpdateAsync(IStreamingSpaceScanner scanner, IProgress<SpaceScanProgress>? progress, CancellationToken token,
@@ -88,11 +115,26 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             var currentIdentity = files.Read(root)?.Stamp.Identity ?? throw new DirectoryNotFoundException(root);
             if (!initialized)
             {
-                var saved = store.GetLiveState();
-                if(saved is not null) store.PrepareLiveSearch(token);
+                LiveIndexState? saved = null;
+                try
+                {
+                    saved = store.GetLiveState();
+                    if (saved is not null) store.PrepareLiveSearch(token);
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested && IndexStore.IsRecoverableCorruption(ex))
+                {
+                    store.QuarantineCorruptStore();
+                    saved = null;
+                }
                 current = saved?.Info;
                 identity = saved?.Identity ?? default;
                 cursor = savedCursor = saved?.Cursor;
+                if (saved is not null && identity == currentIdentity && publish is not null && !force)
+                {
+                    // A valid committed generation stays usable while the journal catches up or a watcher rescan runs.
+                    searchNamesReady = true;
+                    publish();
+                }
             }
 
             var head = journalDisabled ? null : journal.Head(root);
@@ -177,17 +219,19 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
         }
     }
 
-    public async Task RefreshPathsAsync(IReadOnlyList<string> paths, CancellationToken token)
+    public async Task<bool> RefreshPathsAsync(IReadOnlyList<string> paths, CancellationToken token, bool waitForWriter = true)
     {
-        if (paths.Count == 0) return;
-        await writer.WaitAsync(token).ConfigureAwait(false);
+        if (paths.Count == 0) return true;
+        if (waitForWriter) await writer.WaitAsync(token).ConfigureAwait(false);
+        else if (!writer.Wait(0, token)) return false;
         try
         {
             ObjectDisposedException.ThrowIf(stopped, this);
-            if (current is null) return;
+            if (current is null) return true;
             var prior = current.Generation;
             current = store.ApplyChanges(current, [], paths, null, excluded, files, token);
             if (current.Generation != prior) Changed?.Invoke(root);
+            return true;
         }
         finally { writer.Release(); }
     }
@@ -220,13 +264,25 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             store.ReplaceLive(notice == null ? meta : meta with { ScanNotice = notice }, count, rows, token, start, excludedDirectory: excluded);
         IndexInfo StreamDirectory(SpaceScanner ordinary, string path, string fallbackNotice)
         {
-            using var build = store.BeginColdBuild(token, () => { searchNamesReady = true; publish!(); });
-            if (build == null)
-                return ordinary.ScanTo(path, progress, token, (meta, count, rows) => Receive(meta with { ScanNotice = fallbackNotice }, count, rows));
-            var meta = ordinary.ScanToIndex(path, progress, token, FrequentDirectories(path), build.Observe, build.SetDirectoryTotals);
-            return build.Finish(meta with { ScanNotice = fallbackNotice }, start, excluded);
+            IndexStore.ColdBuild? build;
+            try
+            {
+                build = store.BeginColdBuild(token, () => { searchNamesReady = true; publish!(); });
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested && IndexStore.IsRecoverableCorruption(ex))
+            {
+                store.QuarantineCorruptStore();
+                build = store.BeginColdBuild(token, () => { searchNamesReady = true; publish!(); });
+            }
+            using (build)
+            {
+                if (build == null)
+                    return ordinary.ScanTo(path, progress, token, (meta, count, rows) => Receive(meta with { ScanNotice = fallbackNotice }, count, rows));
+                var meta = ordinary.ScanToIndex(path, progress, token, FrequentDirectories(path), build.Observe, build.SetDirectoryTotals, background: true);
+                return build.Finish(meta with { ScanNotice = fallbackNotice }, start, excluded);
+            }
         }
-        current = scanner switch
+        async Task<IndexInfo> RunBuildOnceAsync() => scanner switch
         {
             SpaceScanner directory when publish != null =>
                 await Task.Run(() => StreamDirectory(directory, root, notice ?? ""), token).ConfigureAwait(false),
@@ -235,6 +291,15 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
                     StreamDirectory(new SpaceScanner(excluded), path, reason)).ConfigureAwait(false),
             _ => await scanner.ScanToAsync(root, progress, token, Receive).ConfigureAwait(false)
         };
+        try
+        {
+            current = await RunBuildOnceAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && IndexStore.IsRecoverableCorruption(ex))
+        {
+            store.QuarantineCorruptStore();
+            current = await RunBuildOnceAsync().ConfigureAwait(false);
+        }
         cursor = savedCursor = start;
         lastCheckpoint = Environment.TickCount64;
     }
@@ -264,6 +329,7 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
     private sealed class JournalUnavailableException(string message, Exception? cause = null) : IOException(message, cause);
     private void CatchUp(CancellationToken token)
     {
+        using var pass = journal.OpenPass(root);
         var target = journal.Head(root) ?? throw new JournalUnavailableException("变更日志不可用。");
         if (cursor is not { } from || !target.Contains(from))
             throw new JournalUnavailableException("变更日志已替换或早期记录已过期。");
@@ -301,7 +367,7 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             {
                 var changes = reasons.Select(pair => pair.Key with { Reason = pair.Value }).ToArray();
                 var previous = current!;
-                current = store.ApplyChanges(previous, changes, [], from, excluded, files, token, checkpointIdle: !initialized);
+                current = store.ApplyChanges(previous, changes, [], from, excluded, files, token, checkpointIdle: !initialized, rebuildNamePages: from.Next >= target.Next);
                 if (!initialized || previous.Generation != current.Generation) savedCursor = from;
             }
             cursor = from;

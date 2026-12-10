@@ -89,8 +89,12 @@ internal sealed partial class Probe
 
                 InvokeButton(details);
                 var detailDialog = await WaitDialog(cleanup);
-                Require(Equals(detailDialog.Title, "处理详情") && Elements(detailDialog).OfType<TextBlock>().Any(t => t.Text.Contains(outcome[0].Message, StringComparison.Ordinal)),
-                    "Uninstall details no longer show the operation outcome.");
+                await Settle(detailDialog);
+                var detailName = AutomationProperties.GetName(detailDialog);
+                var detailText = Elements(detailDialog).OfType<TextBlock>().Select(t => t.Text).ToArray();
+                var detailList = Elements(detailDialog).OfType<ListView>().FirstOrDefault();
+                Require(detailName == "处理详情" && detailText.Any(text => text.Contains(outcome[0].Message, StringComparison.Ordinal)),
+                    $"Uninstall details did not show '{outcome[0].Message}'. Name: '{detailName}', text: [{string.Join(" | ", detailText)}], rows: {detailList?.Items.Count}, first container: {detailList?.ContainerFromIndex(0)?.GetType().Name}.");
                 detailDialog.Hide();
                 await Task.Delay(250);
                 InvokeButton(wizard);
@@ -150,32 +154,32 @@ internal sealed partial class Probe
             Require(model.DirectPlan?.InstallPath == install && File.Exists(directProgram),
                 "Activating the row did not prepare a read-only direct uninstall.");
             var content = (UninstallConfirmation)directDialog.Content;
-            var options = (Microsoft.UI.Xaml.Controls.Primitives.ToggleButton)content.FindName("Details");
+            var options = (Button)content.FindName("DetailsToggle");
+            var disclosure = (Border)content.FindName("DetailsBody");
             var footer = (Border)content.FindName("UninstallFooter");
             var explanation = (TextBlock)content.FindName("Explanation");
             var card = Elements(directDialog).OfType<Border>().Single(b => b.Name == "BackgroundElement");
             var residueList = (ListView)content.FindName("DirectResiduesList");
-            Require(options.IsChecked != true && residueList.SelectedItems.OfType<ResidueRow>().Any(r => r.Path.EndsWith(settingsKey, StringComparison.OrdinalIgnoreCase)) &&
+            Require(disclosure.Visibility == Visibility.Collapsed && residueList.SelectedItems.OfType<DialogResidueRow>().Any(r => r.Item.Path.EndsWith(settingsKey, StringComparison.OrdinalIgnoreCase)) &&
                 explanation.Text.Contains("注册表") &&
                 Equals(((Button)content.FindName("ConfirmUninstall")).Content, "卸载并清理"), "Unexpected default confirmation.");
             await Settle(content);
             await SavePng(card, "direct-uninstall-confirmation", minimumHeight: 140);
-            options.IsChecked = true;
+            InvokeButton(options);
             await Settle(content);
             var targetDetails = (TextBlock)content.FindName("TargetDetails");
-            var method = (ComboBox)content.FindName("DirectMethodBox");
+            var method = (Border)content.FindName("DirectMethodSegment");
             double Y(FrameworkElement item) => item.TransformToVisual(content).TransformPoint(new(0, 0)).Y;
             Require(targetDetails.Text.Contains(registryPath, StringComparison.OrdinalIgnoreCase) &&
                 targetDetails.ActualHeight > 0 && Y(targetDetails) >= Y(options) + options.ActualHeight - 1 &&
-                Y(method) >= Y(targetDetails) + targetDetails.ActualHeight - 1 &&
-                Y(residueList) >= Y(method) + method.ActualHeight - 1 &&
-                Y(footer) > Y(explanation) + explanation.ActualHeight, "Direct confirmation text overlaps.");
+                Y(residueList) >= Y(targetDetails) + targetDetails.ActualHeight - 1 && method.Visibility == Visibility.Visible &&
+                Y(method) >= Y(footer) && Y(footer) > Y(explanation) + explanation.ActualHeight, "Direct confirmation text overlaps.");
             await SavePng(card, "direct-uninstall-details", minimumHeight: 180);
             var layout = (Grid)content.FindName("Layout");
-            layout.Width = 320;
+            layout.Width = 360;
             await Settle(content);
-            Require(Y(method) >= Y(targetDetails) + targetDetails.ActualHeight - 1 &&
-                Y(residueList) >= Y(method) + method.ActualHeight - 1, "Narrow confirmation text overlaps.");
+            Require(Y(residueList) >= Y(targetDetails) + targetDetails.ActualHeight - 1 &&
+                Y(method) >= Y(footer), "Narrow confirmation text overlaps.");
             InvokeButton((Button)content.FindName("ConfirmUninstall"));
             await directActivation;
             Require(!model.IsBusy && model.CanScanResidue && !Directory.Exists(install) &&

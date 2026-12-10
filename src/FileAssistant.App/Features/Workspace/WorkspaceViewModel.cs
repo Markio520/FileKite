@@ -31,6 +31,11 @@ public partial class WorkspaceViewModel : ObservableObject
     private int importGeneration;
     private IReadOnlyList<WorkspaceFile> selectedFiles = [];
     private HashSet<string> selectedKeys = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<SearchFile>? selectedEntries;
+    private IReadOnlyList<SearchFile>? inputIdentityEntries;
+    private int inputRevision;
+    private int identifiedCollectionRevision = -1;
+    private Guid identifiedFolder;
 
     public WorkspaceViewModel(IFileInputReader? inputReader = null, bool isStaging = true)
         : this(inputReader, isStaging ? WorkspaceInputPurpose.Staging : WorkspaceInputPurpose.Copy) { }
@@ -101,24 +106,37 @@ public partial class WorkspaceViewModel : ObservableObject
     public bool HasInputFeedback => InputFeedback.Length > 0;
     public bool HasImportDetails => ImportReport.Items.Count > 0;
 
-    private sealed class FilteredFiles : ObservableCollection<WorkspaceFile>
-    {
-        public void ReplaceWith(IEnumerable<WorkspaceFile> rows)
-        {
-            CheckReentrancy();
-            Items.Clear();
-            foreach (var row in rows) Items.Add(row);
-            OnPropertyChanged(new(nameof(Count)));
-            OnPropertyChanged(new("Item[]"));
-            OnCollectionChanged(new(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
-        }
-    }
-
-    private readonly FilteredFiles visibleFiles = [];
+    private readonly Controls.BatchObservableCollection<WorkspaceFile> visibleFiles = [];
     private int currentRowCount;
     public ObservableCollection<WorkspaceFile> VisibleFiles => visibleFiles;
     public IReadOnlyList<SearchFile> SearchEntries => allEntries ??= ResolveFiles(Guid.Empty);
-    public IReadOnlyList<SearchFile> SelectedEntries => collection.ResolveSelection(SelectedFolderIds, SelectedEntryIds).Select(entry => entry.File).ToArray();
+    public IReadOnlyList<SearchFile> SelectedEntries => selectedEntries ??= Array.AsReadOnly(
+        collection.ResolveSelection(SelectedFolderIds, SelectedEntryIds).Select(entry => entry.File).ToArray());
+    internal int EffectiveInputRevision
+    {
+        get
+        {
+            var entries = EffectiveEntries;
+            if (identifiedCollectionRevision != CollectionRevision || identifiedFolder != CurrentFolderId ||
+                (inputIdentityEntries is { } previous && !SameInputPaths(previous, entries)))
+            {
+                identifiedCollectionRevision = CollectionRevision;
+                identifiedFolder = CurrentFolderId;
+                inputRevision++;
+            }
+            inputIdentityEntries = entries;
+            return inputRevision;
+        }
+    }
+
+    private static bool SameInputPaths(IReadOnlyList<SearchFile> previous, IReadOnlyList<SearchFile> current)
+    {
+        if (ReferenceEquals(previous, current)) return true;
+        if (previous.Count != current.Count) return false;
+        for (int i = 0; i < previous.Count; i++)
+            if (previous[i].FullPath != current[i].FullPath) return false;
+        return true;
+    }
     public bool IsRefreshingFiles { get; private set; }
     public IReadOnlyList<WorkspaceFile> SelectedRows => selectedFiles;
     public int VisibleSelectedCount => selectedKeys.Count == 0 ? 0 : VisibleFiles.Count(IsRowSelected);
@@ -137,8 +155,12 @@ public partial class WorkspaceViewModel : ObservableObject
 
     public void SetSelection(IReadOnlyList<WorkspaceFile> selection, WorkspaceFile? current = null)
     {
-        selectedFiles = selection.ToArray();
-        selectedKeys = selectedFiles.Select(RowKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!selectedFiles.SequenceEqual(selection, ReferenceEqualityComparer.Instance))
+        {
+            selectedFiles = selection.ToArray();
+            selectedKeys = selectedFiles.Select(RowKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            selectedEntries = null;
+        }
         SelectionCount = selectedFiles.Count;
         SelectedFile = current ?? selectedFiles.LastOrDefault();
         OnPropertyChanged(nameof(SelectedEntries));
@@ -482,7 +504,7 @@ public partial class WorkspaceViewModel : ObservableObject
                 };
             }
 
-            visibleFiles.ReplaceWith(filtered);
+            visibleFiles.ReplaceAll(filtered);
         }
         finally { IsRefreshingFiles = false; }
         OnPropertyChanged(nameof(VisibleSelectedCount));

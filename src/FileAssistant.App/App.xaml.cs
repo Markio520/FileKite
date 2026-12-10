@@ -78,12 +78,20 @@ public partial class App : Application
     /// </summary>
     public App()
     {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
         InitializeComponent();
         UnhandledException += (_, error) =>
         {
-            var directory = Path.Combine(ProfileDirectory, "Logs");
-            try { Directory.CreateDirectory(directory); File.AppendAllText(Path.Combine(directory, "app-errors.log"), $"{DateTimeOffset.Now:O}\n{error.Exception}\n"); }
-            catch (Exception) { }
+            ReportFailure(error.Exception);
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, error) =>
+        {
+            if (error.ExceptionObject is Exception ex) ReportFailure(ex);
+        };
+        TaskScheduler.UnobservedTaskException += (_, error) =>
+        {
+            ReportFailure(error.Exception);
+            error.SetObserved();
         };
     }
 
@@ -109,18 +117,41 @@ public partial class App : Application
         {
             if (!BackgroundLaunch)
             {
-                try { await new Infrastructure.Windows.InstanceActivation(instance).SendAsync(LaunchArguments(), CancellationToken.None); }
-                catch (Exception e) { ReportFailure(e); }
+                bool activatedExisting = false;
+                try
+                {
+                    await new Infrastructure.Windows.InstanceActivation(instance).SendAsync(LaunchArguments(), CancellationToken.None);
+                    activatedExisting = true;
+                }
+                catch (Exception e)
+                {
+                    // Previous owner may be shutting down after closing its activation pipe.
+                    // Wait briefly to take over the mutex instead of failing to launch.
+                    try { ownsInstance = instanceMutex.WaitOne(TimeSpan.FromSeconds(5)); }
+                    catch (AbandonedMutexException) { ownsInstance = true; }
+                    if (!ownsInstance) ReportFailure(e);
+                }
+                if (activatedExisting)
+                {
+                    instanceMutex.Dispose();
+                    Exit();
+                    return;
+                }
             }
-            instanceMutex.Dispose();
-            Exit();
-            return;
+            if (!ownsInstance)
+            {
+                instanceMutex.Dispose();
+                Exit();
+                return;
+            }
         }
         var inbox = new Infrastructure.Windows.ExplorerActivationQueue();
         var initial = LaunchArguments();
-        bool unlockLaunch = Core.Settings.ExplorerActivation.Parse(initial)?.Action == Core.Settings.ExplorerAction.Unlock;
+        var initialAction = Core.Settings.ExplorerActivation.Parse(initial)?.Action;
+        bool standaloneLaunch = initialAction == Core.Settings.ExplorerAction.Unlock;
         if (initial.Length > 0 && !BackgroundLaunch) inbox.Post(initial);
         activations = new Infrastructure.Windows.InstanceActivation(instance).ListenAsync(inbox.Post, ReportFailure, lifetime.Token);
+        Indexing.LocalSearchFiles.PdfTextExtractor = Infrastructure.Engines.Pdf.PdfSearchTextExtractor.Extract;
         var helper = Path.Combine(AppContext.BaseDirectory, "FileAssistant.SpaceScan.exe");
         indexRuntime = new Indexing.Windows.SharedIndexEngine(Path.Combine(Core.AppProfile.Directory, "Indexes"), helper,
             settings: () => Preferences?.Current ?? new()) { MaintainIndexStorage = true, IdleMaintenanceDelay = TimeSpan.FromSeconds(90) };
@@ -128,21 +159,21 @@ public partial class App : Application
         try
         {
             CreateWorkspaceWindow();
+            if (!BackgroundLaunch && !standaloneLaunch) ((MainWindow)Window).LoadWorkspace();
             ObserveIndex(indexRuntime);
             placement = new(ProfileDirectory);
             await placement.RestoreAsync(Window.AppWindow);
             placement.Observe(Window.AppWindow);
             Window.AppWindow.Changed += (w, _) => placement.Observe(w);
             InstallDesktopShell();
-            collectionsLoading = Task.WhenAll(Workspace.LoadCollectionAsync(), CopyInput.LoadCollectionAsync(),
-                Conversion.Input.LoadCollectionAsync(), Naming.Input.LoadCollectionAsync());
+            collectionsLoading = LoadCollectionsStaggeredAsync(lifetime.Token);
             activationDispatch = inbox.RunAsync(DispatchExplorerAsync, lifetime.Token);
             Window.AppWindow.Closing += OnWindowClosing;
             Window.Activated += CheckUpdateOnFirstActivation;
-            if (!unlockLaunch && (Preferences.Current.PrewarmIndex || BackgroundLaunch))
+            if (!standaloneLaunch && Preferences.Current.PrewarmIndex)
                 indexWarmup = WarmIndexAsync(waitForFrame: !BackgroundLaunch);
-            if (!BackgroundLaunch && !unlockLaunch) Window.Activate();
-            else if (unlockLaunch) Window.Activated += WarmAfterUnlockLaunch;
+            if (!BackgroundLaunch && !standaloneLaunch) Window.Activate();
+            else if (standaloneLaunch) Window.Activated += WarmAfterUnlockLaunch;
 
         }
         catch (Exception ex)
@@ -156,6 +187,14 @@ public partial class App : Application
             ReleaseStartupBuffersAsync(collectionsLoading, indexWarmup, lifetime.Token));
     }
 
+    private async Task LoadCollectionsStaggeredAsync(CancellationToken stop)
+    {
+        await Workspace.LoadCollectionAsync();
+        try { await Task.Delay(250, stop); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+        await Task.WhenAll(CopyInput.LoadCollectionAsync(), Conversion.Input.LoadCollectionAsync(), Naming.Input.LoadCollectionAsync());
+    }
+
     private void WarmAfterUnlockLaunch(object sender, WindowActivatedEventArgs args)
     {
         if (args.WindowActivationState == WindowActivationState.Deactivated) return;
@@ -163,18 +202,16 @@ public partial class App : Application
         if (!closing && Preferences.Current.PrewarmIndex) indexWarmup = WarmIndexAsync(waitForFrame: true);
     }
 
-    private static async Task ReleaseStartupBuffersAsync(Task collections, Task warmup, CancellationToken stop)
+    private async Task ReleaseStartupBuffersAsync(Task collections, Task warmup, CancellationToken stop)
     {
         try
         {
-            await collections.WaitAsync(stop).ConfigureAwait(false);
-            await Task.Delay(TimeSpan.FromSeconds(2), stop).ConfigureAwait(false);
-            await Bootstrap.MemoryReclaimer.TrimAsync(compactLoh: true).ConfigureAwait(false);
+            await collections.WaitAsync(stop);
+            await ScheduleBackgroundTrimAsync(2000);
             if (!warmup.IsCompleted)
             {
-                await warmup.WaitAsync(stop).ConfigureAwait(false);
-                await Task.Delay(TimeSpan.FromSeconds(2), stop).ConfigureAwait(false);
-                await Bootstrap.MemoryReclaimer.TrimAsync(compactLoh: true).ConfigureAwait(false);
+                await warmup.WaitAsync(stop);
+                await ScheduleBackgroundTrimAsync(2000);
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -201,10 +238,8 @@ public partial class App : Application
         finally { decidingClose = false; }
         closing = true;
         CancelBackgroundTrim();
-        CancelLauncherTrim();
         foreach (var window in locksmithWindows.ToArray()) window.Close();
-        trayMenu?.Release();
-        trayMenu = null;
+        trayMenu?.HideForShutdown();
         inputLifetime.Cancel();
         Search.Deactivate();
         Workspace.CancelLoadingCommand.Execute(null);
@@ -240,11 +275,21 @@ public partial class App : Application
             await Space.ReleaseIndexViewAsync();
             // Hand off only after settings and collections have been flushed successfully.
             launchUpdater?.Invoke();
-            await lifetime.CancelAsync();
-            await Task.WhenAll(activations, activationDispatch);
-            await startupMaintenance;
-            await shortcutUpdates;
-            if (indexRuntime is not null) await indexRuntime.DisposeAsync();
+            try
+            {
+                try { await lifetime.CancelAsync(); }
+                catch (Exception error) { ReportFailure(error); }
+                await Task.WhenAll(activations, activationDispatch, startupMaintenance, shortcutUpdates);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            finally
+            {
+                if (indexRuntime is not null)
+                {
+                    try { await indexRuntime.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)); }
+                    catch (TimeoutException) { }
+                }
+            }
         }
         catch (Exception error)
         {
@@ -253,6 +298,8 @@ public partial class App : Application
         }
         launcher?.Release();
         DisposeWheel();
+        DisposeGlobalQuickLook();
+        DisposeDoubleCtrlHook();
         trayDrop?.Dispose();
         shell?.Dispose();
         closed = true;
@@ -260,7 +307,10 @@ public partial class App : Application
         instanceMutex?.Dispose();
         inputLifetime.Dispose();
         if (Window is MainWindow main) main.ReleaseThemeHandlers();
-        Window.Close();
+        // All application state is flushed. WinUI can fail-fast while destroying a tray input site
+        // after a settings dialog, even when Application.Exit() owns the window teardown.
+        if (trayMenu is null) Window.Close();
+        else Environment.Exit(0);
     }
 
     private void ResumeAfterFailedClose()
@@ -269,6 +319,7 @@ public partial class App : Application
         inputLifetime = new();
         closing = false;
         RestoreMain();
+        trayMenu?.RetireWhenIdle();
         ((MainWindow)Window).WorkspacePage?.RestoreDuplicatesAfterFailedClose();
     }
 
@@ -295,6 +346,7 @@ public partial class App : Application
         Preferences = new(new Infrastructure.Persistence.JsonSettingsStore(Path.Combine(profile, "settings-v6.json")));
         Appearance = new(new Infrastructure.Persistence.JsonSettingsStore(Path.Combine(profile, "appearance-settings.json")));
         PaneWidths = new(new Infrastructure.Persistence.JsonSettingsStore(Path.Combine(profile, "pane-widths.json")));
+        var finishImportTask = Features.Settings.SettingsOperations.FinishInterruptedImportAsync();
         await Task.WhenAll(Appearance.LoadPreferencesAsync(), PaneWidths.LoadAsync());
         await Preferences.LoadAsync(new() { Mode = (Core.Settings.AppearanceMode)(int)Appearance.Style,
             Palette = Appearance.IsLightStyle ? "sand" : "charcoal", TopNavigation = Appearance.IsTopNavigation });
@@ -315,7 +367,7 @@ public partial class App : Application
         NamingService = new(Path.Combine(profile, "NamingRecovery"));
         Copy = new(CopyService, CopyInput, Outputs, Jobs);
         Conversion = new(FileProcessing, new(inputReader, Features.Workspace.WorkspaceInputPurpose.Conversion,
-            new Infrastructure.Persistence.JsonFileCollectionStore(Path.Combine(collectionsDirectory, "conversion.json"))), Outputs, Jobs);
+            new Infrastructure.Persistence.JsonFileCollectionStore(Path.Combine(collectionsDirectory, "conversion.json"))), Outputs, Jobs, deferCapabilityProbe: true);
         Naming = new(NamingService,
             new(inputReader, Features.Workspace.WorkspaceInputPurpose.Rename, new Infrastructure.Persistence.JsonFileCollectionStore(Path.Combine(collectionsDirectory, "rename.json"))), Outputs, Jobs, new Infrastructure.FileSystem.DirectoryContentReader(), new Infrastructure.Windows.WindowsFileInteraction());
         void SynchronizePathChanges(object? sender, IReadOnlyList<Core.Features.CreateOrRename.PathChange> changes)
@@ -330,7 +382,9 @@ public partial class App : Application
         Naming.PathsChanged += SynchronizePathChanges;
         Copy.PathsChanged += SynchronizePathChanges;
         Space = new(scanner, new Infrastructure.Windows.WindowsSpaceRecycler(() => WindowHandle),
-            new Infrastructure.Windows.WindowsFileInteraction(), Core.BundledLayout.AppDirectory, preferences: () => Preferences.Current);
+            new Infrastructure.Windows.WindowsFileInteraction(), Core.BundledLayout.AppDirectory,
+            preferences: () => Preferences.Current,
+            baselines: new Infrastructure.FileSystem.SpaceBaselineStore(Path.Combine(profile, "SpaceSnapshots")));
         Naming.FilesRemoved += SynchronizeRemovedPaths;
         Space.FilesRemoved += SynchronizeRemovedPaths;
         duplicatesRemoved += SynchronizeRemovedPaths;
@@ -356,7 +410,7 @@ public partial class App : Application
             new Infrastructure.FileSystem.DirectoryContentReader(), preferences: () => Preferences.Current)
             { InputDispatcher = SynchronizationContext.Current };
         await Search.LoadPreferencesAsync();
-        try { await Features.Settings.SettingsOperations.FinishInterruptedImportAsync(); }
+        try { await finishImportTask; }
         catch (Exception e) { ReportFailure(e); }
         if (!Preferences.HasDocument && Search.LoadIndexOnDemand)
             await Preferences.UpdateAsync(s => s with { PrewarmIndex = false });

@@ -67,4 +67,33 @@ public sealed class RadialWheelSettingsTests
         Assert.False(x2.IsKeyboardTrigger);
         Assert.False(x2.TryGetKeyboardChord(out _));
     }
+
+    [Fact]
+    public void HitHubPageArcMapsAnglesToPagesAndKeepsInnerCoreForNextPage()
+    {
+        const double hubR = 50.0;
+        // Single page never hits a page arc
+        Assert.Equal(-1, RadialWheelSettings.HitHubPageArc(35, 0, hubR, 1));
+        // Inner core (< 0.52 * hubR = 26) returns -1 to preserve next-page cycling
+        Assert.Equal(-1, RadialWheelSettings.HitHubPageArc(0, 0, hubR, 4));
+        Assert.Equal(-1, RadialWheelSettings.HitHubPageArc(20, 0, hubR, 4));
+        // Outside hub returns -1
+        Assert.Equal(-1, RadialWheelSettings.HitHubPageArc(52, 0, hubR, 4));
+
+        // 4 pages: [0..90)=0, [90..180)=1, [180..270)=2, [270..360)=3 clockwise from 12 o'clock
+        Assert.Equal(0, RadialWheelSettings.HitHubPageArc(25, -25, hubR, 4)); // ~45 deg
+        Assert.Equal(1, RadialWheelSettings.HitHubPageArc(25, 25, hubR, 4));  // ~135 deg
+        Assert.Equal(2, RadialWheelSettings.HitHubPageArc(-25, 25, hubR, 4)); // ~225 deg
+        Assert.Equal(3, RadialWheelSettings.HitHubPageArc(-25, -25, hubR, 4));// ~315 deg
+
+        // 3 pages: [0..120)=0, [120..240)=1, [240..360)=2
+        Assert.Equal(0, RadialWheelSettings.HitHubPageArc(35, -10, hubR, 3)); // ~74 deg
+        Assert.Equal(1, RadialWheelSettings.HitHubPageArc(0, 38, hubR, 3));   // 180 deg
+        Assert.Equal(2, RadialWheelSettings.HitHubPageArc(-35, -10, hubR, 3));// ~286 deg
+
+        // Shortest flip direction
+        Assert.Equal(1, RadialWheelSettings.ShortestFlipDirection(0, 1, 4));
+        Assert.Equal(-1, RadialWheelSettings.ShortestFlipDirection(0, 3, 4));
+        Assert.Equal(-1, RadialWheelSettings.ShortestFlipDirection(2, 1, 4));
+    }
 }

@@ -23,8 +23,18 @@ public sealed record SearchFile(string FullPath, bool IsFolder, long? Size, Date
 
     internal ReadOnlySpan<char> NameSpan => IsFolder && FullPath.Length == 3 && FullPath[1] == ':' && Path.EndsInDirectorySeparator(FullPath)
         ? FullPath.AsSpan() : Path.GetFileName(FullPath.AsSpan().TrimEnd("\\/"));
+    internal ReadOnlySpan<char> DirectorySpan
+    {
+        get
+        {
+            var trimmed = FullPath.AsSpan().TrimEnd("\\/");
+            var dir = Path.GetDirectoryName(trimmed);
+            return dir.IsEmpty ? FullPath.AsSpan() : dir;
+        }
+    }
     public string Name => NameSpan.ToString();
     public int CompareNameTo(SearchFile other) => NameSpan.CompareTo(other.NameSpan, StringComparison.OrdinalIgnoreCase);
+    public int CompareDirectoryTo(SearchFile other) => DirectorySpan.CompareTo(other.DirectorySpan, StringComparison.OrdinalIgnoreCase);
     public string Directory => Path.GetDirectoryName(FullPath.TrimEnd('\\', '/')) ?? FullPath;
     public string Extension => IsFolder ? string.Empty : Path.GetExtension(NameSpan).TrimStart('.').ToString().ToLowerInvariant();
 }
@@ -52,6 +62,8 @@ public sealed record SearchRequest
     public IReadOnlyList<string> ExcludedDirectories { get; init; } = [];
     // Null is a provider without local text search. Zero is an explicitly unlimited file size.
     public int? ContentLimitMB { get; init; }
+    /// <summary>When true, plain keyword terms match either filename or supported document/file body text.</summary>
+    public bool SearchContent { get; init; }
 }
 
 public sealed record SearchPage(IReadOnlyList<SearchFile> Items, long Total, string Source, int Skipped = 0)
@@ -62,7 +74,11 @@ public sealed record SearchPage(IReadOnlyList<SearchFile> Items, long Total, str
     public bool HasMore(int loaded) => loaded < Total;
 }
 
-public sealed record SearchProgress(int Examined, string Location, string? Message = null);
+public sealed record SearchProgress(int Examined, string Location, string? Message = null)
+{
+    public int? ContentMatchesFound { get; init; }
+    public IReadOnlyList<SearchFile>? ContentPreview { get; init; }
+}
 
 /// <summary>A directory exclusion may be a component at any depth or an absolute subtree.</summary>
 public sealed class SearchDirectoryFilter(IEnumerable<string> rules)

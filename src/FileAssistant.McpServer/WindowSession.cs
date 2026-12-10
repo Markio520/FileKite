@@ -43,21 +43,26 @@ internal sealed class WindowSession : IDisposable
             try
             {
                 var model = await initial(view.Id);
-                lock (gate)
+                // Publish the view under the host lock. An old window's close must not
+                // clear the next view as its replacement is being opened.
+                await window.ShowAsync(model, () =>
                 {
-                    current?.Reply.TrySetResult(ViewEnded("superseded"));
-                    current = view;
-                    if (closed.Task.IsCompleted) closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                }
-                await window.ShowAsync(model, token);
+                    lock (gate)
+                    {
+                        current?.Reply.TrySetResult(ViewEnded("superseded"));
+                        current = view;
+                        if (closed.Task.IsCompleted) closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    }
+                }, token);
             }
             catch
             {
                 view.Reply.TrySetCanceled(token);
                 // The client can disconnect during WebView startup. Keep its view valid for late submissions.
-                lock (gate)
+                // WindowHost reports its close while holding its own lock.
+                if (!window.IsOpen)
                 {
-                    if (!window.IsOpen)
+                    lock (gate)
                     {
                         if (current == view) current = null;
                         closed.TrySetResult();

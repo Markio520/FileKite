@@ -13,6 +13,7 @@
     <Compile Include="../../src/FileAssistant.App/Features/Search/SearchViewModel.Locations.cs" Link="Sources/SearchViewModel.Locations.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/Cleanup/CleanupViewModel.cs" Link="Sources/CleanupViewModel.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/SpaceAnalysis/SpaceAnalysisViewModel.cs" Link="Sources/SpaceAnalysisViewModel.cs" />
+    <Compile Include="../../src/FileAssistant.App/Features/SpaceAnalysis/SpaceAnalysisViewModel.Growth.cs" Link="Sources/SpaceAnalysisViewModel.Growth.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/Search/SearchViewModel.cs" Link="Sources/SearchViewModel.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/Search/SearchViewModel.Filters.cs" Link="Sources/SearchViewModel.Filters.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/Search/SearchViewModel.Preferences.cs" Link="Sources/SearchViewModel.Preferences.cs" />
@@ -20,6 +21,7 @@
     <Compile Include="../../src/FileAssistant.App/Features/Search/ThrottledSearchProgress.cs" Link="Sources/ThrottledSearchProgress.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/Search/SearchFilterOptions.cs" Link="Sources/SearchFilterOptions.cs" />
     <Compile Include="../../src/FileAssistant.App/Controls/SelectionOption.cs" Link="Sources/SelectionOption.cs" />
+    <Compile Include="../../src/FileAssistant.App/Controls/BatchObservableCollection.cs" Link="Sources/BatchObservableCollection.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/FileInput/FileTypeFilterOptions.cs" Link="Sources/FileTypeFilterOptions.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/Workspace/WorkspaceSelectionOptions.cs" Link="Sources/WorkspaceSelectionOptions.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/Search/SearchResultItem.cs" Link="Sources/SearchResultItem.cs" />
@@ -52,8 +54,10 @@
     <Compile Include="../../src/FileAssistant.App/Features/CreateOrRename/NamingViewModel.RenameTabs.cs" Link="Sources/NamingViewModel.RenameTabs.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/CreateOrRename/NamingViewModel.Outline.cs" Link="Sources/NamingViewModel.Outline.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/CreateOrRename/OutlineTemplateStore.cs" Link="Sources/OutlineTemplateStore.cs" />
+    <Compile Include="../../src/FileAssistant.Infrastructure/Persistence/AtomicFile.cs" Link="Sources/AtomicFile.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/CreateOrRename/DirectoryDraft.cs" Link="Sources/DirectoryDraft.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/Tasks/ProcessingJobsViewModel.cs" Link="Sources/ProcessingJobsViewModel.cs" />
+    <Compile Include="../../src/FileAssistant.App/Features/Preview/PngImageSizing.cs" Link="Sources/PngImageSizing.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../../src/FileAssistant.App/App.xaml;../../src/FileAssistant.App/Features/Workspace/WorkspacePage.xaml;../../src/FileAssistant.App/Features/SpaceAnalysis/SpaceAnalysisView.xaml;../../src/FileAssistant.App/Features/Duplicates/DuplicateView.xaml;../../src/FileAssistant.App/Features/CreateOrRename/NamingOptionsView.xaml;../../src/FileAssistant.App/Features/CreateOrRename/NamingCreationPreviewView.xaml;../../src/FileAssistant.App/Features/CreateOrRename/NamingDirectoryTreeView.xaml;../../src/FileAssistant.App/Features/Convert/ConversionOptionsView.xaml;../../src/FileAssistant.App/Features/FileInput/FileInputView.xaml;../../src/FileAssistant.App/Features/Outputs/OutputsView.xaml"

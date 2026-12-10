@@ -50,4 +50,24 @@ public class NamingRulesTests
         var plan = NamingPlanner.Create(new(NamingMode.Create, [], new("客户"), Destination: @"C:\out", Subdirectories: "素材\n../outside"), _ => false, null);
         Assert.Equal(0, plan.ReadyCount); Assert.Equal(1, plan.InvalidCount);
     }
+
+    [Fact]
+    public void Indexed_mapper_keeps_order_for_parent_moves_swaps_and_rollback()
+    {
+        var changes = Enumerable.Range(0, 32).Select(i => new PathChange($@"C:\other\before-{i}", $@"C:\other\after-{i}", false)).ToList();
+        changes.AddRange([
+            new(@"C:\root\item.txt", @"C:\root\staged.txt", false),
+            new(@"C:\root\other.txt", @"C:\root\item.txt", false),
+            new(@"C:\root\staged.txt", @"C:\root\other.txt", false),
+            new(@"C:\root", @"C:\root-temp", true),
+            new(@"C:\root-temp", @"C:\root", true),
+            new(@"C:\root\item.txt", @"C:\root\back.txt", false),
+            new(@"C:\root", @"C:\moved", true)
+        ]);
+        var map = NamingRulesEngine.CreatePathMapper(changes);
+        Assert.Equal(@"C:\moved\other.txt", map(@"c:\ROOT\item.txt"));
+        Assert.Equal(@"C:\moved\back.txt", map(@"C:\root\other.txt"));
+        Assert.Equal(@"C:\moved\child\note.txt", map(@"C:\root\child\note.txt"));
+        Assert.Equal(@"C:\root-sibling\note.txt", map(@"C:\root-sibling\note.txt"));
+    }
 }

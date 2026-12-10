@@ -126,6 +126,7 @@ public sealed partial class WorkspacePage
 
     public async Task OpenSettingsAsync(bool selectEngines = false, string? initialPage = null)
     {
+        if (settingsDialog is null) await App.RetireTrayBeforeSettingsAsync();
         if (settingsDialog is not null)
         {
             if (initialPage is not null || selectEngines) settingsDialog.SelectCategory(initialPage ?? "engines");
@@ -135,7 +136,11 @@ public sealed partial class WorkspacePage
         TaskCenterDialog.HideActive();
         settingsDialog = new SettingsDialog(this, selectEngines, initialPage);
         try { await settingsDialog.ShowAsync(); }
-        finally { settingsDialog = null; }
+        finally
+        {
+            settingsDialog = null;
+            App.RetireTrayAfterSettings();
+        }
     }
 
     private async void Input_FilesForCopyRequested(object? sender, FileInputTransferEventArgs e)

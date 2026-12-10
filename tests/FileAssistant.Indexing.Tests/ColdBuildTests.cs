@@ -119,6 +119,72 @@ public sealed class ColdBuildTests : IDisposable
         Assert.False(scanner.PermissionDeclined);
     }
 
+    [Fact]
+    public async Task CorruptSqliteDatabaseIsAutomaticallyQuarantinedAndRebuiltWithoutStartupCrash()
+    {
+        Directory.CreateDirectory(Root);
+        var marker = Path.Join(Root, "恢复自愈验证.txt");
+        File.WriteAllText(marker, "self-heal");
+
+        var catalog = new IndexCatalog(Cache);
+        var store = catalog.ForRoot(Root);
+        Directory.CreateDirectory(Cache);
+        File.WriteAllBytes(store.DatabasePath, "NOT-A-VALID-SQLITE-3-FILE-HEADER-CRASH-SIM"u8.ToArray());
+        File.WriteAllBytes(store.DatabasePath + "-wal", [1, 2, 3, 4, 5]);
+        File.WriteAllBytes(store.DatabasePath + "-shm", [6, 7, 8, 9, 0]);
+
+        await using var engine = new SharedIndexEngine(Cache, "", () => [Root], new NoJournal(), TimeSpan.FromHours(1));
+        Assert.False(engine.HasSavedVolumeIndex());
+        _ = engine.GetStatus();
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await engine.EnsureReadyAsync(null, stop.Token);
+        Assert.True(engine.HasSavedVolumeIndex());
+
+        var found = await engine.SearchAsync(new SearchRequest { Text = "恢复自愈验证" }, [], null, stop.Token);
+        Assert.Equal(marker, Assert.Single(found.Items).FullPath);
+    }
+
+    [Fact]
+    public async Task ConcurrentQueryCancellationRacesNeverFaultSqliteInterruptScope()
+    {
+        Directory.CreateDirectory(Root);
+        for (int i = 0; i < 600; i++)
+            File.WriteAllText(Path.Join(Root, $"race-item-{i:D4}.txt"), "x");
+
+        var catalog = new IndexCatalog(Cache);
+        var store = catalog.ForRoot(Root);
+        using (var build = store.BeginColdBuild(default, () => { })!)
+        {
+            var meta = new SpaceScanner(Cache).ScanToIndex(Root, null, default, new HashSet<string>(), build.Observe, build.SetDirectoryTotals);
+            build.Finish(meta, null, Cache);
+        }
+
+        var tasks = Enumerable.Range(0, 8).Select(async worker =>
+        {
+            for (int iter = 0; iter < 25; iter++)
+            {
+                using var cts = new CancellationTokenSource();
+                var cancelTask = Task.Run(async () =>
+                {
+                    await Task.Yield();
+                    cts.Cancel();
+                });
+                try
+                {
+                    _ = IndexedFileSearch.Query([store], new SearchRequest { Text = "race-item-" }, cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Expected clean cancellation
+                }
+                await cancelTask;
+            }
+        });
+
+        await Task.WhenAll(tasks);
+    }
+
     private sealed class NoJournal : IVolumeJournal
     {
         public JournalHead? Head(string root) => null;

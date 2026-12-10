@@ -1,6 +1,6 @@
 using System.Text;
 using System.IO.Compression;
-using System.Xml.Linq;
+using System.Xml;
 using FileAssistant.Core.Engines;
 
 namespace FileAssistant.Infrastructure.Engines.Documents;
@@ -11,22 +11,40 @@ internal sealed class LibreOfficeEngine(string executable)
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is ".csv" or ".tsv") return ["Sheet1"];
-        if (extension is ".xlsx" or ".ods") return ReadSheets(path, extension);
+        if (extension is ".xlsx" or ".ods") return ReadSheets(path, extension, token);
         using var temporary = new TemporaryDirectory();
         var converted = Path.Combine(temporary.Path, "sheets.ods");
         await ConvertAsync(path, converted, request with { Target = ConversionTarget.Ods }, null, token);
-        return ReadSheets(converted, ".ods");
+        return ReadSheets(converted, ".ods", token);
     }
 
-    private static IReadOnlyList<string> ReadSheets(string path, string extension)
+    private static IReadOnlyList<string> ReadSheets(string path, string extension, CancellationToken token)
     {
+        bool xlsx = extension == ".xlsx";
         using var zip = ZipFile.OpenRead(path);
-        using var stream = (zip.GetEntry(extension == ".xlsx" ? "xl/workbook.xml" : "content.xml")
+        using var stream = (zip.GetEntry(xlsx ? "xl/workbook.xml" : "content.xml")
             ?? throw new FileProcessingException("无法读取工作表目录。文件可能损坏。")).Open();
-        var document = XDocument.Load(stream);
-        XNamespace ns = extension == ".xlsx" ? "http://schemas.openxmlformats.org/spreadsheetml/2006/main" : "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
-        return document.Descendants(ns + (extension == ".xlsx" ? "sheet" : "table"))
-            .Select(sheet => (string?)sheet.Attribute(extension == ".xlsx" ? "name" : ns + "name") ?? "未命名").ToArray();
+        const string spreadsheetNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        const string officeNs = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+        const string tableNs = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+        using var xml = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+        string parentName = xlsx ? "sheets" : "spreadsheet";
+        string parentNs = xlsx ? spreadsheetNs : officeNs;
+        string sheetName = xlsx ? "sheet" : "table";
+        string sheetNs = xlsx ? spreadsheetNs : tableNs;
+        var sheets = new List<string>();
+        int parentDepth = -1;
+        while (xml.Read())
+        {
+            token.ThrowIfCancellationRequested();
+            if (parentDepth >= 0 && xml.Depth <= parentDepth) parentDepth = -1;
+            if (xml.NodeType != XmlNodeType.Element) continue;
+            if (parentDepth < 0 && xml.LocalName == parentName && xml.NamespaceURI == parentNs && !xml.IsEmptyElement)
+                parentDepth = xml.Depth;
+            else if (parentDepth >= 0 && xml.Depth == parentDepth + 1 && xml.LocalName == sheetName && xml.NamespaceURI == sheetNs)
+                sheets.Add(xml.GetAttribute("name", xlsx ? "" : tableNs) ?? "未命名");
+        }
+        return sheets;
     }
 
     internal async Task ConvertAsync(string path, string output, ConversionRequest request, int? sheet, CancellationToken token)
@@ -77,7 +95,7 @@ internal sealed class LibreOfficeEngine(string executable)
                 {
                     ["PATH"] = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(executable)!, "..", "System64")) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"),
                     ["SAL_DISABLE_OPENCL"] = "1"
-                });
+                }, captureOutput: false);
             var generated = target is ConversionTarget.Csv or ConversionTarget.Tsv
                 ? Directory.GetFiles(outputDirectory, "*.csv").SingleOrDefault() ?? ""
                 : Path.Combine(outputDirectory, "document" + ConversionCapabilities.Extension(target));

@@ -19,6 +19,42 @@ public sealed class WaveOneRulesTests
         Assert.Equal(selection, AppPreferences.Parse(saved).ExplorerItems);
     }
 
+    [Theory]
+    [InlineData("\"Stage, PasteFile, Unlock\"", ExplorerMenuItems.Stage | ExplorerMenuItems.Unlock)]
+    [InlineData("\"PasteFile\"", ExplorerMenuItems.None)]
+    [InlineData("768", ExplorerMenuItems.Unlock)]
+    [InlineData("1023", ExplorerMenuItems.All)]
+    public void OldSettingsDropRetiredShortcutsAndKeepTheRemainingMenuAndWheelActions(string menuItems, ExplorerMenuItems expected)
+    {
+        var old = AppPreferences.Parse($$"""
+            {
+                "ExplorerMenu": true, "ExplorerItems": {{menuItems}},
+                "ClipboardPasteToFile": true, "ClipboardPasteSilent": true,
+                "DialogQuickSwitch": true, "DialogQuickSwitchHotkey": "Ctrl+G",
+                "Wheel": { "ActivePage": 1, "Pages": [
+                    { "Slots": [{ "Id": "fk-stage" }] },
+                    { "Slots": [{ "Id": "fk-pastefile", "Label": "Paste as file" }, { "Id": "fk-rename" }, { "Id": "sys-clip" }] }
+                ] }
+            }
+            """);
+
+        Assert.True(old.ExplorerMenu);
+        Assert.Equal(expected, old.ExplorerItems);
+        Assert.Equal(1, old.Wheel.ActivePage);
+        Assert.Equal("fk-stage", old.Wheel.Pages[0].Slots[0]?.Id);
+        Assert.Null(old.Wheel.Pages[1].Slots[0]);
+        Assert.Equal("fk-rename", old.Wheel.Pages[1].Slots[1]?.Id);
+        Assert.Equal("sys-clip", old.Wheel.Pages[1].Slots[2]?.Id);
+        Assert.DoesNotContain(WheelCatalog.BuiltIns, action => action.Id == "fk-pastefile");
+        var saved = System.Text.Json.JsonSerializer.Serialize(old, AppPreferences.JsonOptions);
+        Assert.DoesNotContain("ClipboardPaste", saved);
+        Assert.DoesNotContain("DialogQuickSwitch", saved);
+        Assert.DoesNotContain("PasteFile", saved);
+        Assert.DoesNotContain("fk-pastefile", saved);
+        Assert.Equal(expected, AppPreferences.Parse(saved).ExplorerItems);
+        Assert.Null(ExplorerActivation.Parse(["--filekite", "pastefile", @"D:\Inbox"]));
+    }
+
     [Fact]
     public void LegacyDefaultHotkeysMigrateTogetherButCustomAssignmentsSurvive()
     {

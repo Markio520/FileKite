@@ -97,19 +97,22 @@ public sealed partial class NamingService(string recoveryDirectory) : INamingSer
     }
     private NamingReport Execute(NamingPlan plan, IProgress<ProcessingProgress>? progress, CancellationToken token)
     {
-        progress = new NamingProgress(progress);
+        var reporting = progress is null ? null : new NamingProgress(progress);
         if (plan.InvalidCount > 0) throw new IOException("计划仍有需调整项，请先处理冲突或选择跳过。");
         var journal = new NamingJournal { Title = plan.Request.Mode == NamingMode.Rename ? "批量改名" : "批量创建" };
         var changes = new List<PathChange>(); var results = plan.Items.ToDictionary(x => x.Id,
             x => new NamingItemResult(x, x.CanRun ? NamingOutcome.Cancelled : NamingOutcome.Skipped, x.CanRun ? "尚未执行。" : x.Message ?? "已跳过。"));
-        store.Save(journal);
-        if (plan.Request.Mode == NamingMode.Create) ExecuteCreate(plan, journal, results, changes, progress, token);
-        else ExecuteRename(plan, journal, results, changes, progress, token);
+        using (var session = store.OpenSession(journal))
+        {
+            if (plan.Request.Mode == NamingMode.Create) ExecuteCreate(plan, journal, session, results, changes, reporting, token);
+            else ExecuteRename(plan, journal, session, results, changes, reporting, token);
+        }
         var outputs = new List<ProducedFile>();
+        var map = plan.Request.Mode == NamingMode.Rename ? NamingRulesEngine.CreatePathMapper(changes) : null;
         foreach (var item in plan.Items)
         {
             var result = results[item.Id];
-            var actual = item.Source is null ? item.Target : NamingRulesEngine.MapPath(item.Source.Path, changes);
+            var actual = item.Source is null ? item.Target : map?.Invoke(item.Source.Path) ?? item.Source.Path;
             results[item.Id] = result with { ActualPath = actual };
             if (result.Outcome == NamingOutcome.Success && item.Source is null)
             {
@@ -119,16 +122,17 @@ public sealed partial class NamingService(string recoveryDirectory) : INamingSer
         }
         return new(plan, plan.Items.Select(x => results[x.Id]).ToArray(), changes.ToArray(), outputs, token.IsCancellationRequested, journal.Id);
     }
-    private void ExecuteRename(NamingPlan plan, NamingJournal journal, Dictionary<Guid, NamingItemResult> results,
-        List<PathChange> changes, IProgress<ProcessingProgress>? progress, CancellationToken token)
+    private void ExecuteRename(NamingPlan plan, NamingJournal journal, NamingJournalStore.Session session, Dictionary<Guid, NamingItemResult> results,
+        List<PathChange> changes, NamingProgress? progress, CancellationToken token)
     {
         var groups = plan.Items.Where(x => x.CanRun).GroupBy(x => Path.GetDirectoryName(x.Source!.Path)!, StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(x => x.Key.Length).ToArray();
         var completed = 0;
+        int ready = plan.ReadyCount;
         foreach (var group in groups)
         {
             if (token.IsCancellationRequested) break;
-            var items = group.ToArray(); var start = journal.Steps.Count;
+            var items = group.ToArray(); var start = journal.Steps.Count; var executedEnd = start;
             try
             {
                 foreach (var item in items)
@@ -136,32 +140,59 @@ public sealed partial class NamingService(string recoveryDirectory) : INamingSer
                     var expected = item.Source!;
                     if (!NamingFileSystem.Matches(expected.Path, expected.Stamp!, !item.IsDirectory)) throw new IOException("源文件在预览后已变化，请重新检查：" + expected.Path);
                 }
-                var staged = new Dictionary<Guid, string>();
-                foreach (var item in items)
+                var staged = new string[items.Length];
+                var stageSteps = new NamingStep[items.Length];
+                for (var i = 0; i < items.Length; i++)
                 {
-                    token.ThrowIfCancellationRequested();
-                    var temporary = Path.Combine(group.Key, ".fa-rename-" + Guid.NewGuid().ToString("N"));
-                    store.Move(journal, item.Source!.Path, temporary, item.IsDirectory, item.Source.Stamp!, changes); staged.Add(item.Id, temporary);
-                    progress?.Report(new(completed, plan.ReadyCount, $"正在准备目录内改名 {staged.Count}/{items.Length}"));
+                    staged[i] = Path.Combine(group.Key, ".fa-rename-" + Guid.NewGuid().ToString("N"));
+                    stageSteps[i] = new(items[i].Source!.Path, staged[i], items[i].IsDirectory, items[i].Source!.Stamp!);
                 }
-                var committed = 0;
-                foreach (var item in items)
+                session.AppendBatch(stageSteps, flushToDisk: true);
+                for (var i = 0; i < items.Length; i++)
                 {
                     token.ThrowIfCancellationRequested();
-                    store.Move(journal, staged[item.Id], item.Target, item.IsDirectory, item.Source!.Stamp!, changes);
-                    progress?.Report(new(completed + ++committed, plan.ReadyCount, $"正在改名 {completed + committed}/{plan.ReadyCount}"));
+                    var item = items[i];
+                    NamingFileSystem.Move(item.Source!.Path, staged[i], item.Source.Stamp!);
+                    changes.Add(new(item.Source.Path, staged[i], item.IsDirectory));
+                    executedEnd++;
+                    if (progress?.ShouldReport(completed, ready) == true)
+                        progress.Report(new(completed, ready, $"正在准备目录内改名 {i + 1}/{items.Length}"));
+                }
+                var commitSteps = new NamingStep[items.Length];
+                for (var i = 0; i < items.Length; i++)
+                    commitSteps[i] = new(staged[i], items[i].Target, items[i].IsDirectory, items[i].Source!.Stamp!);
+                session.AppendBatch(commitSteps, flushToDisk: true);
+                var committed = 0;
+                for (var i = 0; i < items.Length; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var item = items[i];
+                    NamingFileSystem.Move(staged[i], item.Target, item.Source!.Stamp!);
+                    changes.Add(new(staged[i], item.Target, item.IsDirectory));
+                    executedEnd++;
+                    committed++;
+                    if (progress?.ShouldReport(completed + committed, ready) == true)
+                        progress.Report(new(completed + committed, ready, $"正在改名 {completed + committed}/{ready}"));
                 }
                 foreach (var item in items) results[item.Id] = new(item, NamingOutcome.Success, "改名完成。");
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException or ArgumentException)
             {
+                if (journal.Steps.Count > executedEnd)
+                {
+                    journal.Steps.RemoveRange(executedEnd, journal.Steps.Count - executedEnd);
+                    journal.Remaining = journal.Steps.Count;
+                }
                 var message = error is OperationCanceledException ? "已取消，此目录内改名已回退。" : CopyFileSystem.Friendly(error);
                 var restored = Rollback(journal, start, changes, out var restoreError);
+                session.SyncFull();
                 if (!restored) message += "；回退未完成，请使用恢复记录：" + restoreError;
                 foreach (var item in items) results[item.Id] = new(item, token.IsCancellationRequested ? NamingOutcome.Cancelled : NamingOutcome.Failed, message);
                 if (!restored) break;
             }
-            completed += items.Length; progress?.Report(new(completed, plan.ReadyCount, $"已处理 {completed}/{plan.ReadyCount} 项"));
+            completed += items.Length;
+            if (progress?.ShouldReport(completed, ready) == true)
+                progress.Report(new(completed, ready, $"已处理 {completed}/{ready} 项"));
         }
     }
     private bool Rollback(NamingJournal journal, int start, List<PathChange> changes, out string? error)
@@ -230,11 +261,12 @@ public sealed partial class NamingService(string recoveryDirectory) : INamingSer
     public Task<NamingPlan> RetryAsync(NamingReport report, CancellationToken token) => Task.Run(() =>
     {
         if (report.RecoveryId is { } id && store.Read(id).Error is not null) throw new IOException("上次回退未完成，请先处理恢复记录。");
+        var map = NamingRulesEngine.CreatePathMapper(report.Changes);
         var items = report.Items.Where(x => x.Retryable).Select(x =>
         {
             token.ThrowIfCancellationRequested(); var item = x.Item;
             if (item.Source is null) return item;
-            var current = NamingRulesEngine.MapPath(item.Source.Path, report.Changes);
+            var current = map(item.Source.Path);
             return item with { Source = NamingFileSystem.Read(current, false, token), Target = Path.Combine(Path.GetDirectoryName(current)!, Path.GetFileName(item.Target)), FinalTarget = null };
         }).ToArray();
         if (report.Plan.Request.Mode == NamingMode.Rename)

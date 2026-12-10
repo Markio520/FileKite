@@ -68,7 +68,7 @@ public sealed partial class TrayMenuWindow : Window
         PositionAt(anchor);
         AppWindow.Show();
         Activate();
-        SetForegroundWindow(Hwnd);
+        NativeWindowChrome.SetForeground(Hwnd);
         _ = RefreshIndexAsync();
     }
 
@@ -77,7 +77,12 @@ public sealed partial class TrayMenuWindow : Window
         if (!shown) return;
         StopWatching();
         AppWindow.Hide();
-        _ = RetireAfterIdleAsync();
+        RetireWhenIdle();
+    }
+
+    internal void RetireWhenIdle()
+    {
+        if (!shown && !released) _ = RetireAfterIdleAsync();
     }
 
     private async Task RetireAfterIdleAsync()
@@ -88,7 +93,9 @@ public sealed partial class TrayMenuWindow : Window
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(3), cts.Token);
-            if (!shown && !released) Release();
+            // Closing the hidden tray during an active settings input session
+            // can fail inside WinUI's native window teardown.
+            if (!shown && !released && !SettingsDialog.IsOpen) Release();
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         finally { if (retireCts == cts) retireCts = null; }
@@ -103,6 +110,14 @@ public sealed partial class TrayMenuWindow : Window
         Content = null;
         Close();
         Released?.Invoke();
+    }
+
+    internal void HideForShutdown()
+    {
+        retireCts?.Cancel();
+        if (!shown) return;
+        StopWatching();
+        AppWindow.Hide();
     }
 
     private void StopWatching()

@@ -9,10 +9,10 @@
             </DoubleAnimation>
         </Storyboard>
     </UserControl.Resources>
-    <StackPanel Spacing="7">
-        <StackPanel x:Name="Rows" Spacing="4" />
+    <StackPanel Spacing="10">
+        <StackPanel x:Name="Rows" Spacing="8" />
         <Border x:Name="FeedbackPanel" Visibility="Collapsed" Background="{ThemeResource WorkspaceCardBrush}"
-                BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,11" UseLayoutRounding="True">
+                BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="16,12" UseLayoutRounding="True">
             <StackPanel Spacing="8">
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
@@ -41,7 +41,7 @@
                             </Grid>
                         </Border>
                     </Grid>
-                    <Button x:Name="CancelDownload" Grid.Column="1" FontSize="12" MinHeight="28" Padding="10,3" Click="Cancel_Click" />
+                    <Button x:Name="CancelDownload" Grid.Column="1" Style="{StaticResource WorkspaceToolbarButtonStyle}" FontSize="12" MinHeight="28" Padding="10,3" Click="Cancel_Click" />
                 </Grid>
             </StackPanel>
         </Border>

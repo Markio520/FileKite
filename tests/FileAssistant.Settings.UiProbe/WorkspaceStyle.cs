@@ -16,7 +16,7 @@ internal sealed partial class Probe
         var chip = Elements(bar).OfType<Button>().Single(b => Equals(b.Content, "转格式"));
         var chipRoot = Elements(chip).OfType<Border>().Single(b => b.Name == "ChipRoot");
         var chipText = Elements(chip).OfType<ContentPresenter>().Single(c => c.Name == "ChipContent");
-        var summary = ((StackPanel)bar.Content).Children.OfType<TextBlock>().First();
+        var summary = Elements(bar).OfType<TextBlock>().Single(text => text.Name == "IslandSummaryText");
         var opening = workspace.OpenSettingsAsync(initialPage: "appearance");
         var dialog = await Opened(workspace, opening);
         var surfaces = new HashSet<Color>();

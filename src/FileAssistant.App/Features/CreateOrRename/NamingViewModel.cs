@@ -20,7 +20,7 @@ public partial class NamingViewModel : ObservableObject
     private readonly ProcessingJobsViewModel jobs;
     private CancellationTokenSource? cancellation;
     private int revision, outputTask;
-    private string inputIdentity = "";
+    private int inputIdentity;
     private bool applyingDefaultConflict, customConflict, hadRenameInputs;
     private AppSettings? savedDefaults;
     public void ApplyDefaults(AppSettings? previous, AppSettings current)
@@ -62,7 +62,7 @@ public partial class NamingViewModel : ObservableObject
             if (e.PropertyName == nameof(WorkspaceViewModel.InputFeedback) && IsRename) Feedback = input.InputFeedback;
             if (e.PropertyName is nameof(WorkspaceViewModel.EffectiveEntries) or nameof(WorkspaceViewModel.CollectionRevision))
             {
-                var next = input.CollectionRevision + ":" + string.Join('\0', input.EffectiveEntries.Select(x => x.FullPath));
+                var next = input.EffectiveInputRevision;
                 if (next != inputIdentity) { inputIdentity = next; PruneCustomNames(); if (IsRename) Invalidate(); }
             }
             if (e.PropertyName is nameof(WorkspaceViewModel.IsLoading) or nameof(WorkspaceViewModel.LoadingMessage) or nameof(WorkspaceViewModel.VisibleSelectedCount)) Notify();

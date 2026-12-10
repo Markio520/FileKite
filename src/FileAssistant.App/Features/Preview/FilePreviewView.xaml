@@ -14,7 +14,7 @@
             <FontIcon x:Name="FallbackIcon" Glyph="&#xE8A5;" FontSize="40" Foreground="{ThemeResource WorkspaceSecondaryBrush}" Opacity="0.7" />
             <Image x:Name="PreviewImage" Stretch="Uniform" MaxHeight="198" AutomationProperties.Name="文件内容预览" />
             <ScrollViewer x:Name="TextViewport" Visibility="Collapsed" MaxHeight="198" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <TextBlock x:Name="TextPreview" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="12" FontFamily="Consolas" />
+                <RichTextBlock x:Name="TextPreview" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="12" FontFamily="Consolas" />
             </ScrollViewer>
             <Grid x:Name="PreviewSkeleton" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="6" Padding="6">
                 <StackPanel Spacing="8" VerticalAlignment="Center">

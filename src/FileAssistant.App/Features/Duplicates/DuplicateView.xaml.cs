@@ -34,7 +34,9 @@ public sealed partial class DuplicateView : UserControl
 
     private CancellationTokenSource? operation, pairLifetime, heroLifetime;
     private CancellationTokenSource visuals = new();
-    private readonly Dictionary<string, DuplicateArtwork> thumbnails = new(StringComparer.Ordinal);
+    private const int ThumbnailCacheCapacity = 128;
+    private readonly Dictionary<string, (DuplicateArtwork Art, LinkedListNode<string> Node)> thumbnails = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> thumbnailLru = new();
     private Task running = Task.CompletedTask;
     private readonly DuplicateScanner scanner = new(exactCachePath: Path.Combine(App.ProfileDirectory, "duplicate-hashes.v1.bin"));
     private IReadOnlyList<DuplicateGroup> groups = [];
@@ -202,6 +204,7 @@ public sealed partial class DuplicateView : UserControl
         visuals.Dispose();
         visuals = new();
         thumbnails.Clear();
+        thumbnailLru.Clear();
         pairLifetime?.Cancel();
         heroLifetime?.Cancel();
         HeroImage.Source = null;
@@ -518,30 +521,25 @@ public sealed partial class DuplicateView : UserControl
         ApplyLeftPaneGeometry();
     }
 
+    private bool? lastLeftPaneOpen;
+
     private void ApplyLeftPaneGeometry()
     {
         if (LeftPane is null) return;
-        if (!leftPaneOpen)
-        {
-            LeftPane.Visibility = Visibility.Collapsed;
-            LeftCollapsed.Visibility = Visibility.Visible;
-            LeftResize.Visibility = Visibility.Collapsed;
-            LeftColumn.Width = new GridLength(42);
-            LeftGapColumn.Width = new GridLength(0);
-            Grid.SetColumn(CenterSurface, 2);
-            Grid.SetColumnSpan(CenterSurface, 1);
-            CenterSurface.Margin = new Thickness(0);
-            return;
-        }
         var width = Math.Clamp(preferredLeftWidth ?? DefaultLeftWidth, MinLeftWidth, MaxLeftWidth);
-        LeftPane.Visibility = Visibility.Visible;
-        LeftCollapsed.Visibility = Visibility.Collapsed;
-        LeftResize.Visibility = Visibility.Visible;
-        LeftGapColumn.Width = new GridLength(ResizeHandle.HitTargetThickness);
-        LeftColumn.Width = new GridLength(Math.Max(0, width - ResizeHandle.HitTargetOverlap));
-        Grid.SetColumn(CenterSurface, 1);
-        Grid.SetColumnSpan(CenterSurface, 2);
-        CenterSurface.Margin = new Thickness(ResizeHandle.HitTargetOverlap, 0, 0, 0);
+        WorkspaceMotion.UpdateLeftSidePane(
+            this,
+            ActualWidth,
+            LeftColumn,
+            LeftGapColumn,
+            LeftPane,
+            LeftCollapsed,
+            LeftResize,
+            CenterSurface,
+            leftPaneOpen,
+            ref lastLeftPaneOpen,
+            width,
+            collapsedWidth: 42);
     }
 
     private void CompareClicked(object sender, RoutedEventArgs e) => ToggleCompare();

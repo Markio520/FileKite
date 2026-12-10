@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using FileAssistant.Core.Features.Organize;
 
@@ -22,6 +23,13 @@ internal static class CopyFileSystem
     public static FileStamp Stamp(string path, bool hash, CancellationToken token)
     {
         CheckPath(path);
+        return StampTrustedParent(path, hash, token);
+    }
+    public static FileStamp StampTrustedParent(string path, bool hash, CancellationToken token)
+    {
+        var attributes = Attributes(path) ?? throw new FileNotFoundException("源文件已不存在。", path);
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("首版不跟随目录链接或重解析点，请选择原始磁盘路径。");
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         var stamp = WindowsCopyFile.Stamp(stream);
         return hash ? stamp with { Hash = Hash(stream, token) } : stamp;
@@ -30,11 +38,22 @@ internal static class CopyFileSystem
     {
         stream.Position = 0;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var buffer = new byte[128 * 1024];
-        int read;
-        while ((read = stream.Read(buffer)) != 0) { token.ThrowIfCancellationRequested(); hash.AppendData(buffer, 0, read); }
-        token.ThrowIfCancellationRequested();
-        return Convert.ToHexString(hash.GetHashAndReset());
+        var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
+        try
+        {
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) != 0)
+            {
+                token.ThrowIfCancellationRequested();
+                hash.AppendData(buffer, 0, read);
+            }
+            token.ThrowIfCancellationRequested();
+            return Convert.ToHexString(hash.GetHashAndReset());
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
     public static CopyTarget? Target(string path, bool hash, CancellationToken token)
     {

@@ -97,9 +97,17 @@
             </Grid>
         </Grid>
         <Grid Grid.Row="2" Margin="16,12">
-            <ScrollViewer x:Name="ProcessScroller" VerticalScrollBarVisibility="Auto" Visibility="Collapsed"><ItemsControl x:Name="ProcessList">
-                <ItemsControl.ItemTemplate><DataTemplate x:DataType="local:LocksmithRow">
-                    <Border Padding="12,9" Margin="0,0,0,8" CornerRadius="9" Background="{StaticResource LockSurfaceSubtle}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+            <ListView x:Name="ProcessList" Visibility="Collapsed" SelectionMode="None" IsItemClickEnabled="False" Padding="0">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="Padding" Value="0"/>
+                        <Setter Property="Margin" Value="0,0,0,8"/>
+                        <Setter Property="MinHeight" Value="0"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate><DataTemplate x:DataType="local:LocksmithRow">
+                    <Border Padding="12,9" CornerRadius="9" Background="{StaticResource LockSurfaceSubtle}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
                         <Grid ColumnSpacing="9">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <Border Width="32" Height="32" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource WorkspaceBorderBrush}" Background="{ThemeResource WorkspaceCardBrush}">
@@ -119,8 +127,8 @@
                             </StackPanel>
                         </Grid>
                     </Border>
-                </DataTemplate></ItemsControl.ItemTemplate>
-            </ItemsControl></ScrollViewer>
+                </DataTemplate></ListView.ItemTemplate>
+            </ListView>
             <StackPanel x:Name="EmptyState" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="385" Spacing="8">
                 <Grid Width="84" Height="84" HorizontalAlignment="Center" Margin="0,0,0,2">
                     <Ellipse x:Name="PulseRing1" Width="66" Height="66" StrokeThickness="1.5" Opacity="0" Visibility="Collapsed">

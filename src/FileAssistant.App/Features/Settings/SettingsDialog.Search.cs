@@ -29,12 +29,13 @@ public sealed partial class SettingsDialog
         {
             var summary = new StackPanel { Spacing = 3 };
             indexTitle = Label(T("正在读取索引状态…", "Reading index status…"), "SettingHeading");
+            indexTitle.FontSize = 14.5;
             indexPillDot = new Border { Width = 6, Height = 6, CornerRadius = new(3), Style = LocalStyle("SettingStatusDotMuted"), VerticalAlignment = VerticalAlignment.Center };
             indexPillText = Label(T("检查中", "Checking"), "SettingCaption");
             indexPillText.FontSize = 11;
             indexPill = new Border
             {
-                Style = LocalStyle("SettingInset"), BorderThickness = new(1), CornerRadius = new(10),
+                Style = LocalStyle("SettingInset"), BorderThickness = new(1), CornerRadius = new(11),
                 Padding = new(8, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center,
                 Child = Horizontal(5, indexPillDot, indexPillText)
             };
@@ -43,52 +44,62 @@ public sealed partial class SettingsDialog
             summary.Children.Add(indexDescription);
             indexSync = ActionButton(T("同步", "Sync"), () => RunIndexAction(false), canExecute: CanRunIndexAction);
             indexRebuild = ActionButton(T("重建索引", "Rebuild index"), () => RunIndexAction(true), canExecute: CanRunIndexAction);
-            cards.Children.Add(Card(Pair(Leading(Icon("\uEDA2"), summary), Flow(6, indexSync, indexRebuild), 410), 60));
-            var fastTitle = T("极速建库（NTFS 极速读取）", "Build index using NTFS fast read");
-            indexFast = ActionButton(T("极速建库", "Build fast"), RunFastBuild, canExecute: () => hasSelectedVolume && !indexActionPending);
-            Row(cards, fastTitle, indexFast, T("授权后只读本地 NTFS 卷。取消授权或使用其他文件系统时，通过目录扫描建库。",
-                "Allow read-only access to local NTFS volumes. Other file systems and declined requests use a folder scan."));
-            volumeHost = Flow(5);
-            var volumeRow = Card(Pair(Label(T("纳入实时索引的本地卷", "Local volumes included in the index")), volumeHost, 450, stackAt: 3));
-            cards.Children.Add(volumeRow);
+
+            volumeHost = Flow(6);
+            cards.Children.Add(BentoGroup(g =>
+            {
+                g.AddCustom(
+                    Pair(Leading(TintedIconBadge("\uEDA2", "WorkspaceSuccessBrush", 36, 16), summary), Flow(6, indexSync, indexRebuild), 410),
+                    minHeight: 68, padding: new(16, 13, 16, 13));
+                g.AddCustom(
+                    Pair(Label(T("纳入实时索引的本地卷", "Local volumes included in the index")), volumeHost, 440, stackAt: 3),
+                    minHeight: 50, padding: new(16, 11, 16, 12), dividerLeft: 16);
+                var fastTitle = T("极速建库（NTFS 极速读取）", "Build index using NTFS fast read");
+                indexFast = ActionButton(T("极速建库", "Build fast"), RunFastBuild, canExecute: () => hasSelectedVolume && !indexActionPending);
+                g.Row(fastTitle, indexFast, T("授权后只读本地 NTFS 卷。取消授权或使用其他文件系统时，通过目录扫描建库。",
+                    "Allow read-only access to local NTFS volumes. Other file systems and declined requests use a folder scan."), "\uE945");
+                g.SwitchRow(T("随软件启动预热索引", "Warm up the index at startup"), s => s.PrewarmIndex, (s, v) => s with { PrewarmIndex = v },
+                    T("关闭后，首次使用全盘搜索时加载索引", "When off, the index is loaded on the first full-volume search."), "\uE823");
+            }));
             renderedVolumeSelection = null;
             Bind(_ => RenderIndexDrives());
-            SwitchRow(cards, T("随软件启动预热索引", "Warm up the index at startup"), s => s.PrewarmIndex, (s, v) => s with { PrewarmIndex = v },
-                T("关闭后，首次使用全盘搜索时加载索引", "When off, the index is loaded on the first full-volume search."));
             cards.Children.Add(Exclusions());
         });
         AddSection("检索匹配、预览与空间口径", "Search matching, preview & size", "中文 拼音 首字母 隐藏文件 保护 全文 上限 空格 播放 静音 默认 空间统计 逻辑 分配 physical allocated content match",
             cards =>
         {
-            SwitchRow(cards, T("中文文件名拼音与首字母检索", "Match Chinese names by pinyin or initials"), s => s.PinyinSearch, (s, v) => s with { PinyinSearch = v },
-                T("例如输入「htbg」可匹配「合同报告.docx」", "For example, “htbg” matches “合同报告.docx”."));
-            SwitchRow(cards, T("显示系统隐藏文件与受保护目录", "Show hidden files and protected directories"), s => s.ShowHidden, (s, v) => s with { ShowHidden = v });
-            var limitTitle = T("文件内容搜索单文件跳过上限", "Maximum file size for content search");
-            int[] limits = [20, 50, 200, 0];
-            (int Value, string Label)[] LimitOptions(SizeUnits units) => limits.Select(mib =>
+            cards.Children.Add(BentoGroup(g =>
             {
-                var size = FileDisplay.Size(mib * 1_048_576L, units);
-                return (mib, mib == 0 ? T("不限制", "Unlimited") : mib == 50 ? string.Format(T("{0}（推荐）", "{0} (recommended)"), size) : size);
-            }).ToArray();
-            var displayedUnits = shown.Units;
-            var limit = Select(limitTitle, s => s.ContentLimitMB, mib => Save(s => s with { ContentLimitMB = mib }), LimitOptions(displayedUnits));
-            Bind(s =>
-            {
-                if (s.Units == displayedUnits) return;
-                displayedUnits = s.Units;
-                limit.ItemsSource = LimitOptions(s.Units).Select((option, i) => new SelectionOption(i, option.Label)).ToArray();
-            });
-            Row(cards, limitTitle, limit);
-            ChoiceRow(cards, T("快速预览 (QuickLook) 音视频策略", "Quick Look media playback"), s => s.Playback, (s, v) => s with { Playback = v },
-            [
-                (MediaPlayback.Play, T("自动播放并保留音量", "Autoplay with sound")),
-                (MediaPlayback.Muted, T("自动播放但默认静音", "Autoplay muted")),
-                (MediaPlayback.Paused, T("暂停于首帧", "Pause on the first frame"))
-            ]);
-            ChoiceRow(cards, T("空间分析默认统计口径", "Default space analysis metric"), s => s.LogicalSpaceSize, (s, v) => s with { LogicalSpaceSize = v },
-            [
-                (false, T("磁盘实际分配大小", "Allocated size on disk")), (true, T("文件逻辑字节大小", "Logical file size"))
-            ], T("分配大小统计文件在磁盘上占用的空间", "Allocated size measures how much disk space is assigned to files."));
+                g.SwitchRow(T("中文文件名拼音与首字母检索", "Match Chinese names by pinyin or initials"), s => s.PinyinSearch, (s, v) => s with { PinyinSearch = v },
+                    T("例如输入「htbg」可匹配「合同报告.docx」", "For example, “htbg” matches “合同报告.docx”."), "\uE8C1");
+                g.SwitchRow(T("显示系统隐藏文件与受保护目录", "Show hidden files and protected directories"), s => s.ShowHidden, (s, v) => s with { ShowHidden = v }, glyph: "\uE7B3");
+                var limitTitle = T("文件内容搜索单文件跳过上限", "Maximum file size for content search");
+                int[] limits = [20, 50, 200, 0];
+                (int Value, string Label)[] LimitOptions(SizeUnits units) => limits.Select(mib =>
+                {
+                    var size = FileDisplay.Size(mib * 1_048_576L, units);
+                    return (mib, mib == 0 ? T("不限制", "Unlimited") : mib == 50 ? string.Format(T("{0}（推荐）", "{0} (recommended)"), size) : size);
+                }).ToArray();
+                var displayedUnits = shown.Units;
+                var limit = Select(limitTitle, s => s.ContentLimitMB, mib => Save(s => s with { ContentLimitMB = mib }), LimitOptions(displayedUnits));
+                Bind(s =>
+                {
+                    if (s.Units == displayedUnits) return;
+                    displayedUnits = s.Units;
+                    limit.ItemsSource = LimitOptions(s.Units).Select((option, i) => new SelectionOption(i, option.Label)).ToArray();
+                });
+                g.Row(limitTitle, limit, glyph: "\uE8A5");
+                g.ChoiceRow(T("快速预览 (QuickLook) 音视频策略", "Quick Look media playback"), s => s.Playback, (s, v) => s with { Playback = v },
+                [
+                    (MediaPlayback.Play, T("自动播放并保留音量", "Autoplay with sound")),
+                    (MediaPlayback.Muted, T("自动播放但默认静音", "Autoplay muted")),
+                    (MediaPlayback.Paused, T("暂停于首帧", "Pause on the first frame"))
+                ], glyph: "\uE768");
+                g.ChoiceRow(T("空间分析默认统计口径", "Default space analysis metric"), s => s.LogicalSpaceSize, (s, v) => s with { LogicalSpaceSize = v },
+                [
+                    (false, T("磁盘实际分配大小", "Allocated size on disk")), (true, T("文件逻辑字节大小", "Logical file size"))
+                ], T("分配大小统计文件在磁盘上占用的空间", "Allocated size measures how much disk space is assigned to files."), "\uEB05");
+            }));
         });
     }
 
@@ -288,7 +299,7 @@ public sealed partial class SettingsDialog
             var button = new ToggleButton
             {
                 Style = LocalStyle("SettingVolume"), Content = (selected.Contains(drive.Root) ? "✓ " : "") + name, IsChecked = selected.Contains(drive.Root),
-                MinHeight = 27, MinWidth = 0, Padding = new(8, 2, 8, 2), FontSize = 12,
+                MinHeight = 28, MinWidth = 0, Padding = new(10, 3, 10, 3), FontSize = 12,
                 IsEnabled = drive.Ready || selected.Contains(drive.Root)
             };
             NameControl(button, name, "Settings.Volume." + drive.Root[0]);
@@ -311,15 +322,25 @@ public sealed partial class SettingsDialog
     private Expander Exclusions()
     {
         string title = T("搜索默认排除目录", "Excluded directories");
+        var countLabel = Label("", "SettingCaption");
+        countLabel.FontSize = 11;
+        var countBadge = new Border
+        {
+            Style = LocalStyle("SettingAccentPill"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = countLabel
+        };
         var input = new TextBox
         {
-            PlaceholderText = T("输入目录名或完整路径…", "Directory name or full path…"), MinWidth = 0, FontSize = 12.5, MinHeight = 31
+            Style = LocalStyle("SettingFieldStyle"),
+            PlaceholderText = T("输入目录名或完整路径…", "Directory name or full path…"), MinWidth = 0, FontSize = 12.5, MinHeight = 32
         };
         NameControl(input, title, "Settings.Exclude.Input");
-        var tags = Flow(5);
+        var tags = Flow(6);
         string[]? previous = null;
         Bind(s =>
         {
+            countLabel.Text = string.Format(T("已排除 {0} 项", "{0} excluded"), s.ExcludedDirectories.Length);
             if (previous is not null && previous.SequenceEqual(s.ExcludedDirectories)) return;
             previous = s.ExcludedDirectories;
             tags.Children.Clear();
@@ -335,8 +356,15 @@ public sealed partial class SettingsDialog
                 tag.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
                 tag.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
                 Place(tag, name); Place(tag, remove, 1);
-                var chip = Card(tag, 24);
-                chip.Padding = new(7, 1, 1, 1);
+                var chip = new Border
+                {
+                    Style = LocalStyle("SettingInset"),
+                    BorderThickness = new(1),
+                    CornerRadius = new(8),
+                    MinHeight = 26,
+                    Padding = new(9, 2, 3, 2),
+                    Child = tag
+                };
                 tags.Children.Add(chip);
             }
             if (tags.Children.Count == 0) tags.Children.Add(Label(T("没有排除目录", "No directories excluded"), "SettingCaption"));
@@ -356,12 +384,17 @@ public sealed partial class SettingsDialog
         }
         var add = ActionButton(T("添加", "Add"), Add);
         input.KeyDown += async (_, e) => { if (e.Key == VirtualKey.Enter) { e.Handled = true; await Add(); } };
-        var entry = new Grid { ColumnSpacing = 7, MaxWidth = 200 };
+        var entry = new Grid { ColumnSpacing = 7, MaxWidth = 220 };
         entry.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         entry.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         Place(entry, input); Place(entry, add, 1);
-        var header = Pair(Texts(title, T("过滤开发依赖缓存与系统回收站，避免零碎缓存淹没结果", "Skip dependency caches and system folders in search results.")), entry, 418);
-        header.MinHeight = 54;
+
+        var headerText = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        headerText.Children.Add(Horizontal(8, Label(title), countBadge));
+        headerText.Children.Add(Label(T("过滤开发依赖缓存与系统回收站，避免零碎缓存淹没结果", "Skip dependency caches and system folders in search results."), "SettingCaption"));
+
+        var header = Pair(Leading(IconBadge("\uE71C"), headerText), entry, 418);
+        header.MinHeight = 52;
         return Disclosure(title, header, tags, expanded: false);
     }
 }

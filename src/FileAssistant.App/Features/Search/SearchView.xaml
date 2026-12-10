@@ -41,9 +41,10 @@
                 <controls:SelectionDropDown x:Name="KindBox" Style="{StaticResource WorkspaceToolbarSelectorStyle}" controls:WorkspaceLocalization.Options="True" ItemsSource="{x:Bind local:SearchFilterOptions.Kinds}" SelectedValue="{x:Bind ViewModel.KindIndex, Mode=TwoWay}" controls:WorkspaceLocalization.Name="搜索类型" VerticalAlignment="Center" MinWidth="104" MaxWidth="120" />
             </Grid>
             <Grid Grid.Column="1" MinWidth="160">
-                <TextBox x:Name="QueryBox" Style="{StaticResource WorkspaceToolbarFieldStyle}" MaxLength="2048" controls:WorkspaceLocalization.Placeholder="搜索名称或表达式（如 ext:png;webp size:&gt;5mb）" Text="{x:Bind ViewModel.QueryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" TextCompositionStarted="Query_CompositionStarted" TextCompositionEnded="Query_CompositionEnded" controls:WorkspaceLocalization.Name="搜索文件名或表达式" VerticalAlignment="Center" Padding="10,5,32,5">
+                <TextBox x:Name="QueryBox" Style="{StaticResource WorkspaceToolbarFieldStyle}" MaxLength="2048" controls:WorkspaceLocalization.Placeholder="搜索名称或表达式（如 content:合同 ext:pdf;docx）" Text="{x:Bind ViewModel.QueryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" TextCompositionStarted="Query_CompositionStarted" TextCompositionEnded="Query_CompositionEnded" controls:WorkspaceLocalization.Name="搜索文件名或表达式" VerticalAlignment="Center" Padding="10,5,76,5">
                     <TextBox.KeyboardAccelerators><KeyboardAccelerator Key="Enter" Invoked="Refresh_Invoked" /></TextBox.KeyboardAccelerators>
                 </TextBox>
+                <ToggleButton x:Name="FullTextToggle" IsChecked="{x:Bind ViewModel.SearchContent, Mode=TwoWay}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,28,0" MinHeight="22" MinWidth="0" Padding="7,1" FontSize="11.5" CornerRadius="5" controls:WorkspaceLocalization.Content="全文" controls:WorkspaceLocalization.Name="同时搜索文档正文内容" controls:WorkspaceLocalization.Tip="开启后直接输入关键词即可同时检索 PDF、Word、Excel、PPT、RTF 与文本文件的正文内容" AutomationProperties.AutomationId="Search.FullTextToggle" />
                 <FontIcon Glyph="&#xE721;" FontSize="14" HorizontalAlignment="Right" Margin="0,0,10,0" Foreground="{ThemeResource WorkspaceSecondaryBrush}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
             </Grid>
             <Grid Grid.Column="2">
@@ -116,7 +117,7 @@
 
                                     <TextBlock Text="{x:Bind ViewModel.FilterError, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasFilterError, Mode=OneWay}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" FontSize="12" AutomationProperties.LiveSetting="Polite" />
                                     <InfoBar IsOpen="{x:Bind ViewModel.HasPreferencesError, Mode=OneWay}" IsClosable="False" Severity="Warning" Message="{x:Bind ViewModel.PreferencesError, Mode=OneWay}">
-                                        <InfoBar.ActionButton><Button controls:WorkspaceLocalization.Content="重试保存" Command="{x:Bind ViewModel.SavePreferencesCommand}" /></InfoBar.ActionButton>
+                                        <InfoBar.ActionButton><Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="重试保存" Command="{x:Bind ViewModel.SavePreferencesCommand}" /></InfoBar.ActionButton>
                                     </InfoBar>
 
                                     <StackPanel Spacing="4">
@@ -124,14 +125,17 @@
                                         <controls:SelectionDropDown HorizontalAlignment="Stretch" controls:WorkspaceLocalization.Options="True" ItemsSource="{x:Bind local:SearchFilterOptions.Sorts}" SelectedValue="{x:Bind ViewModel.SortIndex, Mode=TwoWay}" controls:WorkspaceLocalization.Name="搜索结果排序" />
                                     </StackPanel>
 
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <CheckBox controls:WorkspaceLocalization.Content="匹配完整路径" IsChecked="{x:Bind ViewModel.MatchPath, Mode=TwoWay}" MinWidth="0" FontSize="12" VerticalAlignment="Center" />
-                                        <Button Grid.Column="1" controls:WorkspaceLocalization.Content="清空条件" Style="{StaticResource WorkspaceToolbarButtonStyle}" MinHeight="28" Padding="10,3" Command="{x:Bind ViewModel.ResetFiltersCommand}" controls:WorkspaceLocalization.Name="清空搜索条件" controls:WorkspaceLocalization.Tip="清空搜索文字和筛选条件，恢复当前范围的全部结果。" />
-                                    </Grid>
+                                    <StackPanel Spacing="4">
+                                        <CheckBox controls:WorkspaceLocalization.Content="同时搜索文档与文件正文（PDF / Office / 文本）" IsChecked="{x:Bind ViewModel.SearchContent, Mode=TwoWay}" MinWidth="0" FontSize="12" />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox controls:WorkspaceLocalization.Content="匹配完整路径" IsChecked="{x:Bind ViewModel.MatchPath, Mode=TwoWay}" MinWidth="0" FontSize="12" VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" controls:WorkspaceLocalization.Content="清空条件" Style="{StaticResource WorkspaceToolbarButtonStyle}" MinHeight="28" Padding="10,3" Command="{x:Bind ViewModel.ResetFiltersCommand}" controls:WorkspaceLocalization.Name="清空搜索条件" controls:WorkspaceLocalization.Tip="清空搜索文字和筛选条件，恢复当前范围的全部结果。" />
+                                        </Grid>
+                                    </StackPanel>
                                 </StackPanel>
                             </ScrollViewer>
                         </Flyout>
@@ -142,16 +146,25 @@
                 <Button x:Name="PresetsButton" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="常用条件" controls:WorkspaceLocalization.Tip="保存或套用范围、关键词、筛选和排序" VerticalAlignment="Center">
                     <Button.Flyout>
                         <Flyout Placement="Bottom">
-                            <StackPanel Width="336" Spacing="12">
-                                <TextBlock controls:WorkspaceLocalization.Text="常用搜索条件" FontWeight="SemiBold" />
+                            <StackPanel Width="348" Spacing="12">
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Border Width="28" Height="28" CornerRadius="7" Background="{ThemeResource WorkspaceAccentSoftBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+                                        <FontIcon Glyph="&#xE734;" FontSize="13" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock controls:WorkspaceLocalization.Text="常用搜索条件" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                     <controls:SelectionDropDown ItemsSource="{x:Bind ViewModel.PresetOptions}" SelectedValue="{x:Bind ViewModel.PresetIndex, Mode=TwoWay}" HorizontalAlignment="Stretch" controls:WorkspaceLocalization.Name="套用常用条件" />
-                                    <Button Grid.Column="1" controls:WorkspaceLocalization.Content="移除" Command="{x:Bind ViewModel.RemovePresetCommand}" IsEnabled="{x:Bind ViewModel.CanRemovePreset, Mode=OneWay}" controls:WorkspaceLocalization.Tip="只移除保存的条件，不影响文件或当前搜索" />
+                                    <Button Grid.Column="1" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="移除" Command="{x:Bind ViewModel.RemovePresetCommand}" IsEnabled="{x:Bind ViewModel.CanRemovePreset, Mode=OneWay}" controls:WorkspaceLocalization.Tip="只移除保存的条件，不影响文件或当前搜索" />
                                 </Grid>
-                                <TextBox controls:WorkspaceLocalization.Header="保存当前条件" controls:WorkspaceLocalization.Placeholder="条件名称，如：本周大图片" MaxLength="60" Text="{x:Bind ViewModel.PresetName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                                <TextBlock controls:WorkspaceLocalization.Text="保存范围、关键词、筛选和排序；不保存搜索结果或所选文件。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" />
-                                <Button controls:WorkspaceLocalization.Content="保存当前条件" Command="{x:Bind ViewModel.SavePresetCommand}" HorizontalAlignment="Right" />
+                                <Border Height="1" Background="{ThemeResource WorkspaceBorderBrush}" Opacity="0.7" />
+                                <StackPanel Spacing="5">
+                                    <TextBlock controls:WorkspaceLocalization.Text="保存当前条件" Style="{StaticResource WorkspaceCaptionStyle}" FontSize="11.5" FontWeight="SemiBold" />
+                                    <TextBox Style="{StaticResource WorkspaceToolbarFieldStyle}" controls:WorkspaceLocalization.Placeholder="条件名称，如：本周大图片" MaxLength="60" Text="{x:Bind ViewModel.PresetName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" controls:WorkspaceLocalization.Name="保存当前条件" />
+                                    <TextBlock controls:WorkspaceLocalization.Text="保存范围、关键词、筛选和排序；不保存搜索结果或所选文件。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button Style="{StaticResource WorkspaceToolbarAccentStyle}" controls:WorkspaceLocalization.Content="保存当前条件" Command="{x:Bind ViewModel.SavePresetCommand}" HorizontalAlignment="Right" />
                                 <TextBlock Text="{x:Bind ViewModel.PresetMessage, Mode=OneWay}" TextWrapping="Wrap" FontSize="12" AutomationProperties.LiveSetting="Polite" />
                             </StackPanel>
                         </Flyout>
@@ -162,11 +175,49 @@
                 <Button x:Name="HelpButton" controls:WorkspaceLocalization.Tip="支持的搜索语法" controls:WorkspaceLocalization.Name="搜索语法帮助" VerticalAlignment="Center" Style="{StaticResource WorkspaceIconButtonStyle}">
                     <FontIcon Glyph="&#xE897;" FontSize="16" />
                     <Button.Flyout>
-                        <Flyout>
-                            <StackPanel MaxWidth="340" Spacing="10">
-                                <TextBlock controls:WorkspaceLocalization.Text="常用搜索表达式" FontWeight="SemiBold" />
-                                <TextBlock controls:WorkspaceLocalization.Text="产品 主图　同时包含两个词&#10;ext:jpg;png　按扩展名&#10;size:&gt;100mb　按大小&#10;dm:today / dm:7days　修改日期&#10;!备份　排除名称&#10;*.pdf | *.docx　任一种匹配&#10;file: / folder:　文件或文件夹" TextWrapping="Wrap" FontSize="13" />
-                                <TextBlock controls:WorkspaceLocalization.Text="含空格的名称可加双引号。content:文字 可查找本地 UTF-8 或带 BOM 的文本、Markdown、CSV、日志与代码文件。" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" />
+                        <Flyout Placement="BottomEdgeAlignedRight">
+                            <StackPanel Width="364" Spacing="10">
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Border Width="28" Height="28" CornerRadius="7" Background="{ThemeResource WorkspaceAccentSoftBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+                                        <FontIcon Glyph="&#xE943;" FontSize="13" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock controls:WorkspaceLocalization.Text="常用搜索表达式" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Border CornerRadius="10" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="10,8">
+                                    <Grid ColumnSpacing="10" RowSpacing="7">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <Border CornerRadius="5" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="7,2" HorizontalAlignment="Left"><TextBlock Text="content:合同" FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold" /></Border>
+                                        <TextBlock Grid.Column="1" controls:WorkspaceLocalization.Text="搜 PDF / Word / Excel / PPT / 文本正文" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                        <Border Grid.Row="1" CornerRadius="5" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="7,2" HorizontalAlignment="Left"><TextBlock Text="产品 主图" FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold" /></Border>
+                                        <TextBlock Grid.Row="1" Grid.Column="1" controls:WorkspaceLocalization.Text="同时包含两个词" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                        <Border Grid.Row="2" CornerRadius="5" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="7,2" HorizontalAlignment="Left"><TextBlock Text="ext:jpg;png" FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold" /></Border>
+                                        <TextBlock Grid.Row="2" Grid.Column="1" controls:WorkspaceLocalization.Text="按扩展名筛选" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                        <Border Grid.Row="3" CornerRadius="5" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="7,2" HorizontalAlignment="Left"><TextBlock Text="size:&gt;100mb" FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold" /></Border>
+                                        <TextBlock Grid.Row="3" Grid.Column="1" controls:WorkspaceLocalization.Text="按文件大小筛选" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                        <Border Grid.Row="4" CornerRadius="5" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="7,2" HorizontalAlignment="Left"><TextBlock Text="dm:today / dm:7days" FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold" /></Border>
+                                        <TextBlock Grid.Row="4" Grid.Column="1" controls:WorkspaceLocalization.Text="按修改日期筛选" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                        <Border Grid.Row="5" CornerRadius="5" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="7,2" HorizontalAlignment="Left"><TextBlock Text="!备份" FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold" /></Border>
+                                        <TextBlock Grid.Row="5" Grid.Column="1" controls:WorkspaceLocalization.Text="排除包含该词的结果" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                        <Border Grid.Row="6" CornerRadius="5" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="7,2" HorizontalAlignment="Left"><TextBlock Text="*.pdf | *.docx" FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold" /></Border>
+                                        <TextBlock Grid.Row="6" Grid.Column="1" controls:WorkspaceLocalization.Text="任一种格式匹配" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                        <Border Grid.Row="7" CornerRadius="5" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" Padding="7,2" HorizontalAlignment="Left"><TextBlock Text="file: / folder:" FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold" /></Border>
+                                        <TextBlock Grid.Row="7" Grid.Column="1" controls:WorkspaceLocalization.Text="仅限文件或文件夹" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                    </Grid>
+                                </Border>
+                                <TextBlock controls:WorkspaceLocalization.Text="也可直接点亮搜索框右侧「全文」按钮，输入关键词同时检索 PDF、Word、Excel、PPT、OpenDocument、RTF 与各类文本/代码文件正文。" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" LineHeight="17" />
                             </StackPanel>
                         </Flyout>
                     </Button.Flyout>
@@ -302,30 +353,36 @@
                                     </controls:MarqueeSelection>
 
                                     <ScrollViewer x:Name="EmptyStateViewport" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="{x:Bind ViewModel.ShowEmpty, Mode=OneWay}">
-                                        <StackPanel Spacing="10" MaxWidth="380" Margin="20,32" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                            <Grid Width="54" Height="54" HorizontalAlignment="Center">
-                                                <Border Width="44" Height="44" CornerRadius="12" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                    <Border.RenderTransform><RotateTransform Angle="-8" CenterX="22" CenterY="22" /></Border.RenderTransform>
-                                                </Border>
-                                                <Border Width="44" Height="44" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                    <FontIcon Glyph="&#xE721;" FontSize="18" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                </Border>
-                                            </Grid>
-                                            <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" />
-                                            <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.EmptyDescription, Mode=OneWay}" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
-                                        </StackPanel>
+                                        <Border Padding="32,26" Margin="20,32" MaxWidth="420" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <StackPanel Spacing="10" HorizontalAlignment="Center">
+                                                <Grid Width="54" Height="54" HorizontalAlignment="Center">
+                                                    <Border Width="44" Height="44" CornerRadius="12" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Border.RenderTransform><RotateTransform Angle="-8" CenterX="22" CenterY="22" /></Border.RenderTransform>
+                                                    </Border>
+                                                    <Border Width="44" Height="44" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE721;" FontSize="18" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}" FontSize="16.5" FontWeight="SemiBold" TextAlignment="Center" />
+                                                <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.EmptyDescription, Mode=OneWay}" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                            </StackPanel>
+                                        </Border>
                                     </ScrollViewer>
 
                                     <ScrollViewer x:Name="ErrorStateViewport" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="{x:Bind ViewModel.ShowSearchError, Mode=OneWay}">
-                                        <StackPanel Spacing="10" MaxWidth="400" Margin="20,32" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                            <FontIcon Glyph="&#xE946;" FontSize="30" Foreground="{ThemeResource WorkspaceAccentBrush}" />
-                                            <TextBlock controls:WorkspaceLocalization.Text="搜索未完成" FontSize="18" FontWeight="SemiBold" TextAlignment="Center" />
-                                            <TextBlock Text="{x:Bind ViewModel.Message, Mode=OneWay}" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
-                                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                                                <Button controls:WorkspaceLocalization.Content="重试搜索" Command="{x:Bind ViewModel.RefreshCommand}" />
-                                                <Button controls:WorkspaceLocalization.Content="添加文件夹" Click="Browse_Click" />
+                                        <Border Padding="32,26" Margin="20,32" MaxWidth="420" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <StackPanel Spacing="12" HorizontalAlignment="Center">
+                                                <Border Width="46" Height="46" CornerRadius="12" Background="{ThemeResource WorkspaceAccentSoftBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center">
+                                                    <FontIcon Glyph="&#xE946;" FontSize="20" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                                <TextBlock controls:WorkspaceLocalization.Text="搜索未完成" FontSize="16.5" FontWeight="SemiBold" TextAlignment="Center" />
+                                                <TextBlock Text="{x:Bind ViewModel.Message, Mode=OneWay}" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                                                    <Button Style="{StaticResource WorkspaceToolbarAccentStyle}" controls:WorkspaceLocalization.Content="重试搜索" Command="{x:Bind ViewModel.RefreshCommand}" />
+                                                    <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="添加文件夹" Click="Browse_Click" />
+                                                </StackPanel>
                                             </StackPanel>
-                                        </StackPanel>
+                                        </Border>
                                     </ScrollViewer>
 
                                     <!-- Floating Multi-Select Action Island for Search Results -->
@@ -346,7 +403,7 @@
 
                                 <StackPanel Grid.Row="4" Background="{ThemeResource WorkspaceSubtleBrush}">
                                     <InfoBar IsOpen="{x:Bind ViewModel.ShowInlineError, Mode=OneWay}" IsClosable="False" Severity="Warning" Margin="12,8,12,0" Title="{x:Bind ViewModel.InlineErrorTitle, Mode=OneWay}" Message="{x:Bind ViewModel.Message, Mode=OneWay}">
-                                        <InfoBar.ActionButton><Button controls:WorkspaceLocalization.Content="重试" Command="{x:Bind ViewModel.RetryCommand}" /></InfoBar.ActionButton>
+                                        <InfoBar.ActionButton><Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="重试" Command="{x:Bind ViewModel.RetryCommand}" /></InfoBar.ActionButton>
                                     </InfoBar>
                                     <Grid Padding="14,7" ColumnSpacing="8" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="0,1,0,0">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -354,7 +411,7 @@
                                             <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.ResultCountLabel, Mode=OneWay}" Typography.NumeralAlignment="Tabular" FontSize="12" />
                                             <TextBlock controls:WorkspaceLocalization.Text="· 全选仅限已加载项（Ctrl+A）" FontSize="12" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                                         </StackPanel>
-                                        <Button Grid.Column="1" controls:WorkspaceLocalization.Content="{x:Bind ViewModel.LoadMoreLabel, Mode=OneWay}" FontSize="12" Padding="10,4" Command="{x:Bind ViewModel.LoadMoreCommand}" IsEnabled="{x:Bind ViewModel.CanLoadMore, Mode=OneWay}" controls:WorkspaceLocalization.Tip="每次加载 200 项；Ctrl+A 只选择已载入项" />
+                                        <Button Grid.Column="1" Style="{StaticResource WorkspaceToolbarButtonStyle}" CornerRadius="14" MinHeight="28" FontSize="12" Padding="12,3" Command="{x:Bind ViewModel.LoadMoreCommand}" IsEnabled="{x:Bind ViewModel.CanLoadMore, Mode=OneWay}" controls:WorkspaceLocalization.Content="{x:Bind ViewModel.LoadMoreLabel, Mode=OneWay}" controls:WorkspaceLocalization.Tip="每次加载 200 项；Ctrl+A 只选择已载入项" />
                                     </Grid>
                                 </StackPanel>
                             </Grid>
@@ -384,7 +441,8 @@
                                         </Border>
 
                                         <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay}">
-                                            <preview:FilePreviewView File="{x:Bind ViewModel.SelectedItem.File, Mode=OneWay}" Glyph="{x:Bind ViewModel.DetailGlyph, Mode=OneWay}" PreviewHeight="184" />
+                                            <preview:FilePreviewView File="{x:Bind ViewModel.SelectedItem.File, Mode=OneWay}" Glyph="{x:Bind ViewModel.DetailGlyph, Mode=OneWay}" PreviewHeight="184"
+                                                ContentQuery="{x:Bind ViewModel.PreviewContent, Mode=OneWay}" />
                                             <TextBlock Text="{x:Bind ViewModel.DetailName, Mode=OneWay}" TextWrapping="Wrap" FontSize="15" FontWeight="SemiBold" IsTextSelectionEnabled="True" />
                                             <Grid ColumnSpacing="6">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>

@@ -204,6 +204,9 @@ public sealed class WaveOneIntegrationTests : IDisposable
         {
             using var classes = Registry.CurrentUser.CreateSubKey(sandbox);
             using (var other = classes.CreateSubKey(@"*\shell\OtherApp")) other.SetValue("label", "keep");
+            foreach (var menu in new[] { "Directory", "Background" })
+                using (var legacy = classes.CreateSubKey($@"FileKite.Menu.{menu}\shell\03-pastefile\command"))
+                    legacy.SetValue("", "previous menu command");
             string executable = @"D:\Program Files\纸鸢\FileAssistant.App.exe";
             ExplorerMenuRegistration.Install(classes, executable);
             ExplorerMenuRegistration.Install(classes, executable);

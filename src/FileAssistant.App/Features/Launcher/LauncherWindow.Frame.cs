@@ -1,7 +1,7 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using FileAssistant.App.Controls;
 using FileAssistant.App.Resources;
+using FileAssistant.Infrastructure.Windows;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -29,20 +29,7 @@ public sealed partial class LauncherWindow
 
     private void ConfigureFrame(nint hwnd)
     {
-        const int windowStyle = -16, extendedStyle = -20;
-        const int caption = 0x00C00000, sizingFrame = 0x00040000;
-        const int dialogFrame = 0x0001, windowEdge = 0x0100, clientEdge = 0x0200, staticEdge = 0x20000;
-        const int toolWindow = 0x0080, appWindow = 0x00040000;
-        SetWindowLong(hwnd, windowStyle, GetWindowLong(hwnd, windowStyle) & ~(caption | sizingFrame));
-        SetWindowLong(hwnd, extendedStyle, (GetWindowLong(hwnd, extendedStyle)
-            & ~(appWindow | dialogFrame | windowEdge | clientEdge | staticEdge)) | toolWindow);
-        const uint refreshFrame = 0x0020 | 0x0010 | 0x0004 | 0x0002 | 0x0001;
-        _ = SetWindowPos(hwnd, 0, 0, 0, 0, 0, refreshFrame);
-
-        const int cornerPreference = 33, borderColor = 34;
-        int noSystemRounding = 1, noSystemBorder = unchecked((int)0xFFFFFFFE);
-        _ = DwmSetWindowAttribute(hwnd, cornerPreference, ref noSystemRounding, sizeof(int));
-        _ = DwmSetWindowAttribute(hwnd, borderColor, ref noSystemBorder, sizeof(int));
+        NativeWindowChrome.ApplyBorderlessToolWindow(hwnd);
         // Paint the outline in the native region and clip the inset surface to the same curve.
         WindowBody.Margin = new Thickness(ShellBorderThickness);
         var visual = ElementCompositionPreview.GetElementVisual(WindowBody);
@@ -108,7 +95,8 @@ public sealed partial class LauncherWindow
         {
             if (dragPointer.HasValue || !e.GetCurrentPoint(zone).Properties.IsLeftButtonPressed ||
                 edge == ResizeEdge.None && IsSearchControl(e.OriginalSource) ||
-                !GetCursorPos(out dragStart) || !zone.CapturePointer(e.Pointer)) return;
+                !NativeWindowChrome.TryGetCursorPoint(out var sx, out var sy) || !zone.CapturePointer(e.Pointer)) return;
+            dragStart = new PointInt32(sx, sy);
             dragPointer = e.Pointer.PointerId;
             var pos = AppWindow.Position;
             var size = AppWindow.Size;
@@ -117,8 +105,8 @@ public sealed partial class LauncherWindow
         };
         zone.PointerMoved += (_, e) =>
         {
-            if (dragPointer != e.Pointer.PointerId || !GetCursorPos(out var cursor)) return;
-            MoveFromDrag(edge, cursor);
+            if (dragPointer != e.Pointer.PointerId || !NativeWindowChrome.TryGetCursorPoint(out var cx, out var cy)) return;
+            MoveFromDrag(edge, new PointInt32(cx, cy));
             e.Handled = true;
         };
         zone.PointerReleased += (_, e) =>
@@ -151,7 +139,7 @@ public sealed partial class LauncherWindow
             return;
         }
 
-        double scale = Math.Max(1, GetDpiForWindow(Hwnd) / 96d);
+        double scale = NativeWindowChrome.GetScaleForWindow(Hwnd);
         int minWidth = Math.Min((int)(480 * scale), dragOrigin.Width);
         int minHeight = Math.Min((int)(178 * scale), dragOrigin.Height);
         int left = dragOrigin.X, top = dragOrigin.Y, right = left + dragOrigin.Width, bottom = top + dragOrigin.Height;
@@ -168,10 +156,12 @@ public sealed partial class LauncherWindow
 
     private void FitWindow()
     {
-        if (manuallySized) return;
+        if (manuallySized || previewing) return;
         var target = positioned ? AppWindow.Id : App.Window.AppWindow.Id;
-        var work = ScreenWorkArea(DisplayArea.GetFromWindowId(target, DisplayAreaFallback.Nearest));
-        double scale = Math.Max(1, GetDpiForWindow(positioned ? Hwnd : App.WindowHandle) / 96d);
+        var display = DisplayArea.GetFromWindowId(target, DisplayAreaFallback.Nearest);
+        var work = ScreenWorkArea(display);
+        var monitor = Microsoft.UI.Win32Interop.GetMonitorFromDisplayId(display.DisplayId);
+        double scale = NativeWindowChrome.GetScaleForMonitor(monitor, positioned ? Hwnd : App.WindowHandle);
         int height;
         if (home)
         {
@@ -195,6 +185,31 @@ public sealed partial class LauncherWindow
         UpdateRegion();
     }
 
+    private RectInt32 ExpandForPreview()
+    {
+        var position = AppWindow.Position;
+        var size = AppWindow.Size;
+        var work = ScreenWorkArea(DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest));
+        var scale = NativeWindowChrome.GetScaleForWindow(Hwnd);
+        int width = Math.Min(work.Width, Math.Max(size.Width, (int)Math.Ceiling(640 * scale)));
+        int height = Math.Min(work.Height, Math.Max(size.Height, (int)Math.Ceiling(540 * scale)));
+        var bounds = new RectInt32(position.X, position.Y, size.Width, size.Height);
+        if (width != size.Width || height != size.Height)
+        {
+            AppWindow.Resize(new SizeInt32(width, height));
+            MoveWithinWorkArea(position, work);
+            UpdateRegion();
+        }
+        return bounds;
+    }
+
+    private void RestoreAfterPreview(RectInt32 bounds)
+    {
+        AppWindow.MoveAndResize(bounds);
+        FitWindow();
+        UpdateRegion();
+    }
+
     private void MoveWithinWorkArea(PointInt32 point, RectInt32 work)
     {
         var size = AppWindow.Size;
@@ -204,32 +219,24 @@ public sealed partial class LauncherWindow
         if (!AppWindow.Position.Equals(position)) AppWindow.Move(position);
     }
 
-    private static RectInt32 ScreenWorkArea(DisplayArea display)
-    {
-        var work = display.WorkArea;
-        var screen = display.OuterBounds;
-        return new RectInt32(screen.X + work.X, screen.Y + work.Y, work.Width, work.Height);
-    }
+    private static RectInt32 ScreenWorkArea(DisplayArea display) => display.WorkArea;
 
     private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
 
     private void UpdateRegion()
     {
         var size = AppWindow.Size;
-        var dpi = GetDpiForWindow(Hwnd);
+        var dpi = NativeWindowChrome.GetWindowDpi(Hwnd);
         if (size.Equals(regionSize) && dpi == regionDpi) return;
         int diameter = Math.Max(1, (int)Math.Round(2 * ShellCornerRadius * dpi / 96d));
-        var region = CreateRoundRectRgn(0, 0, size.Width + 1, size.Height + 1, diameter, diameter);
-        if (region == 0) return;
-        regionSize = size;
-        regionDpi = dpi;
-        if (SetWindowRgn(Hwnd, region, true) == 0)
+        if (NativeWindowChrome.SetRoundRectRegion(Hwnd, size.Width, size.Height, diameter))
+        {
+            regionSize = size;
+            regionDpi = dpi;
+        }
+        else
         {
             regionSize = default;
-            DeleteObject(region);
         }
     }
-
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointInt32 point);
-    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint hwnd, nint insertAfter, int x, int y, int width, int height, uint flags);
 }

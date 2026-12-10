@@ -1,35 +1,16 @@
 ﻿using FileAssistant.Core.Features.Search;
+using FileAssistant.Core.Models;
 
 namespace FileAssistant.Core.Features.SpaceAnalysis;
 
 public enum SpaceKind { All, Folder, Video, Image, Audio, Document, Archive, Program, Other }
 public enum SpaceSort { Allocated, Logical, Modified, Name }
-public enum SpaceView { Directory, LargeFiles, Types }
+public enum SpaceView { Directory, LargeFiles, Types, Growth }
 
 public static class SpaceKinds
 {
-    private static readonly Dictionary<string, SpaceKind> Extensions = BuildExtensions();
-
-    private static Dictionary<string, SpaceKind> BuildExtensions()
-    {
-        var extensions = new Dictionary<string, SpaceKind>(StringComparer.OrdinalIgnoreCase);
-        Add(SpaceKind.Video, SearchRules.Extensions(SearchKind.Video));
-        Add(SpaceKind.Image, SearchRules.Extensions(SearchKind.Images));
-        Add(SpaceKind.Audio, SearchRules.Extensions(SearchKind.Audio));
-        Add(SpaceKind.Document, SearchRules.Extensions(SearchKind.Documents));
-        Add(SpaceKind.Archive, SearchRules.Extensions(SearchKind.Archives));
-        Add(SpaceKind.Program, SearchRules.Extensions(SearchKind.Executables) + ";dll;sys;appx;msix;lib;ps1");
-        return extensions;
-
-        void Add(SpaceKind kind, string list)
-        {
-            foreach (var extension in list.Split(';')) extensions["." + extension] = kind;
-        }
-    }
-
-    public static SpaceKind Of(SpaceEntry entry) => entry.IsDirectory ? SpaceKind.Folder :
-        Extensions.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Path.GetExtension(entry.Name.AsSpan()), out var kind)
-            ? kind : SpaceKind.Other;
+    public static SpaceKind Of(SpaceEntry entry) =>
+        FileCategoryCatalog.SpaceKindOf(entry.Name, entry.IsDirectory);
 
     public static string Label(SpaceKind kind) => kind switch
     {

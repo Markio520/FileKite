@@ -27,12 +27,14 @@ public partial class App
                 await collectionsLoading;
                 if (closing) return;
                 if (request.Action == ExplorerAction.Default) await ActivatePathsAsync(request.Paths);
-                else if (((MainWindow)Window).WorkspacePage is { } page)
+                else
                 {
-                    RestoreMain();
+                    var page = RestoreMain();
+                    await page.WaitUntilLoadedAsync(inputLifetime.Token);
                     await page.ImportExplorerAsync(request);
                 }
             }
+            catch (OperationCanceledException) when (closing) { }
             catch (Exception error) { ReportFailure(error); }
             finally { completion.TrySetResult(); }
         })) completion.TrySetResult();

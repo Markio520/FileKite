@@ -47,10 +47,9 @@ public sealed class IndexCatalog(string directory)
                 if (IndexStore.CheckVersion(db) == 0) continue; // First build was interrupted before publishing.
                 if (IndexStore.ReadInfo(db, null) is { } info) results.Add(info);
             }
-            catch (Exception ex) when (reportUnreadable is not null &&
-                ex is IOException or InvalidDataException or UnauthorizedAccessException or SqliteException or System.Text.Json.JsonException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SqliteException or System.Text.Json.JsonException)
             {
-                reportUnreadable(ex.Message);
+                reportUnreadable?.Invoke(ex.Message);
             }
         }
         return results.OrderByDescending(i => i.Updated).ToArray();

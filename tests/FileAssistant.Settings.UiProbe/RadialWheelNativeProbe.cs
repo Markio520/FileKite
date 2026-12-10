@@ -220,6 +220,14 @@ internal static class RadialWheelNativeProbe
             Verify(Page() == 2, "Scrolling upward did not move to the preceding page.");
             Mouse(0x020A, cx, cy, -120);
             Verify(Page() == 0, "Scrolling downward did not move to the following page.");
+            Center(out cx, out cy, out r);
+            var (inner, _, _) = RadialWheelSettings.GetStyleDimensions(settings.Style);
+            double arcRadius = (inner - 5) * 0.78 * r / 110;
+            int arcX = cx - (int)Math.Round(Math.Sqrt(3) / 2 * arcRadius);
+            int arcY = cy - (int)Math.Round(arcRadius / 2);
+            Mouse(0x201, arcX, arcY);
+            Mouse(0x202, arcX, arcY);
+            Verify(Page() == 2, "Clicking page three's ring segment did not jump directly from page one.");
             Mouse(0x20C, cx, cy, 1);
             wheel.Configure(settings, false, false, InterfaceLanguage.English);
             Mouse(0x20B, cx, cy, 1);
@@ -330,7 +338,7 @@ internal static class RadialWheelNativeProbe
                 nint handle;
                 using (var surface = (IDisposable)constructor.Invoke([At(1023, 719), work, dpi, iconDirectory]))
                 {
-                    type.GetMethod("Paint")!.Invoke(surface, [imageSettings, 0, -1, false, InterfaceLanguage.English, (Func<WheelAction, string>)(a => WheelCatalog.Label(a, false))]);
+                    type.GetMethod("Paint")!.Invoke(surface, [imageSettings, 0, -1, false, InterfaceLanguage.English, (Func<WheelAction, string>)(a => WheelCatalog.Label(a, false)), -1]);
                     handle = (nint)Field(surface, "window");
                     Verify(GetWindowRect(handle, out var rect) && rect.Right == 1024 && rect.Bottom == 720, "High-DPI right/bottom clipping.");
                     int edge = rect.Right - rect.Left, x = rect.Right - edge / 2, y = rect.Bottom - edge / 2;
@@ -355,6 +363,7 @@ internal static class RadialWheelNativeProbe
                 counts = new[] { 4, 6, 8 },
                 callbacksObserved = true,
                 actualLayeredWindows = true,
+                directPageArcClick = true,
                 systemInputInjected = false,
                 coldPrivateDelta = coldShown - coldBefore,
                 maxWarmPrivateDelta = maxWarmDelta,

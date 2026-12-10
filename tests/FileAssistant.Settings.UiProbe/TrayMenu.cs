@@ -25,6 +25,7 @@ internal sealed partial class Probe
     {
         await Preferences.UpdateAsync(s => s with { Language = InterfaceLanguage.SimplifiedChinese, Mode = AppearanceMode.Light,
             PrewarmIndex = false, ConfirmBusyExit = false, CheckUpdatesAtStartup = false, AppIcon = "cobalt" });
+        await Workspace.LoadCollectionAsync();
         var type = typeof(MainApp);
         type.GetMethod("InstallDesktopShell", InstancePrivate)!.Invoke(this, null);
         var shell = (DesktopShell)type.GetField("shell", InstancePrivate)!.GetValue(this)!;
@@ -43,7 +44,10 @@ internal sealed partial class Probe
         async Task Reopen()
         {
             RightClick();
-            await Until(() => menu.AppWindow.IsVisible, "The tray menu did not reopen.");
+            await Until(() => field.GetValue(this) is TrayMenuWindow current && current.AppWindow.IsVisible, "The tray menu did not reopen.");
+            menu = (TrayMenuWindow)field.GetValue(this)!;
+            root = (FrameworkElement)menu.Content;
+            hwnd = WinRT.Interop.WindowNative.GetWindowHandle(menu);
             await Settle(root);
         }
         await Until(() => root.IsLoaded && root.ActualTheme == ElementTheme.Light, "Light tray root was not loaded.");
@@ -169,6 +173,13 @@ internal sealed partial class Probe
         await Until(() => Element<TextBlock>("OpenKeys").Text == "Ctrl+Alt+F9", "A changed shortcut did not reach the open menu.");
 
         Require(await TargetedKeyAsync(0x1B, 0, () => !menu.AppWindow.IsVisible), "Esc did not hide the tray menu.");
+        Window.AppWindow.Show();
+        Window.Activate();
+        var openingFromMain = workspace.OpenSettingsAsync();
+        var fromMain = await Opened(workspace, openingFromMain);
+        Require(field.GetValue(this) is null, "Settings opened over a recently dismissed tray.");
+        fromMain.Hide();
+        await openingFromMain;
         await Reopen();
         Window.AppWindow.Show(false);
         // Deliver the mouse-activation sequence on this private desktop, without global input.
@@ -187,7 +198,8 @@ internal sealed partial class Probe
         {
             await Reopen();
             InvokeButton(Element<Button>(name));
-            await Until(() => !menu.AppWindow.IsVisible && SettingsDialog.IsOpen, "Settings action failed: " + name);
+            await Until(() => SettingsDialog.IsOpen, "Settings action failed: " + name);
+            Require(field.GetValue(this) is null, "Settings opened before the hidden tray was retired.");
             var dialog = (SettingsDialog)typeof(WorkspacePage).GetField("settingsDialog", InstancePrivate)!.GetValue(workspace)!;
             var page = typeof(SettingsDialog).GetField("activePage", InstancePrivate)!.GetValue(dialog)!;
             if (name == "IndexAction") Require((string?)page.GetType().GetProperty("Id")!.GetValue(page) == "search", "Index action opened the wrong settings page.");
@@ -208,6 +220,10 @@ internal sealed partial class Probe
             index = "not ready → indexing → ready", liveThemes = "light/dark/system", esc = true, outsideClickActivation = true, hover = true, hoverWithoutEscTipMs = 1800 });
         await CheckTrayScale(menu, root);
         await Reopen(); // The probe exits through the actual menu action after saving its report.
+        var pending = Path.Join(seed, "saved-at-quit.txt");
+        File.WriteAllText(pending, "private tray shutdown sample");
+        Workspace.AddSearchFiles([FileAt(pending)]);
+        Require(Workspace.HasUnsavedCollection, "The final entry must be waiting for the shutdown flush.");
     }
 
     private static byte[] ReadPixels(Windows.Storage.Streams.IBuffer buffer)

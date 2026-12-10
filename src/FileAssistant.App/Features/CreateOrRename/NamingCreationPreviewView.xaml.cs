@@ -43,9 +43,11 @@ public sealed partial class NamingCreationPreviewView : UserControl
 
     public NamingViewModel ViewModel => App.Naming;
     private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
+    private static readonly SolidColorBrush TransparentBrush = new(Colors.Transparent);
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer reloadTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer syncTimer;
     private readonly List<OutlineRowItem> rows = [];
+    private readonly Stack<OutlineRowItem> rowPool = new();
     private readonly HashSet<OutlineRowItem> selectedRows = [];
     private List<OutlineDraftLine> overflowLines = [];
     private OutlineRowItem? activeRow;
@@ -103,8 +105,17 @@ public sealed partial class NamingCreationPreviewView : UserControl
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         if (!IsLoaded) return;
+        foreach (var row in rows.Concat(rowPool))
+            LocalizeRowTooltips(row);
         RefreshAllRowAppearances();
         UpdateOutlineSummary();
+    }
+
+    private static void LocalizeRowTooltips(OutlineRowItem row)
+    {
+        ToolTipService.SetToolTip(row.CollapseButton, T("折叠 / 展开子项", "Collapse / expand children"));
+        ToolTipService.SetToolTip(row.DragHandle, T("拖动可调整层级或放入其他文件夹", "Drag to reorder or drop into another folder"));
+        ToolTipService.SetToolTip(row.DeleteButton, T("删除此行", "Remove row"));
     }
 
     private void OnCreationEditorRequested(object? sender, EventArgs e)
@@ -153,11 +164,13 @@ public sealed partial class NamingCreationPreviewView : UserControl
                 .Select(r => $"{r.Indent}:{r.Text.Trim()}")
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+            OutlineRowsHost.Children.Clear();
+            for (var i = rows.Count - 1; i >= 0; i--)
+                RecycleRowVisual(rows[i]);
             rows.Clear();
             selectedRows.Clear();
             selectionAnchor = null;
             overflowLines.Clear();
-            OutlineRowsHost.Children.Clear();
             OutlineErrorBanner.Visibility = Visibility.Collapsed;
 
             var exported = ViewModel.ExportCurrentOutline();
@@ -187,16 +200,39 @@ public sealed partial class NamingCreationPreviewView : UserControl
         }
     }
 
+    private void RecycleRowVisual(OutlineRowItem row)
+    {
+        row.IsCollapsed = false;
+        row.ManualIsFile = null;
+        row.Root.Background = TransparentBrush;
+        row.Root.BorderBrush = TransparentBrush;
+        if (rowPool.Count < MaxRenderedOutlineRows)
+            rowPool.Push(row);
+    }
+
     private OutlineRowItem AddRowVisual(int indent, string text, bool? manualIsFile, int insertAt, bool focus)
     {
+        if (rowPool.TryPop(out var pooled))
+        {
+            pooled.Indent = Math.Max(0, indent);
+            pooled.Text = text;
+            pooled.ManualIsFile = manualIsFile;
+            pooled.IsCollapsed = false;
+            var prevSuppress = suppressSync;
+            suppressSync = true;
+            pooled.Input.Text = text;
+            suppressSync = prevSuppress;
+            return MountRowVisual(pooled, insertAt, focus);
+        }
+
         var item = new OutlineRowItem { Indent = Math.Max(0, indent), Text = text, ManualIsFile = manualIsFile };
 
         var outerBorder = new Border
         {
             CornerRadius = new CornerRadius(7),
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Colors.Transparent),
-            Background = new SolidColorBrush(Colors.Transparent),
+            BorderBrush = TransparentBrush,
+            Background = TransparentBrush,
             Padding = new Thickness(2, 1, 4, 1),
             AllowDrop = true
         };
@@ -390,19 +426,24 @@ public sealed partial class NamingCreationPreviewView : UserControl
         item.BadgeText = badgeText;
         item.DeleteButton = deleteBtn;
 
+        input.Loaded += (_, _) => WorkspaceMotion.AlignSingleLineInputs(input);
+        return MountRowVisual(item, insertAt, focus);
+    }
+
+    private OutlineRowItem MountRowVisual(OutlineRowItem item, int insertAt, bool focus)
+    {
         if (insertAt < 0 || insertAt >= rows.Count)
         {
             rows.Add(item);
-            OutlineRowsHost.Children.Add(outerBorder);
+            OutlineRowsHost.Children.Add(item.Root);
         }
         else
         {
             rows.Insert(insertAt, item);
-            OutlineRowsHost.Children.Insert(insertAt, outerBorder);
+            OutlineRowsHost.Children.Insert(insertAt, item.Root);
         }
 
         UpdateRowAppearance(item);
-        input.Loaded += (_, _) => WorkspaceMotion.AlignSingleLineInputs(input);
 
         if (focus)
         {
@@ -475,6 +516,12 @@ public sealed partial class NamingCreationPreviewView : UserControl
     {
         var idx = index >= 0 ? index : rows.IndexOf(item);
         var hasChildren = hasChildrenOverride ?? RowHasChild(idx);
+
+        var wantPlaceholder = idx == 0
+            ? T("输入名称（如 客户甲，Enter 换行，Tab 缩进成子目录，说明.txt 自动建文件）", "Enter a name (Enter for new line, Tab to indent subfolder, notes.txt for file)")
+            : T("输入名称…", "Enter name…");
+        if (item.Input.PlaceholderText != wantPlaceholder)
+            item.Input.PlaceholderText = wantPlaceholder;
 
         var indentPx = item.Indent * 24;
         item.Root.Margin = new Thickness(indentPx, 0, 0, 0);

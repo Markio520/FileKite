@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace FileAssistant.Core.Settings;
 
 public enum ExplorerAction { Default, Stage, Rename, Convert, Analyze, Search, Create, Organize, Duplicates, Unlock }
@@ -6,7 +9,34 @@ public enum ExplorerAction { Default, Stage, Rename, Convert, Analyze, Search, C
 public enum ExplorerMenuItems
 {
     None = 0, Stage = 1, Search = 2, Create = 4, Rename = 8, Convert = 16, Organize = 32,
-    Analyze = 64, Duplicates = 128, Unlock = 256, All = 511
+    Analyze = 64, Duplicates = 128, Unlock = 256,
+    All = Stage | Search | Create | Rename | Convert | Organize | Analyze | Duplicates | Unlock
+}
+
+internal sealed class ExplorerMenuItemsJsonConverter : JsonConverter<ExplorerMenuItems>
+{
+    public override ExplorerMenuItems Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var bits))
+            return (ExplorerMenuItems)bits & ExplorerMenuItems.All;
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            var names = reader.GetString()!;
+            if (Enum.TryParse<ExplorerMenuItems>(names, ignoreCase: true, out var items))
+                return items & ExplorerMenuItems.All;
+
+            // Older profiles and settings exports can contain the retired Explorer flag by name.
+            var legacy = names.Split(',', StringSplitOptions.TrimEntries);
+            var retained = legacy.Where(name => !name.Equals("PasteFile", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (retained.Length == 0) return ExplorerMenuItems.None;
+            if (retained.Length < legacy.Length && Enum.TryParse<ExplorerMenuItems>(string.Join(',', retained), ignoreCase: true, out items))
+                return items & ExplorerMenuItems.All;
+        }
+        throw new JsonException("无法读取资源管理器菜单选项。");
+    }
+
+    public override void Write(Utf8JsonWriter writer, ExplorerMenuItems value, JsonSerializerOptions options) =>
+        writer.WriteStringValue((value & ExplorerMenuItems.All).ToString());
 }
 
 public static class ExplorerMenuCatalog
@@ -39,7 +69,8 @@ public sealed record ExplorerActivation(ExplorerAction Action, string[] Paths)
                 "stage" => ExplorerAction.Stage, "rename" => ExplorerAction.Rename,
                 "convert" => ExplorerAction.Convert, "analyze" => ExplorerAction.Analyze,
                 "search" => ExplorerAction.Search, "create" => ExplorerAction.Create, "organize" => ExplorerAction.Organize,
-                "duplicates" => ExplorerAction.Duplicates, "unlock" => ExplorerAction.Unlock, _ => ExplorerAction.Default
+                "duplicates" => ExplorerAction.Duplicates, "unlock" => ExplorerAction.Unlock,
+                _ => ExplorerAction.Default
             };
             if (action == ExplorerAction.Default) return null;
             start = 2;

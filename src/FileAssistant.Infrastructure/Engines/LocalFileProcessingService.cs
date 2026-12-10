@@ -1,4 +1,5 @@
 ﻿using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using FileAssistant.Core.Engines;
@@ -17,10 +18,20 @@ namespace FileAssistant.Infrastructure.Engines;
 public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecutionSlots? slots = null,
     Action<string, FileAssistant.Core.Features.Organize.FileStamp>? convertedOutput = null) : IFileProcessingService
 {
-    private readonly SemaphoreSlim previewGate = new(1, 1);
+    private readonly SemaphoreSlim previewGate = new(2, 2);
     private readonly BatchExecutionSlots executionSlots = slots ?? new(1);
     private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
-        { ".txt", ".md", ".json", ".csv", ".tsv", ".xml", ".xaml", ".yaml", ".yml", ".log", ".cs", ".js", ".ts", ".css", ".html", ".py", ".ini" };
+    {
+        ".txt", ".md", ".markdown", ".json", ".jsonc", ".csv", ".tsv", ".xml", ".xaml", ".csproj", ".props", ".targets",
+        ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".log", ".cs", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
+        ".vue", ".css", ".scss", ".less", ".html", ".htm", ".py", ".go", ".rs", ".java", ".kt", ".c", ".h", ".cpp", ".hpp",
+        ".sql", ".sh", ".bash", ".ps1", ".bat", ".cmd", ".gitignore", ".env"
+    };
+
+    private static bool IsDesignPreview(string extension) =>
+        extension.Equals(".psd", StringComparison.OrdinalIgnoreCase) ||
+        extension.Equals(".psb", StringComparison.OrdinalIgnoreCase) ||
+        extension.Equals(".ai", StringComparison.OrdinalIgnoreCase);
 
     public IReadOnlyList<ProcessingEngineInfo> Engines =>
     [
@@ -53,7 +64,6 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
     {
         path = LocalPath(path);
         maximumEdge = Math.Clamp(maximumEdge, 128, 2048);
-        await previewGate.WaitAsync(token);
         try
         {
             return await Task.Run(async () =>
@@ -63,6 +73,12 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
                 var stamp = Stamp(path);
                 RejectMetadataFile(path);
                 var extension = Path.GetExtension(path);
+                if (extension.Equals(".docx", StringComparison.OrdinalIgnoreCase))
+                {
+                    var preview = ReadWordPreview(path, token);
+                    Verify(stamp);
+                    return preview;
+                }
                 if (TextExtensions.Contains(extension))
                 {
                     using var input = File.OpenRead(path);
@@ -74,47 +90,85 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
                     if (text.Contains('\0')) return new PreviewResult(PreviewKind.Unsupported, Message: "此文件没有可显示的文本预览。");
                     return new PreviewResult(PreviewKind.Text, Text: text, Message: input.Length > count ? "仅预览文件开头" : null);
                 }
+                var isDesign = IsDesignPreview(extension);
                 var kind = extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase) ? PreviewKind.Pdf :
                     FfmpegEngine.Extensions.Contains(extension) ? PreviewKind.Video :
-                    ConversionCapabilities.IsImage(path) ? PreviewKind.Image : PreviewKind.Unsupported;
+                    (ConversionCapabilities.IsImage(path) || isDesign) ? PreviewKind.Image : PreviewKind.Unsupported;
                 if (kind == PreviewKind.Unsupported) return new PreviewResult(kind, Message: "暂不支持此格式的内容预览。");
                 Directory.CreateDirectory(paths.CacheDirectory);
                 var key = System.Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{stamp.Path}|{stamp.Length}|{stamp.ModifiedUtcTicks}|{maximumEdge}|preview-v1")));
                 var cache = Path.Combine(paths.CacheDirectory, key + ".png");
                 if (!File.Exists(cache))
                 {
-                    var temporary = Path.Combine(paths.CacheDirectory, Guid.NewGuid().ToString("N") + ".png");
+                    // Gate only heavy native decoding/rendering; disk-cache hits read lock-free in parallel.
+                    await previewGate.WaitAsync(token);
                     try
                     {
-                        if (kind == PreviewKind.Video)
-                            await new FfmpegEngine(paths.FfmpegExecutable).PreviewAsync(path, temporary, maximumEdge, token);
-                        else
+                        if (!File.Exists(cache))
                         {
-                            byte[] png;
-                            if (kind == PreviewKind.Pdf)
+                            var temporary = Path.Combine(paths.CacheDirectory, Guid.NewGuid().ToString("N") + ".png");
+                            try
                             {
-                                using var image = PdfiumEngine.Render(path, 0, 150, maximumEdge, token);
-                                png = image.ToByteArray(MagickFormat.Png);
+                                if (kind == PreviewKind.Video)
+                                    await new FfmpegEngine(paths.FfmpegExecutable).PreviewAsync(path, temporary, maximumEdge, token);
+                                else
+                                {
+                                    byte[] png;
+                                    if (kind == PreviewKind.Pdf)
+                                    {
+                                        using var image = PdfiumEngine.Render(path, 0, 150, maximumEdge, token);
+                                        png = image.ToByteArray(MagickFormat.Png);
+                                    }
+                                    else if (extension.Equals(".ai", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        png = RenderIllustratorPreview(path, maximumEdge, token);
+                                    }
+                                    else png = MagickImageEngine.Preview(path, maximumEdge, token);
+                                    token.ThrowIfCancellationRequested();
+                                    await File.WriteAllBytesAsync(temporary, png, token);
+                                }
+                                Verify(stamp); token.ThrowIfCancellationRequested();
+                                File.Move(temporary, cache, overwrite: true);
+                                TrimCache();
                             }
-                            else png = MagickImageEngine.Preview(path, maximumEdge);
-                            token.ThrowIfCancellationRequested();
-                            await File.WriteAllBytesAsync(temporary, png, token);
+                            finally { DeleteTemporary(temporary); }
                         }
-                        Verify(stamp); token.ThrowIfCancellationRequested();
-                        File.Move(temporary, cache, overwrite: false);
-                        TrimCache();
                     }
-                    finally { DeleteTemporary(temporary); }
+                    finally { previewGate.Release(); }
                 }
                 token.ThrowIfCancellationRequested();
                 Verify(stamp);
-                return new PreviewResult(kind, Png: await File.ReadAllBytesAsync(cache, token), Message: kind switch
-                { PreviewKind.Video => "视频首帧", PreviewKind.Pdf => "PDF 首页", _ => null });
+                var previewMessage = kind switch
+                {
+                    PreviewKind.Video => "视频首帧",
+                    PreviewKind.Pdf => "PDF 首页",
+                    _ when extension.Equals(".psd", StringComparison.OrdinalIgnoreCase) => "PSD 合成层",
+                    _ when extension.Equals(".psb", StringComparison.OrdinalIgnoreCase) => "PSB 合成层",
+                    _ when extension.Equals(".ai", StringComparison.OrdinalIgnoreCase) => "AI 预览",
+                    _ => null
+                };
+                return new PreviewResult(kind, Png: await File.ReadAllBytesAsync(cache, token), Message: previewMessage);
             }, token);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         { throw Friendly(error); }
-        finally { previewGate.Release(); }
+    }
+
+    private static PreviewResult ReadWordPreview(string path, CancellationToken token)
+    {
+        const int maxChars = 16_384;
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var archive = new ZipArchive(input, ZipArchiveMode.Read);
+        var body = archive.GetEntry(OfficeXmlText.WordBody);
+        if (body is null) return new(PreviewKind.Unsupported, Message: "未找到 Word 文档正文。");
+        using var xml = body.Open();
+        var text = new StringBuilder(2048);
+        OfficeXmlText.AppendRuns(xml, text, maxChars + 1, token, preserveBreaks: true);
+        if (text.Length == 0) return new(PreviewKind.Unsupported, Message: "此 Word 文档没有可提取的文字。");
+        bool shortened = text.Length > maxChars;
+        if (shortened) text.Length = char.IsHighSurrogate(text[maxChars - 1]) ? maxChars - 1 : maxChars;
+        return new(PreviewKind.Text, Text: text.ToString().TrimEnd(),
+            Message: shortened ? "Word 正文速览 · 仅显示开头" : "Word 正文速览");
     }
 
     public async Task ClearPreviewCacheAsync(CancellationToken token)
@@ -303,6 +357,25 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
 
         static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
         ConversionItemResult Skipped() => new(item, null, $"已跳过同名输出：{Path.GetFileName(target)}") { Skipped = true };
+    }
+
+    private static byte[] RenderIllustratorPreview(string path, int maximumEdge, CancellationToken token)
+    {
+        try
+        {
+            using var image = PdfiumEngine.Render(path, 0, 150, maximumEdge, token);
+            return image.ToByteArray(MagickFormat.Png);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception)
+        {
+            try { return MagickImageEngine.Preview(path, maximumEdge, token); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception error)
+            {
+                throw new FileProcessingException("此 AI 文件未包含 PDF 兼容预览流，暂无法直接预览。", error);
+            }
+        }
     }
 
     private static string LocalPath(string supplied)

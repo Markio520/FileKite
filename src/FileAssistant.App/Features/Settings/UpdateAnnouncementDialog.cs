@@ -65,23 +65,7 @@ internal static partial class UpdateAnnouncementDialog
         layoutRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layoutRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var dialog = new ContentDialog
-        {
-            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
-            XamlRoot = xamlRoot,
-            RequestedTheme = theme,
-            Background = ThemeBrush("WorkspaceDialogBrush"),
-            Foreground = ThemeBrush("WorkspaceTextBrush"),
-            BorderBrush = ThemeBrush("WorkspaceBorderBrush"),
-            CornerRadius = new CornerRadius(12),
-            Content = layoutRoot
-        };
-        dialog.Resources["ContentDialogMinWidth"] = 420d;
-        dialog.Resources["ContentDialogMinHeight"] = 0d;
-        dialog.Resources["ContentDialogPadding"] = new Thickness(0);
-        dialog.Resources["ContentDialogTitleMargin"] = new Thickness(0);
-        dialog.Resources["ContentDialogSeparatorThickness"] = new Thickness(0);
-        dialog.Resources["ContentDialogTopOverlay"] = new SolidColorBrush(Colors.Transparent);
+        var dialog = ResizableDialogShell.CreateFramelessDialog(xamlRoot, theme, layoutRoot, cornerRadius: 12, minWidth: 420);
         AutomationProperties.SetAutomationId(dialog, "StartupUpdateDialog");
         AutomationProperties.SetName(dialog, InterfaceText.Get($"纸鸢 v{release.Version} 已发布", $"FileKite v{release.Version} is available"));
 

@@ -21,47 +21,111 @@ public sealed partial class SettingsDialog
     private Button? wheelTriggerRecordButton;
     private Action? showRecordedChord;
 
+    private const double ShortcutControlWidth = 196;
+
     private void BuildShortcuts()
     {
-        AddSection("免打扰与场景暂停", "Do not disturb and scene pauses", "全屏 游戏 演示 排除名单 进程 免打扰 暂停 fullscreen game presentation exclusions pause",
-            BuildShortcutFocus);
-        AddSection("全局唤起热键", "Global shortcuts", "快捷键 键帽 录制 唤醒 呼出 托盘 快捷轮盘 轮盘 触发 触发键 侧键 X1 X2 中键 Alt+Q drop keyboard shortcut hotkey register wheel radial trigger mouse Alt+Space Ctrl+Shift+F",
+        AddSection("快捷键总表", "Shortcuts overview",
+            "快捷键 键帽 录制 唤醒 呼出 快捷轮盘 轮盘 触发 触发键 侧键 X1 X2 中键 Alt+Q 空格 预览 QuickLook Space Alt+C Ctrl+F F5 Ctrl+, keyboard shortcut hotkey register wheel radial trigger mouse spacebar Alt+Space Ctrl+Shift+F",
             cards =>
         {
-            ShortcutRow(cards, ShortcutAction.ToggleWindow, T("呼出 / 隐藏主窗口", "Show or hide the main window"),
-                T("驻留系统托盘时，在任意界面唤起或收起工作区", "Bring the workspace forward or hide it from anywhere while it is in the tray."));
-            ShortcutRow(cards, ShortcutAction.GlobalSearch, T("全局悬浮搜索", "Open floating search"),
-                T("在任意界面搜索并打开文件或应用", "Search and open files or apps from anywhere."));
-            WheelTriggerRow(cards);
-            ChoiceRow(cards, T("悬浮搜索默认筛选", "Default floating search filter"), s => s.LauncherDefault, (s, v) => s with { LauncherDefault = v },
-                Enum.GetValues<Core.Features.Launcher.LauncherFilter>().Select(v => (v, T(FloatingSearch.LauncherWindow.FilterLabel(v), v.ToString()))).ToArray());
-            ChoiceRow(cards, T("将外部文件拖入托盘图标时默认送入", "When dropping files on the tray icon"), s => s.DropTarget,
-                (s, v) => s with { DropTarget = v },
-            [
-                (DropDestination.Staging, T("文件暂存区（并唤起窗口）", "Staging area and show window")),
-                (DropDestination.CurrentModule, T("当前停留的功能模块", "Current workspace module")),
-                (DropDestination.SilentStaging, T("静默收入暂存区", "Add to staging silently"))
-            ]);
+            cards.Children.Add(BentoGroup(g =>
+            {
+                g.AddSubheader(T("全局唤起（任意界面可用）", "Global shortcuts (available anywhere)"), T("4 项", "4 items"));
+                ShortcutRow(g, ShortcutAction.ToggleWindow, T("呼出 / 隐藏主窗口", "Show or hide the main window"),
+                    T("驻留系统托盘时，在任意界面快速唤起或收起工作区", "Bring the workspace forward or hide it from anywhere while it is in the tray."),
+                    "\uE737", badgeBrushKey: "WorkspaceCategoryDocumentBrush");
+                ShortcutRow(g, ShortcutAction.GlobalSearch, T("全局悬浮搜索", "Open floating search"),
+                    T("在任意界面毫秒级检索并打开文件、目录或应用", "Search and open files, folders, or apps from anywhere."),
+                    "\uE721", badgeBrushKey: "WorkspaceCategoryImageBrush");
+                WheelTriggerRow(g);
+
+                var qlSwitch = Switch(T("全局空格快速预览 (QuickLook)", "Global Spacebar Quick Look"),
+                    s => s.GlobalQuickLook, (s, v) => s with { GlobalQuickLook = v });
+                g.Row(T("全局空格快速预览 (QuickLook)", "Global Spacebar Quick Look"), KeycapSwitchHost("Space", qlSwitch),
+                    T("在桌面或 Windows 资源管理器选中文件按空格秒开预览，自动避开输入框与免打扰",
+                      "Press Space on selected files on Desktop or File Explorer to preview instantly. Skips text inputs and DND."),
+                    "\uE890", minInline: 345, badgeBrushKey: "WorkspaceCategoryFolderBrush");
+
+                g.AddSubheader(T("工作区内部（主窗口内生效）", "Workspace shortcuts (active in main window)"), T("5 项", "5 items"));
+                ShortcutRow(g, ShortcutAction.QuickLook, T("快速预览选中文件 (QuickLook)", "Quick Look for the selected file"), glyph: "\uE890", compact: true);
+                ShortcutRow(g, ShortcutAction.Compare, T("图片转换压缩前后画质对比", "Compare image quality before and after conversion"), glyph: "\uEB9F", compact: true);
+                ShortcutRow(g, ShortcutAction.Filter, T("聚焦当前页面筛选搜索框", "Focus the current page’s filter box"), glyph: "\uE721", compact: true);
+                ShortcutRow(g, ShortcutAction.Refresh, T("刷新当前目录或检索列表", "Refresh the current folder or search results"), glyph: "\uE72C", compact: true);
+                ShortcutRow(g, ShortcutAction.Settings, T("打开设置窗口", "Open settings"), glyph: "\uE713", compact: true);
+            }));
         }, () => ActionButton(T("恢复默认", "Restore defaults"), async () =>
         {
             EndRecording();
             SetShortcutResult(await App.ResetShortcutsAsync());
         }));
-        AddSection("工作区内部快捷键", "Workspace shortcuts", "录制 键盘 快捷键 QuickLook Space Alt+C Ctrl+F F5 Ctrl+,",
+
+        AddSection("智能游戏守护与免打扰", "Game focus guard & do not disturb",
+            "全屏 游戏 演示 排除名单 进程 免打扰 暂停 fullscreen game presentation exclusions pause",
+            BuildShortcutFocus);
+
+        AddSection("唤起与托盘偏好", "Launch & tray behavior",
+            "双击 Ctrl 双击Ctrl 悬浮搜索 筛选 托盘 拖入 默认送入 double ctrl drop tray filter launcher",
             cards =>
         {
-            ShortcutRow(cards, ShortcutAction.QuickLook, T("快速预览选中文件 (QuickLook)", "Quick Look for the selected file"));
-            ShortcutRow(cards, ShortcutAction.Compare, T("图片转换压缩前后画质对比", "Compare image quality before and after conversion"));
-            ShortcutRow(cards, ShortcutAction.Filter, T("聚焦当前页面筛选搜索框", "Focus the current page’s filter box"));
-            ShortcutRow(cards, ShortcutAction.Refresh, T("刷新当前目录或检索列表", "Refresh the current folder or search results"));
-            ShortcutRow(cards, ShortcutAction.Settings, T("打开设置窗口", "Open settings"));
+            cards.Children.Add(BentoGroup(g =>
+            {
+                g.SwitchRow(
+                    T("双击 Ctrl 辅助呼出悬浮搜索", "Double-tap Ctrl to open floating search"),
+                    s => s.DoubleCtrlLauncher,
+                    (s, v) => s with { DoubleCtrlLauncher = v },
+                    T("默认关闭；开启后与现有全局搜索热键共存，自动避开复制粘贴等组合键及游戏免打扰",
+                      "Off by default. Works alongside your global search shortcut and skips Ctrl chords and DND."),
+                    "\uE765");
+                g.Row(T("悬浮搜索默认筛选", "Default floating search filter"),
+                    Select(T("悬浮搜索默认筛选", "Default floating search filter"), s => s.LauncherDefault,
+                        v => Save(s => s with { LauncherDefault = v }),
+                        Enum.GetValues<Core.Features.Launcher.LauncherFilter>().Select(v => (v, T(FloatingSearch.LauncherWindow.FilterLabel(v), v.ToString()))).ToArray(),
+                        ShortcutControlWidth),
+                    T("通过全局热键唤起悬浮搜索时的初始匹配类别", "Initial filter category when opening floating search."),
+                    "\uE71C");
+                g.Row(T("将外部文件拖入托盘图标时默认送入", "When dropping files on the tray icon"),
+                    Select(T("将外部文件拖入托盘图标时默认送入", "When dropping files on the tray icon"), s => s.DropTarget,
+                        v => Save(s => s with { DropTarget = v }),
+                    [
+                        (DropDestination.Staging, T("文件暂存区（并唤起窗口）", "Staging area and show window")),
+                        (DropDestination.CurrentModule, T("当前停留的功能模块", "Current workspace module")),
+                        (DropDestination.SilentStaging, T("静默收入暂存区", "Add to staging silently"))
+                    ], ShortcutControlWidth),
+                    T("决定文件送往暂存区、当前停留模块或静默收入", "Choose where files dropped onto the tray icon are sent."),
+                    "\uE896");
+            }));
         });
+    }
+
+    private Grid KeycapSwitchHost(string keycapLabel, ToggleSwitch toggle)
+    {
+        var capText = Label(keycapLabel);
+        capText.FontSize = 11.5;
+        capText.FontWeight = FontWeights.SemiBold;
+        var cap = new Border
+        {
+            Child = capText,
+            MinWidth = 44,
+            MinHeight = 23,
+            Padding = new(8, 2, 8, 2),
+            CornerRadius = new(6),
+            Opacity = 0.85,
+            Style = LocalStyle("SettingKeycap"),
+            BorderThickness = new(1),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var inner = Horizontal(10, cap, toggle);
+        inner.HorizontalAlignment = HorizontalAlignment.Right;
+        var host = new Grid { MinWidth = ShortcutControlWidth, VerticalAlignment = VerticalAlignment.Center };
+        host.Children.Add(inner);
+        return host;
     }
 
     private static string FormatWheelChord(string chord) =>
         string.Join(" + ", chord.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
-    private void WheelTriggerRow(StackPanel cards)
+    private void WheelTriggerRow(BentoGroupBuilder group)
     {
         var title = T("呼出快捷轮盘", "Open quick wheel");
         var description = T("在任意界面按住鼠标侧键、中键或组合键呼出快捷轮盘", "Hold a mouse button or shortcut anywhere to open the quick wheel.");
@@ -69,15 +133,15 @@ public sealed partial class SettingsDialog
         {
             Style = LocalStyle("SettingDropDownStyle"),
             MinWidth = 0,
-            Width = 212,
+            Width = ShortcutControlWidth,
             FontSize = 12.5
         };
         NameControl(dropdown, T("呼出快捷轮盘触发键", "Quick wheel trigger"), "Settings.Wheel.Trigger");
 
         var recordBtn = new Button
         {
-            Style = LocalStyle("SettingButton"),
-            Width = 212,
+            Style = LocalStyle("SettingRecorderPill"),
+            Width = ShortcutControlWidth,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             Visibility = Visibility.Collapsed
         };
@@ -92,10 +156,11 @@ public sealed partial class SettingsDialog
         controlHost.Children.Add(recordBtn);
 
         var warning = Label("", "SettingWarning");
-        var left = new StackPanel { Spacing = 2 };
-        left.Children.Add(Texts(title, description));
-        left.Children.Add(warning);
-        cards.Children.Add(Card(Pair(left, controlHost, 383), 56));
+        var textStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        textStack.Children.Add(Label(title));
+        textStack.Children.Add(Label(description, "SettingCaption"));
+        textStack.Children.Add(warning);
+        group.AddCustom(Pair(Leading(TintedIconBadge("\uE7C1", "WorkspaceCategoryMediaBrush"), textStack), controlHost, 383), minHeight: 58);
 
         void Refresh(AppSettings s)
         {
@@ -191,14 +256,40 @@ public sealed partial class SettingsDialog
         });
     }
 
-    private void ShortcutRow(StackPanel cards, ShortcutAction action, string title, string? description = null)
+    private void ShortcutRow(
+        BentoGroupBuilder group,
+        ShortcutAction action,
+        string title,
+        string? description = null,
+        string? glyph = null,
+        string? badgeBrushKey = null,
+        bool compact = false)
     {
-        var control = new Button { Style = LocalStyle("SettingBareButton"), HorizontalAlignment = HorizontalAlignment.Right };
+        var control = new Button
+        {
+            Style = LocalStyle("SettingRecorderPill"),
+            Width = compact ? 138 : ShortcutControlWidth,
+            MinHeight = compact ? 29 : 32,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
         AutomationProperties.SetAutomationId(control, "Settings.Shortcut." + action);
         var warning = Label("", "SettingWarning");
-        var left = new StackPanel { Spacing = 2 };
-        left.Children.Add(Texts(title, description)); left.Children.Add(warning);
-        cards.Children.Add(Card(Pair(left, control, 345), description is null ? 48 : 56));
+        var textStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        textStack.Children.Add(Label(title));
+        if (!string.IsNullOrEmpty(description)) textStack.Children.Add(Label(description, "SettingCaption"));
+        textStack.Children.Add(warning);
+        FrameworkElement left = glyph is null
+            ? textStack
+            : Leading(
+                badgeBrushKey is not null
+                    ? TintedIconBadge(glyph, badgeBrushKey, compact ? 28 : 32, compact ? 13.5 : 15)
+                    : IconBadge(glyph, compact ? 28 : 32, compact ? 13.5 : 15),
+                textStack);
+        group.AddCustom(
+            Pair(left, control, 345),
+            minHeight: compact ? 44 : (description is null ? 50 : 58),
+            padding: compact ? new(16, 8, 16, 8) : new(16, 11, 16, 11),
+            dividerLeft: glyph is null ? 16 : (compact ? 56 : 60));
         string previous = "";
         void Refresh()
         {
@@ -208,7 +299,7 @@ public sealed partial class SettingsDialog
             {
                 control.Content = Keycaps(chord);
                 previous = chord;
-                NameControl(control, title + " · " + chord + " · " + T("录制快捷键", "Record shortcut"));
+                NameControl(control, title + " · " + chord + " · " + T("点击录制快捷键", "Click to record shortcut"));
             }
             bool occupied = App.ShortcutWarnings.TryGetValue(action, out var reason);
             warning.Visibility = Visible(occupied);
@@ -231,7 +322,7 @@ public sealed partial class SettingsDialog
 
     private SettingsFlowPanel Keycaps(string chord)
     {
-        var keys = Flow(4);
+        var keys = Flow(5);
         foreach (var part in chord.Split('+'))
         {
             if (keys.Children.Count > 0) keys.Children.Add(Label("+", "SettingCaption"));
@@ -239,8 +330,8 @@ public sealed partial class SettingsDialog
             text.FontSize = 11.5; text.FontWeight = FontWeights.SemiBold; text.TextAlignment = TextAlignment.Center;
             keys.Children.Add(new Border
             {
-                Child = text, MinWidth = 24, MinHeight = 23, Padding = new(6, 1, 6, 2), CornerRadius = new(4),
-                Style = LocalStyle("SettingKeycap"), BorderThickness = new(1, 1, 1, 2)
+                Child = text, MinWidth = 26, MinHeight = 23, Padding = new(7, 2, 7, 2), CornerRadius = new(6),
+                Style = LocalStyle("SettingKeycap"), BorderThickness = new(1)
             });
         }
         return keys;

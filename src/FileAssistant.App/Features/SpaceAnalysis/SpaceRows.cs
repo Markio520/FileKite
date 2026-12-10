@@ -31,6 +31,7 @@ public sealed class SpaceRow(SpaceSnapshot snapshot, int id, string programLabel
         return parentBytes > 0 ? Math.Clamp(100.0 * entry.TotalBytes(logical) / parentBytes, 0, 100) : 0;
     }
     public Microsoft.UI.Xaml.Visibility ShowShareBar => SharePercent >= 1.0 ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    public double ShareScale => Math.Clamp(SharePercent / 100.0, 0, 1.0);
     public Microsoft.UI.Xaml.GridLength ShareFillStar => new(Math.Clamp(SharePercent, 0, 100), Microsoft.UI.Xaml.GridUnitType.Star);
     public Microsoft.UI.Xaml.GridLength ShareRestStar => new(Math.Clamp(100.0 - SharePercent, 0.01, 100), Microsoft.UI.Xaml.GridUnitType.Star);
     public string Allocated => SpaceLabels.Allocated(Entry);
@@ -74,6 +75,26 @@ public sealed record SpaceFolderRow(int Id, string Name, string Size, double Per
 }
 public sealed record SpaceTypeRow(SpaceKind Kind, string Name, string Count, string Size, double Percent, string Unknown, Microsoft.UI.Xaml.Media.Brush Color);
 public sealed record SpaceReviewRow(int Id, string Path, string Kind, string Size);
+
+public sealed record SpaceGrowthRow(
+    string Name,
+    string ParentCaption,
+    string FullPath,
+    string BeforeAfter,
+    string DeltaText,
+    string StatusTag,
+    double SharePercent,
+    bool IsPositive,
+    bool IsRemoved,
+    Microsoft.UI.Xaml.Media.Brush DeltaBrush,
+    Microsoft.UI.Xaml.Media.Brush BadgeBackground)
+{
+    public Microsoft.UI.Xaml.Visibility HasParent => ParentCaption.Length > 0 ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    public Microsoft.UI.Xaml.Visibility HasTag => StatusTag.Length > 0 ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+    public double ShareScale => Math.Clamp(SharePercent / 100.0, 0.02, 1.0);
+    public Microsoft.UI.Xaml.GridLength ShareFillStar => new(Math.Clamp(SharePercent, 2, 100), Microsoft.UI.Xaml.GridUnitType.Star);
+    public Microsoft.UI.Xaml.GridLength ShareRestStar => new(Math.Clamp(100.0 - SharePercent, 0.01, 100), Microsoft.UI.Xaml.GridUnitType.Star);
+}
 
 internal static class SpaceLabels
 {
