@@ -6,6 +6,8 @@ namespace FileAssistant.Core.Settings;
 public sealed record PublishedRelease(Version Version, Uri Page, string Notes)
 {
     public ReleaseAsset? Package { get; private init; }
+    public ReleaseAsset? Manifest { get; private init; }
+    public IReadOnlyDictionary<Version, ReleaseAsset> Deltas { get; private init; } = new Dictionary<Version, ReleaseAsset>();
     public ReleaseAsset? Checksum { get; private init; }
 
     public static PublishedRelease? Parse(JsonElement release, Uri releasesPage, Architecture? architecture = null)
@@ -65,6 +67,18 @@ public sealed record PublishedRelease(Version Version, Uri Page, string Notes)
             return result;
         }
         if (package is null) return result;
+        string stem = Path.GetFileNameWithoutExtension(package.Name);
+        var deltas = new Dictionary<Version, ReleaseAsset>();
+        string prefix = stem + ".from-v";
+        foreach (var group in available)
+        {
+            var name = group.Key;
+            if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
+            if (name.Length <= prefix.Length + 4 || !Version.TryParse(name[prefix.Length..^4], out var from) ||
+                from >= version || from.Build < 0 || from.ToString(3) != name[prefix.Length..^4] || ReadAsset(name) is not { Sha256: not null } asset) continue;
+            deltas[from] = asset;
+        }
+        result = result with { Manifest = ReadAsset(stem + ".manifest.json"), Deltas = deltas };
         string[] checksums = [package.Name + ".sha256", Path.ChangeExtension(package.Name, ".sha256"), "SHA256SUMS.txt", "SHA256SUMS"];
         foreach (var name in checksums)
         {

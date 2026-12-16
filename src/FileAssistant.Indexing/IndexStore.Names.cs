@@ -369,10 +369,81 @@ public sealed partial class IndexStore
         return ids;
     }
 
+    // Only ordinary first pages reach this cache. The cursor has already checked the
+    // committed generation in its read transaction. Never mix visibility maps or keep
+    // an old one alive when the user changes exclusions.
+    private sealed record NamePage(string Generation, SearchVisibility? Visibility, string Term, string? Extension,
+        bool Pinyin, int Take, IReadOnlyList<SearchFile> Rows, int Total);
+    private readonly List<NamePage> recentNames = [];
+
+    // Query readers hold their own immutable snapshot. Dropping these references
+    // cannot invalidate an active page, selection or transaction.
+    public void ReleaseQueryCaches()
+    {
+        lock (recentNames) recentNames.Clear();
+        Volatile.Write(ref lastDirtyNames, null);
+        Volatile.Write(ref lastVisibility, null);
+        Volatile.Write(ref nameRankVisibility, null);
+    }
+
     internal (IReadOnlyList<SearchFile> Rows, int Total) LiveNames(SqliteConnection db,
         SqliteTransaction tx, string term, int offset, int take, CancellationToken token, SearchVisibility? visibility, bool pinyin,
         string generation, int? knownTotal, string? extension)
     {
+        token.ThrowIfCancellationRequested();
+        bool remember = offset == 0 && take is > 0 and <= 256 && term.Length <= 256;
+        if (remember)
+        {
+            lock (recentNames)
+            {
+                foreach (var page in recentNames)
+                    if (page.Generation == generation && page.Visibility == visibility && page.Term == term &&
+                        page.Extension == extension && page.Pinyin == pinyin && page.Take == take)
+                        return (page.Rows, page.Total);
+            }
+        }
+        var result = ReadLiveNames(db, tx, term, offset, take, token, visibility, pinyin, generation, knownTotal, extension);
+        if (remember && result.Rows.Sum(row => row.FullPath.Length) <= 32768)
+        {
+            token.ThrowIfCancellationRequested();
+            lock (recentNames)
+            {
+                if (recentNames.Count > 0 && (recentNames[0].Generation != generation || recentNames[0].Visibility != visibility))
+                    recentNames.Clear();
+                if (recentNames.Count == 4) recentNames.RemoveAt(0);
+                recentNames.Add(new(generation, visibility, term, extension, pinyin, take, result.Rows, result.Total));
+            }
+        }
+        return result;
+    }
+
+    private (IReadOnlyList<SearchFile> Rows, int Total) ReadLiveNames(SqliteConnection db,
+        SqliteTransaction tx, string term, int offset, int take, CancellationToken token, SearchVisibility? visibility, bool pinyin,
+        string generation, int? knownTotal, string? extension)
+    {
+        const string fields = "d.prefix||e.name,e.attrs,e.logical,e.modified";
+        if (term.Length == 0 && extension is null && knownTotal is { } visible && HasPackedNames(db, tx))
+        {
+            // For an unfiltered page the canonical live_name_order B-tree
+            // already interleaves all inserts/deletes. Only equal-name groups
+            // need sorting by full path, even with a long journal backlog.
+            using var prefix = Command(db, tx, "SELECT " + fields + """
+                  FROM entries e INDEXED BY live_name_order CROSS JOIN live_dirs d ON d.id=e.parent
+                  WHERE e.id>0
+                """ + (visibility is null ? "" : " AND SEARCH_VISIBLE(e.id)") + """
+                  ORDER BY e.name COLLATE WINORD,(d.prefix||e.name) COLLATE WINORD,(d.prefix||e.name) COLLATE BINARY
+                  LIMIT $p0 OFFSET $p1
+                """, take, offset);
+            var first = new List<SearchFile>(Math.Min(take, Math.Max(0, visible - offset)));
+            using var prefixRows = prefix.ExecuteReader();
+            while (prefixRows.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                first.Add(ReadFile(prefixRows));
+            }
+            return (first, visible);
+        }
+
         var dirty = DirtyNameIds(db, tx, generation, token);
         var key = extension ?? term.ToUpperInvariant();
         string changed = " WHERE e.id IN (SELECT id FROM live_dirty)" + (visibility == null ? "" : " AND SEARCH_VISIBLE(e.id)") + " AND ";
@@ -385,12 +456,20 @@ public sealed partial class IndexStore
         }
         else changed += "instr(e.name_key,$p0)>0";
 
-        int deltaCount = dirty.Count;
-        if (dirty.Count != 0 && !knownTotal.HasValue)
+        var matches = new List<int>();
+        if (dirty.Count != 0)
         {
-            using var count = Command(db, tx, "SELECT count(*) FROM entries e" + changed, key);
-            deltaCount = Convert.ToInt32(count.ExecuteScalar());
+            // Read each dirty candidate once. The same IDs supply the exact
+            // count and the merge, including potentially costly pinyin matches.
+            using var delta = Command(db, tx, "SELECT e.id FROM entries e" + changed, key);
+            using var deltaRows = delta.ExecuteReader();
+            while (deltaRows.Read())
+            {
+                token.ThrowIfCancellationRequested();
+                matches.Add(deltaRows.GetInt32(0));
+            }
         }
+        int deltaCount = matches.Count;
         // Only matching changes can precede unchanged rows. Drop the base prefix
         // that must be before this page, then create result objects for the page alone.
         int baseOffset = Math.Max(0, offset - deltaCount);
@@ -408,19 +487,18 @@ public sealed partial class IndexStore
         total = knownTotal ?? checked(total + deltaCount);
         if (take == 0 || offset >= total) return ([], total);
 
-        const string fields = "d.prefix||e.name,e.attrs,e.logical,e.modified";
+        ids.AddRange(matches);
         var serialized = JsonSerializer.Serialize(ids, FileAssistant.Core.Settings.SpaceDataJsonContext.Default.IReadOnlyListInt32);
         using var query = deltaCount == 0
             ? Command(db, tx, "SELECT " + fields + """
                   FROM json_each($p0) i CROSS JOIN entries e ON e.id=i.value
                   CROSS JOIN live_dirs d ON d.id=e.parent ORDER BY i.key
                  """, serialized)
-            : Command(db, tx, "WITH candidates(id) AS (SELECT value FROM json_each($p1) UNION ALL SELECT e.id FROM entries e" + changed + ")" +
-                " SELECT " + fields + """
-                   FROM candidates i CROSS JOIN entries e ON e.id=i.id CROSS JOIN live_dirs d ON d.id=e.parent
+            : Command(db, tx, "SELECT " + fields + """
+                   FROM json_each($p0) i CROSS JOIN entries e ON e.id=i.value CROSS JOIN live_dirs d ON d.id=e.parent
                    ORDER BY e.name COLLATE WINORD,(d.prefix||e.name) COLLATE WINORD,(d.prefix||e.name) COLLATE BINARY
-                   LIMIT $p2 OFFSET $p3
-                  """, key, serialized, take, mergeSkip);
+                   LIMIT $p1 OFFSET $p2
+                  """, serialized, take, mergeSkip);
         var result = new List<SearchFile>(Math.Min(take, total - offset));
         using var rows = query.ExecuteReader();
         while (rows.Read())

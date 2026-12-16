@@ -15,6 +15,82 @@ namespace FileAssistant.App.Features.Preview;
 /// </summary>
 internal static class QuickLookShared
 {
+    internal static bool HandlesNavigation(object source, bool enter)
+    {
+        for (var node = source as DependencyObject; node != null; node = VisualTreeHelper.GetParent(node))
+            if (node is MediaPlayerElement or MediaTransportControls or Slider ||
+                enter && node is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase) return true;
+        return false;
+    }
+
+    internal static string ImageMeta(string? message, int width, int height)
+    {
+        var label = message switch
+        {
+            "PDF 首页" => InterfaceText.Get(message, "First PDF page"),
+            "视频首帧" => InterfaceText.Get(message, "First video frame"),
+            "PSD 合成层" => InterfaceText.Get(message, "PSD composite"),
+            "PSB 合成层" => InterfaceText.Get(message, "PSB composite"),
+            "AI 预览" => InterfaceText.Get(message, "AI preview"),
+            _ => message
+        };
+        var size = width > 0 && height > 0 ? $"{width} × {height}" : "";
+        if (string.IsNullOrWhiteSpace(label)) return size;
+        return size.Length > 0 ? $"{label} · {size}" : label;
+    }
+
+    internal static string RetryLabel => InterfaceText.Get("重试 (F5)", "Retry (F5)");
+    internal static string PlaybackFailure => InterfaceText.Get(
+        "无法播放此媒体。请检查格式和解码器，或用默认应用打开。",
+        "Unable to play this media. Check the format and codecs or open it in the default app.");
+
+    internal static ScrollViewer ZoomViewer(FrameworkElement content)
+    {
+        // Keep the initial fit bounded by the stage while still allowing zoomed content to pan.
+        var viewer = new ScrollViewer
+        {
+            Content = content,
+            Visibility = Visibility.Collapsed,
+            ZoomMode = ZoomMode.Enabled,
+            MinZoomFactor = 1,
+            MaxZoomFactor = 8,
+            HorizontalScrollMode = ScrollMode.Enabled,
+            VerticalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        viewer.SizeChanged += (_, e) =>
+        {
+            content.MaxWidth = e.NewSize.Width;
+            content.MaxHeight = e.NewSize.Height;
+        };
+        void ZoomAt(Windows.Foundation.Point point, float zoom)
+        {
+            double ratio = zoom / viewer.ZoomFactor;
+            viewer.ChangeView(Math.Max(0, (viewer.HorizontalOffset + point.X) * ratio - point.X),
+                Math.Max(0, (viewer.VerticalOffset + point.Y) * ratio - point.Y), zoom, disableAnimation: true);
+        }
+        content.PointerWheelChanged += (_, e) =>
+        {
+            if (!e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control)) return;
+            var pointer = e.GetCurrentPoint(viewer);
+            float factor = pointer.Properties.MouseWheelDelta > 0 ? 1.25f : 0.8f;
+            ZoomAt(pointer.Position, Math.Clamp(viewer.ZoomFactor * factor, viewer.MinZoomFactor, viewer.MaxZoomFactor));
+            e.Handled = true;
+        };
+        viewer.DoubleTapped += (_, e) =>
+        {
+            var point = e.GetPosition(viewer);
+            float zoom = viewer.ZoomFactor > 1 ? 1 : 2;
+            ZoomAt(point, zoom);
+            e.Handled = true;
+        };
+        ToolTipService.SetToolTip(viewer, InterfaceText.Get("Ctrl + 滚轮或双击缩放", "Ctrl + wheel or double-click to zoom"));
+        return viewer;
+    }
+
     internal sealed class PreviewMediaSession
     {
         private readonly Border host;
@@ -78,7 +154,7 @@ internal static class QuickLookShared
             {
                 if (!ReferenceEquals(player, mp) || !isAlive()) return;
                 Cleanup();
-                onFailed(failure.ErrorMessage);
+                onFailed(PlaybackFailure);
             });
             mp.MediaFailed += mediaFailed;
             el.SetMediaPlayer(mp);
@@ -177,7 +253,8 @@ internal static class QuickLookShared
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        hintsStack.Children.Add(Keycap("Space"));
+        var shortcut = App.Preferences.Current.Shortcuts.QuickLook;
+        hintsStack.Children.Add(Keycap(string.IsNullOrWhiteSpace(shortcut) ? "Space" : shortcut));
         hintsStack.Children.Add(HintText(InterfaceText.Get("关闭", "Close")));
         if (includeSwitchArrows)
         {

@@ -113,16 +113,21 @@ public class SelectionDropDown : DropDownButton
         choices.RequestedTheme = ActualTheme;
         // Presenter padding is shared with the styles, so wider buttons keep a matching popup.
         var padding = (Thickness)Application.Current.Resources["SelectionDropDownPopupPadding"];
-        choices.MinWidth = Math.Max(0, ActualWidth - padding.Left - padding.Right - 2);
+        var viewport = XamlRoot.Size;
+        choices.MaxHeight = Math.Clamp(viewport.Height - padding.Top - padding.Bottom - 18, 32, 400);
+        choices.MaxWidth = Math.Max(0, viewport.Width - padding.Left - padding.Right - 18);
+        choices.MinWidth = Math.Clamp(ActualWidth - padding.Left - padding.Right - 2, 0, choices.MaxWidth);
         AutomationProperties.SetName(choices, AutomationProperties.GetName(this));
     }
 
     private void Menu_Opened(object? sender, object e)
     {
         if (choices is null) return;
-        if (choices.SelectedItem is { } selected) choices.ScrollIntoView(selected);
+        var focus = choices.SelectedItem ?? choices.Items.FirstOrDefault();
+        if (focus is null) return;
+        choices.ScrollIntoView(focus);
         choices.UpdateLayout();
-        if (choices.ContainerFromItem(choices.SelectedItem) is ListViewItem item) item.Focus(openingFocusState);
+        if (choices.ContainerFromItem(focus) is ListViewItem item) item.Focus(openingFocusState);
     }
 
     private void Choices_KeyDown(object sender, KeyRoutedEventArgs e)

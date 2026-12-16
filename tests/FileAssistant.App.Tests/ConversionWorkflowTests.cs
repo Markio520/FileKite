@@ -16,6 +16,29 @@ public sealed class ConversionWorkflowTests
     private readonly OutputsViewModel outputs = new(new Interaction());
     private readonly ProcessingJobsViewModel jobs = new();
 
+    [Fact]
+    public void Type_selection_and_compression_preserve_scope_and_reset_on_clear()
+    {
+        var vm = new ConversionViewModel(service, input, outputs, jobs);
+        input.AddSearchFiles([new(@"C:\one.jpg", false, 1, null), new(@"C:\two.mp3", false, 1, null)]);
+        Assert.False(vm.HasFormats);
+        vm.SelectType(vm.TypeChoices.Single(choice => choice.Kind == "图片"));
+        Assert.Equal("one.jpg", Assert.Single(input.EffectiveEntries).Name);
+        input.SearchText = "two";
+        Assert.True(vm.HasHiddenSelectionWarning);
+        vm.ModeValue = (int)ConversionMode.Process;
+        vm.PresetValue = 1;
+        vm.MaximumEdge = 720;
+        vm.ApplyScenarioPreset("jpg");
+        Assert.Equal(720, vm.MaximumEdge);
+        vm.ClearSelectionCommand.Execute(null);
+        Assert.False(vm.HasHiddenSelectionWarning);
+        input.ClearCommand.Execute(null);
+        Assert.Equal(0, vm.ModeValue);
+        Assert.Equal(0, vm.PresetValue);
+        Assert.Equal(0, vm.MaximumEdge);
+    }
+
     [Fact] public async Task Card_previews_follow_full_source_paths_and_survive_filter_rebuilding()
     {
         var vm = new ConversionViewModel(service, input, outputs, jobs);
@@ -71,6 +94,10 @@ public sealed class ConversionWorkflowTests
         vm.MaximumEdge = 100;
         Assert.False(input.VisibleFiles[0].NamePreview.IsVisible); Assert.Empty(vm.PreviewDetails);
         Assert.True(vm.HasOutputs); // Existing output history remains accessible.
+        Assert.True(vm.HasLastResult);
+        vm.ShowLastResultCommand.Execute(null);
+        Assert.True(vm.ShowResultPanel);
+        Assert.Equal("→ actual (2).png", input.VisibleFiles[0].NamePreview.Text);
     }
 
     [Fact] public async Task Failed_conversion_does_not_present_planned_path_as_an_output()

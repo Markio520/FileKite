@@ -5,7 +5,8 @@ public sealed class BatchExecutionSlots(int maximum = 0)
 {
     private readonly object gate = new();
     private int limit = Resolve(maximum);
-    private int active;
+    private int active, waitingExclusive;
+    private bool exclusive;
     private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public int Limit { get { lock (gate) return limit; } }
@@ -29,7 +30,7 @@ public sealed class BatchExecutionSlots(int maximum = 0)
             lock (gate)
             {
                 token.ThrowIfCancellationRequested();
-                if (active < limit)
+                if (!exclusive && waitingExclusive == 0 && active < limit)
                 {
                     active++;
                     return new Lease(this);
@@ -37,6 +38,39 @@ public sealed class BatchExecutionSlots(int maximum = 0)
                 wait = changed.Task;
             }
             await wait.WaitAsync(token).ConfigureAwait(false);
+        }
+    }
+
+    // Stop admitting new batches while a migration waits for existing file operations to drain.
+    public async ValueTask<IDisposable> EnterExclusiveAsync(CancellationToken token)
+    {
+        lock (gate) waitingExclusive++;
+        try
+        {
+            while (true)
+            {
+                Task wait;
+                lock (gate)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (active == 0)
+                    {
+                        active++;
+                        exclusive = true;
+                        return new Lease(this);
+                    }
+                    wait = changed.Task;
+                }
+                await wait.WaitAsync(token).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            lock (gate)
+            {
+                waitingExclusive--;
+                if (!exclusive && waitingExclusive == 0) WakeWaiters();
+            }
         }
     }
 
@@ -48,6 +82,7 @@ public sealed class BatchExecutionSlots(int maximum = 0)
         lock (gate)
         {
             active--;
+            exclusive = false;
             WakeWaiters();
         }
     }

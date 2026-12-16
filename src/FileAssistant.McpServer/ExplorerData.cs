@@ -17,7 +17,7 @@ public sealed record ExplorerVolume(string Path, string Label, long? TotalBytes,
 public sealed record VolumeList(IReadOnlyList<ExplorerVolume> Volumes, string? Notice);
 public sealed record Breadcrumb(string Name, string Path);
 public sealed record ExplorerEntry(string Path, string Name, bool IsDirectory, long? SizeBytes, long? LogicalBytes,
-    DateTimeOffset? Modified, bool Partial);
+    DateTimeOffset? Modified, bool Partial, string? Snippet = null);
 public sealed record ExplorerPage(string Path, IReadOnlyList<Breadcrumb> Breadcrumbs, IReadOnlyList<ExplorerEntry> Entries,
     long? AttributedBytes, long Total, int Offset, int Limit, string Source, string? Notice)
 {
@@ -78,7 +78,7 @@ public sealed class ExplorerData(string profile)
         return locations;
     }
 
-    public VolumeList ListVolumes(CancellationToken token = default)
+    public VolumeList ListVolumes(CancellationToken token = default, bool includeCategories = true)
     {
         var indexes = Catalog(out var notice);
         var missing = MissingPaths();
@@ -99,7 +99,7 @@ public sealed class ExplorerData(string profile)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* A removable drive can go offline. */ }
             IReadOnlyList<IndexedSpaceCategory>? categories = null;
-            if (info is { HasFullSnapshot: true })
+            if (includeCategories && info is { HasFullSnapshot: true })
             {
                 try
                 {
@@ -226,7 +226,8 @@ public sealed class ExplorerData(string profile)
         var request = new SearchRequest
         {
             Text = query, Scope = scoped ? SearchScope.Folder : SearchScope.Everything, Folder = path, Kind = kind,
-            Offset = offset, PageSize = limit, PinyinSearch = true, IncludeDirectoryUsage = true
+            Offset = offset, PageSize = limit, ContentLimitMB = SearchRules.MayContainContentFilter(query) ? WorkbenchProfile.Resolve(profile).ContentLimit() : null,
+            PinyinSearch = true, IncludeDirectoryUsage = true
         };
         SearchPage page;
         try { page = IndexedFileSearch.Query(sources.Select(i => catalog.ForRoot(i.Root)), request, token, null, missing); }
@@ -234,8 +235,11 @@ public sealed class ExplorerData(string profile)
         {
             return new(path, trail, [], null, 0, offset, limit, "needsIndex", JoinNotice(notice, BuildNotice));
         }
+        var content = ContentPreviewQuery.FromRequest(request);
         var rows = page.Items.Select(f => new ExplorerEntry(f.FullPath, f.Name, f.IsFolder,
-            f.IsFolder ? f.DirectoryUsage?.Bytes : f.Size, f.Size, f.Modified, f.DirectoryUsage?.Partial == true)).ToArray();
+            f.IsFolder ? f.DirectoryUsage?.Bytes : f.Size, f.Size, f.Modified, f.DirectoryUsage?.Partial == true,
+            content?.Terms.Select(term => LocalSearchFiles.TryExtractSnippet(f.FullPath, term, content.LimitMB, token))
+                .FirstOrDefault(snippet => snippet is not null))).ToArray();
         bool partial = page.IsPartialIndex || sources.Any(i => !i.HasFullSnapshot) || !scoped && (path.Length != 0 ||
             DriveInfo.GetDrives().Any(d => d.DriveType is DriveType.Fixed or DriveType.Removable && d.IsReady &&
                 !sources.Any(i => string.Equals(i.Root, d.Name, StringComparison.OrdinalIgnoreCase))));

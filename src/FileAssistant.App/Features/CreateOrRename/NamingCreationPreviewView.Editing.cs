@@ -149,6 +149,14 @@ public sealed partial class NamingCreationPreviewView
     {
         var idx = rows.IndexOf(item);
         if (idx < 0) return;
+        if (idx + 1 < rows.Count ? rows[idx + 1].Indent > item.Indent
+            : overflowLines.Count > 0 && overflowLines[0].Indent > item.Indent)
+        {
+            selectedRows.Clear();
+            selectedRows.Add(item);
+            DeleteSelectedRows();
+            return;
+        }
         selectedRows.Remove(item);
         if (rows.Count == 1)
         {

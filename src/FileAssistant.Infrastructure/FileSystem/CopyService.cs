@@ -136,6 +136,14 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
         var isMove = plan.IsMove;
         var isSkeleton = plan.IsSkeleton;
         var clock = Stopwatch.StartNew();
+        void Checkpoint()
+        {
+            if (progress is not ICopyProgress gate) return;
+            clock.Stop();
+            try { gate.WaitIfPaused(token); }
+            finally { clock.Start(); }
+            token.ThrowIfCancellationRequested();
+        }
         long completedBytes = 0, transferred = 0, lastTick = -100;
         long copyBytes = progress is null ? 0 : plan.CopyBytes;
         string? stopped = null;
@@ -177,6 +185,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
             long fileBytes = 0;
             try
             {
+                Checkpoint();
                 var destination = plan.Request.DirectoryFor(item.Source);
                 CopyFileSystem.CheckPath(destination);
                 CopyFileSystem.CheckPath(item.Source.Path);
@@ -296,6 +305,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                     Emit($"{verbLabel}：{item.Source.Path}", 0, true);
                     void CopyProgress(long bytes)
                     {
+                        Checkpoint();
                         var firstChunk = fileBytes == 0;
                         var bounded = Math.Clamp(bytes, 0, item.Source.Stamp!.Length);
                         transferred += Math.Max(0, bounded - fileBytes);
@@ -318,10 +328,12 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                     }
 
                     Emit($"正在校验：{item.Source.Path}", item.Source.Stamp!.Length, true);
+                    Checkpoint();
                     var copied = CopyFileSystem.StampTrustedParent(temporary, mustHash, token);
                     if (copied.Length != item.Source.Stamp.Length || (mustHash && copied.Hash != sourceHash))
                         throw new IOException("内容校验未通过，未提交正式文件。");
 
+                    Checkpoint();
                     token.ThrowIfCancellationRequested();
                     item = CheckTarget(item, plan, planIndex, token);
                     if (item.Action is CopyAction.Pending or CopyAction.Skip)
@@ -432,6 +444,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
             }
         }
 
+        Guid? savedMoveRecoveryId = null;
         if (isMove && movedRecords.Count > 0)
         {
             try
@@ -444,6 +457,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
                     Kind = CopyRecoveryKind.MoveUndo,
                     MovedItems = movedRecords.ToArray()
                 });
+                savedMoveRecoveryId = moveRecoveryId;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -453,6 +467,7 @@ public sealed class CopyService(string recoveryDirectory, ICopyFileTransfer? tra
 
         return new(plan, results.ToArray(), token.IsCancellationRequested, stopped)
         {
+            MoveRecoveryId = savedMoveRecoveryId,
             Changes = changes.ToArray()
         };
 

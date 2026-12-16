@@ -16,6 +16,7 @@ public partial class ConversionViewModel
 
     partial void OnPlanChanged(ConversionPlan? value)
     {
+        if (value is null && showReportPreviews) return;
         if (value is not null) showReportPreviews = false;
         RebuildFilePreviews();
         NotifyScope();

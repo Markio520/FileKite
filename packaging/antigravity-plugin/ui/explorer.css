@@ -344,6 +344,9 @@ textarea {
     object-fit: cover;
 }
 .brand-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 12.5px;
     font-weight: 600;
     letter-spacing: -0.01em;
@@ -1582,9 +1585,11 @@ dialog.cmd-dialog.recycle .cmd-card {
     font-size: 11px;
     color: var(--muted);
 }
-.formline input,
-.formline select,
+.field:not([type=checkbox]),
+select,
+.batch-rules textarea,
 .cleanup-input {
+    max-width: 100%;
     height: 30px;
     border: 1px solid var(--border);
     border-radius: 7px;
@@ -1595,13 +1600,17 @@ dialog.cmd-dialog.recycle .cmd-card {
     outline: none;
     min-width: 0;
 }
+select option { background: var(--canvas-bg); color: var(--text); }
+.field::placeholder, .batch-rules textarea::placeholder { color: var(--muted); }
+.sub-panel > .field { width: 100%; }
 .cleanup-input {
     flex: 1;
     height: 28px;
     font-size: 11.5px;
 }
-.formline input:focus,
-.formline select:focus,
+.field:focus,
+select:focus,
+.batch-rules textarea:focus,
 .cleanup-input:focus {
     border-color: var(--accent);
 }
@@ -1776,6 +1785,12 @@ dialog.cmd-dialog.recycle .cmd-card {
     background: var(--canvas-bg);
     border: 1px solid var(--border-soft);
 }
+.clean-card.clean-item {
+    align-items: stretch;
+    justify-content: flex-start;
+    min-width: 0;
+}
+.clean-card-head strong, .clean-item .caption { overflow-wrap: anywhere; }
 .clean-item.keep {
     border-color: var(--ok);
 }
@@ -1915,12 +1930,23 @@ input[type="checkbox"] {
         position: static;
         margin-left: 2px;
     }
+    .nav-bar, .diff-footer, .clean-item-right {
+        flex-wrap: wrap;
+        row-gap: 6px;
+    }
+    .nav-bar > .cleanup-input { flex-basis: 100%; }
+    .nav-bar > .crumbs { min-width: min(130px, 100%); }
+    .diff-footer > *, .nav-bar > .group { min-width: 0; }
+    .hover-acts .ask-pill { display: none; }
+    .hover-acts { position: static; transform: none; padding: 0; justify-self: end; }
+    .file-row .hover-acts, .file-row.selected .hover-acts { background: transparent; }
     .filter-box {
         width: 112px;
     }
     .list-head,
     .file-row {
-        grid-template-columns: 26px minmax(0, 1fr) 76px;
+        grid-template-columns: 20px minmax(0, 1fr) 66px 56px;
+        gap: 4px;
         padding-inline: 8px;
     }
     .col-date,
@@ -1937,6 +1963,18 @@ input[type="checkbox"] {
     }
 }
 
+@media (max-width: 414px) {
+    .titlebar { padding-inline: 8px 4px; gap: 4px; }
+    .win-icon-btn { width: 26px; }
+    .conn-pill { display: none; }
+    .rail-item { min-width: 0; overflow: hidden; padding: 6px 1px; gap: 2px; }
+    .rail-item:has(.rail-badge) > .fk-svg { display: none; }
+    .rail-item .rail-badge { margin-left: 0; }
+    .rail-item > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .file-row, .list-head { padding-inline: 4px; grid-template-columns: 18px minmax(0, 1fr) 62px 26px; }
+    .hover-acts [data-preview-path] { display: none; }
+    .formline > label { flex-basis: 100%; }
+}
 @media (forced-colors: active) {
     .rail-item.active,
     .vol-pill.active,
@@ -1947,4 +1985,70 @@ input[type="checkbox"] {
     .size-bar {
         border: 1px solid CanvasText;
     }
+}
+
+.waiting-banner { padding: 7px 12px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.preview-body { overflow: auto; overflow-wrap: anywhere; max-block-size: 65vh; }
+.quicklook-image { display: block; max-inline-size: 100%; max-block-size: 48vh; object-fit: contain; margin-inline: auto; }
+.preview-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.batch-rules textarea {
+    width: 100%;
+    min-height: 5em;
+    resize: vertical;
+    line-height: 1.45;
+    padding-block: 7px;
+}
+.batch-rules .formline > details {
+    flex-basis: 100%;
+    min-width: 0;
+}
+.batch-rules .formline > details[open]::details-content {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+    gap: 8px 12px;
+    padding-top: 10px;
+}
+.formline label:has(textarea) { grid-column: 1 / -1; }
+.formline label:has(input[type=checkbox]) {
+    flex-direction: row-reverse;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
+    min-height: 28px;
+    color: var(--text);
+}
+.formline input[type=checkbox] {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    accent-color: var(--accent);
+}
+meter {
+    flex: 1 1 64px;
+    min-width: 48px;
+    height: 12px;
+    accent-color: var(--accent);
+}
+meter::-webkit-meter-bar { background: var(--field-bg); border: 0; }
+meter::-webkit-meter-optimum-value { background: var(--accent); }
+.cmd-dialog progress { width: 100%; height: 5px; accent-color: var(--accent); }
+.alert-msg { color: var(--danger); }
+.canvas-card:has(#canvas.is-loading)::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 5;
+    height: 2px;
+    width: 35%;
+    background: var(--accent);
+    pointer-events: none;
+    animation: scan-progress 1.15s ease-in-out infinite;
+}
+@keyframes scan-progress {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(290%); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .canvas-card:has(#canvas.is-loading)::before { animation: none; width: 100%; }
 }

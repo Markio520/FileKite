@@ -5,6 +5,27 @@ namespace FileAssistant.Infrastructure.Tests;
 
 public sealed class NamingServiceTests : IDisposable
 {
+    [Fact]
+    public async Task Inline_rename_checks_conflicts_and_identity_and_can_undo_extension_changes()
+    {
+        var service = Service;
+        var initial = FileAt("sample.txt", "data");
+        FileAt("occupied.txt");
+        Assert.Equal(0, (await service.PlanInlineRenameAsync(initial, "occupied.txt", default)).ReadyCount);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.PlanInlineRenameAsync(initial, @"..\escape.txt", default));
+        var plan = await service.PlanInlineRenameAsync(initial, "名字 [1].md", default);
+        var report = await service.ExecuteAsync(plan, null, default);
+        Success(report, 1);
+        Assert.Equal("data", File.ReadAllText(Path.Join(root, "名字 [1].md")));
+        await service.RestoreAsync(report.RecoveryId!, default);
+        Assert.Equal("data", File.ReadAllText(initial));
+        plan = await service.PlanInlineRenameAsync(initial, "stale.txt", default);
+        File.Move(initial, Path.Join(root, "moved.txt"));
+        File.WriteAllText(initial, "replacement");
+        Assert.Equal(NamingOutcome.Failed, (await service.ExecuteAsync(plan, null, default)).Items.Single().Outcome);
+        Assert.Equal("replacement", File.ReadAllText(initial));
+    }
+
     private readonly string root = Path.Combine(Path.GetTempPath(), "FileAssistant-Naming-" + Guid.NewGuid().ToString("N"));
     private NamingService Service => new(Path.Combine(root, "journal"));
 

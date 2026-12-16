@@ -35,4 +35,41 @@
     <EmbeddedResource Include="../../packaging/antigravity-plugin/ui/explorer.html" LogicalName="FileKite.explorer.html" />
     <InternalsVisibleTo Include="FileAssistant.McpServer.Tests" />
   </ItemGroup>
+  <PropertyGroup>
+    <ProxyTarget Condition="'$(RuntimeIdentifier)' == 'win-x64'">x86_64-windows-gnu</ProxyTarget>
+    <ProxyTarget Condition="'$(RuntimeIdentifier)' == 'win-arm64'">aarch64-windows-gnu</ProxyTarget>
+    <ProxyTarget Condition="'$(RuntimeIdentifier)' == 'win-x86'">x86-windows-gnu</ProxyTarget>
+    <ProxyFlags Condition="'$(SharedIndexTrial)' == 'true'">-DSHARED_INDEX_TRIAL</ProxyFlags>
+  </PropertyGroup>
+  <!-- Preserve the managed assembly name and its InternalsVisibleTo contract. -->
+  <Target Name="FileKiteProxy" AfterTargets="_ComputeNETCoreBuildOutputFiles" Condition="'$(AppHostIntermediatePath)' != ''">
+    <PropertyGroup>
+      <ProxyFolder>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)proxy'))</ProxyFolder>
+    </PropertyGroup>
+    <Exec Command="where.exe zig.exe 2&gt;nul" Condition="'$(FileKiteZig)' == ''" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_ZigPaths" />
+    </Exec>
+    <PropertyGroup Condition="'$(FileKiteZig)' == '' and '@(_ZigPaths)' != ''">
+      <FileKiteZig>zig.exe</FileKiteZig>
+    </PropertyGroup>
+    <ItemGroup>
+      <None Remove="$(AppHostIntermediatePath)" />
+      <None Include="$(AppHostIntermediatePath)" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always">
+        <Link>FileKite.McpServer.exe</Link>
+        <Link Condition="'$(FileKiteZig)' != '' and '$(ProxyTarget)' != ''">FileKite.McpHost.exe</Link>
+      </None>
+    </ItemGroup>
+    <Message Condition="'$(FileKiteZig)' == ''" Importance="high" Text="MCP uses the managed stdio entry. Set FileKiteZig to zig.exe for the native proxy." />
+    <ItemGroup Condition="'$(FileKiteZig)' != '' and '$(ProxyTarget)' != ''">
+      <None Include="$(ProxyFolder)/FileKite.McpServer.exe" Link="FileKite.McpServer.exe"
+            CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CompileFileKiteProxy" AfterTargets="FileKiteProxy"
+          Condition="'$(FileKiteZig)' != '' and '$(ProxyTarget)' != ''"
+          Inputs="Proxy/main.c;$(MSBuildProjectFullPath);$(FileKiteZig)" Outputs="$(ProxyFolder)/FileKite.McpServer.exe">
+    <MakeDir Directories="$(ProxyFolder)" />
+    <Exec EnvironmentVariables="TEMP=$(ProxyFolder);TMP=$(ProxyFolder);ZIG_GLOBAL_CACHE_DIR=$(ProxyFolder)/cache"
+          Command="&quot;$(FileKiteZig)&quot; cc -Oz -s -Wall -Werror -municode -target $(ProxyTarget) $(ProxyFlags) Proxy/main.c -lbcrypt -ladvapi32 -lshell32 -lshlwapi -o &quot;$(ProxyFolder)/FileKite.McpServer.exe&quot;" />
+  </Target>
 </Project>

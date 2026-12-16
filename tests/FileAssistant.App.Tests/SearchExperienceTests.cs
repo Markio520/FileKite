@@ -7,6 +7,105 @@ namespace FileAssistant.App.Tests;
 
 public sealed class SearchExperienceTests
 {
+    [Fact]
+    public async Task Refresh_and_navigation_keep_valid_rows_but_reject_stale_multi_selection()
+    {
+        var vm = new SearchViewModel(new Pages(), () => [], TestImports.None);
+        vm.Activate();
+        var rows = vm.Results.Take(50).ToArray();
+        vm.SelectedItem = rows[0];
+        vm.SelectionCount = 1;
+        vm.Deactivate();
+        vm.Activate();
+        await vm.RefreshCommand.ExecuteAsync(null);
+        Assert.True(vm.IsCurrentSelection(rows));
+        Assert.Same(rows[0], vm.SelectedItem);
+        vm.FilePathsChanged(removed: [rows[20].FullPath]);
+        Assert.False(vm.IsCurrentSelection(rows));
+        Assert.Same(rows[0], vm.SelectedItem);
+        vm.Deactivate();
+    }
+
+    [Fact]
+    public async Task ScrollingBothWaysRetainsOnlyTheWindowAndExplicitSelections()
+    {
+        var service = new Pages();
+        var vm = new SearchViewModel(service, () => [], TestImports.None);
+        vm.Activate();
+        var first = vm.Results[0];
+        vm.SelectedItem = first;
+        vm.SelectionCount = 1;
+        while (vm.CanLoadMore)
+        {
+            await vm.LoadMoreCommand.ExecuteAsync(null);
+            Assert.InRange(vm.Results.Count, 1, SearchViewModel.WindowSize + 1);
+            Assert.Same(first, vm.SelectedItem);
+            Assert.Equal(vm.Results.Count, vm.Results.Select(r => r.FullPath).Distinct().Count());
+        }
+        Assert.Equal("2399.txt", vm.Results[^1].Name);
+        Assert.True(vm.CanLoadPrevious);
+        while (vm.CanLoadPrevious) await vm.LoadPreviousCommand.ExecuteAsync(null);
+        Assert.Equal(SearchViewModel.WindowSize, vm.Results.Count);
+        Assert.Same(first, vm.Results[0]);
+        Assert.Equal("0999.txt", vm.Results[^1].Name);
+        Assert.True(vm.CanLoadMore);
+        vm.Deactivate();
+    }
+
+    [Fact]
+    public async Task PartialLastPageScrollsBackWithoutDuplicatesOrLostRows()
+    {
+        var service = new Pages { Count = 1001 };
+        var vm = new SearchViewModel(service, () => [], TestImports.None);
+        vm.Activate();
+        while (vm.CanLoadMore) await vm.LoadMoreCommand.ExecuteAsync(null);
+        Assert.Equal("0001.txt", vm.Results[0].Name);
+        await vm.LoadPreviousCommand.ExecuteAsync(null);
+        Assert.Equal(1000, vm.Results.Count);
+        Assert.Equal("0999.txt", vm.Results[^1].Name);
+        Assert.False(vm.CanLoadPrevious);
+        vm.Deactivate();
+    }
+
+    [Fact]
+    public async Task GenerationChangeDuringDeepPagingRereadsOnlyTheResidentWindow()
+    {
+        var service = new Pages();
+        var vm = new SearchViewModel(service, () => [], TestImports.None);
+        vm.Activate();
+        for (var i = 0; i < 7; i++) await vm.LoadMoreCommand.ExecuteAsync(null);
+        service.Generation = "updated";
+        await vm.LoadMoreCommand.ExecuteAsync(null);
+        Assert.Equal(800, service.Last!.Offset);
+        Assert.Equal(SearchViewModel.WindowSize, service.Last.PageSize);
+        Assert.Equal("0800.txt", vm.Results[0].Name);
+        Assert.Equal("1799.txt", vm.Results[^1].Name);
+        vm.Deactivate();
+    }
+
+    [Theory]
+    [InlineData(135, 95, 1.5, 256)]
+    [InlineData(0, 0, 1, 300)]
+    [InlineData(1500, 900, 2, 2048)]
+    [InlineData(90, 400, 1, 448)]
+    public void PreviewDecodeBudgetUsesDpiAndStableSizeBuckets(double width, double height, double scale, int expected) =>
+        Assert.Equal(expected, FileAssistant.App.Features.Preview.PngImageSizing.DisplayEdge(width, height, scale, 300));
+
+    private sealed class Pages : IFileSearch
+    {
+        public string Generation = "first";
+        public int Count = 2400;
+        public SearchRequest? Last;
+        public Task<SearchPage> SearchAsync(SearchRequest request, IReadOnlyList<SearchFile> batch, IProgress<SearchProgress>? progress, CancellationToken token)
+        {
+            Last = request;
+            var rows = Enumerable.Range(request.Offset, Math.Min(request.PageSize, Count - request.Offset))
+                .Select(i => new SearchFile($@"D:\{i:0000}.txt", false, i, null)).ToArray();
+            return Task.FromResult(new SearchPage(rows, Count, "test") { IndexGeneration = Generation });
+        }
+        public void InvalidateFolder() { }
+    }
+
     private sealed class NavigationReader : IDirectoryContentReader
     {
         public Task<IReadOnlyList<SearchFile>> ReadAsync(string path, CancellationToken token) => Task.FromResult<IReadOnlyList<SearchFile>>(
@@ -225,6 +324,39 @@ public sealed class SearchExperienceTests
         await Settled(vm);
         Assert.Null(search.Last.ModifiedFrom);
         Assert.NotNull(search.Last.ModifiedBefore);
+    }
+
+    [Fact]
+    public async Task Returning_from_an_interrupted_page_allows_index_updates()
+    {
+        var search = new RecordingSearch { HoldNextPage = true };
+        var vm = new SearchViewModel(search, () => [], TestImports.None);
+        vm.Activate();
+        var pending = vm.LoadMoreCommand.ExecuteAsync(null);
+        vm.Deactivate();
+        vm.Activate();
+        Assert.False(vm.IsCancelled);
+        search.NextPage.SetResult(new([], 0, "stale"));
+        await pending;
+        Assert.Single(vm.Results);
+        vm.Deactivate();
+    }
+
+    [Fact]
+    public async Task Refresh_does_not_pin_a_deleted_final_row()
+    {
+        var service = new Pages { Count = 100 };
+        var vm = new SearchViewModel(service, () => [], TestImports.None);
+        vm.Activate();
+        vm.SelectedItem = vm.Results[^1];
+        vm.SelectionCount = 1;
+        service.Count = 99;
+        vm.IndexChanged();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        while (vm.Total != 99) await Task.Delay(20, timeout.Token);
+        Assert.Equal(99, vm.Results.Count);
+        Assert.Null(vm.SelectedItem);
+        vm.Deactivate();
     }
 
     [Fact]

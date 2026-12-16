@@ -182,11 +182,12 @@ internal sealed partial class Probe
             await Until(() => Status() == "当前未检出占用" && Ready(), "Cleared originals were not ready.", 35);
             await Settle(root);
             await SavePng(root, "locksmith-clear", nativeClientWindow: WinRT.Interop.WindowNative.GetWindowHandle(menu));
-            InvokeButton(Part<Button>("Primary"));
+            Require(Equals(Part<Button>("Primary").Content, "完成（关闭）") && Part<Button>("RefreshButton").Visibility == Visibility.Visible, "Missing safe clear actions.");
+            InvokeButton(Part<Button>("RecycleButton"));
             await Confirm(root, false);
             await Until(Ready, "Recycle cancellation did not settle.");
             Require(File.Exists(sample) && File.Exists(protectedFile), "Recycle cancellation changed target files.");
-            InvokeButton(Part<Button>("Primary"));
+            InvokeButton(Part<Button>("RecycleButton"));
             await Confirm(root, true);
             await Until(() => !File.Exists(sample) && !File.Exists(protectedFile) && windows.Count == 0, "Recycle did not remove the two isolated targets.", 35);
             var restricted = Directory.CreateDirectory(Path.Join(profile, "待检测文件夹")).FullName;

@@ -28,6 +28,7 @@ public sealed record NamingPlanItem(Guid Id, NamingSource? Source, string Target
     string? RequestedRelativePath = null, FileStamp? ExistingStamp = null,
     string? TemplatePath = null, NamingSource? CreationTemplate = null)
 {
+    public bool HasConflict { get; init; }
     public bool CanRun => Action is NamingAction.Ready or NamingAction.Numbered;
     public string OriginalName => Source is null ? "新增" : Path.GetFileName(Source.Path);
     public string NewName => Source is null && RelativeTarget is not null ? RelativeTarget : Path.GetFileName(Target);

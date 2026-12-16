@@ -24,7 +24,7 @@ public sealed partial class DuplicateToolbar : UserControl
     }
     private void UpdatePath()
     {
-        ShortScope.Text = Scope.Text.Length == 0 ? "目录或磁盘路径" : FloatingSearch.LauncherWindow.CompactPath(Scope.Text,Math.Max(18,(int)((ScopeBadge.ActualWidth-45)/7)));
+        ShortScope.Text = Scope.Text.Length == 0 ? Settings.InterfaceText.Get("目录或磁盘路径", "Folder or drive path") : FloatingSearch.LauncherWindow.CompactPath(Scope.Text,Math.Max(18,(int)((ScopeBadge.ActualWidth-45)/7)));
         ToolTipService.SetToolTip(ScopeBadge, Scope.Text);
     }
     private void EditScope(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)

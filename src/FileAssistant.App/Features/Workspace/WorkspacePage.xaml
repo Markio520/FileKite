@@ -223,6 +223,9 @@
                                     <ToggleButton x:Name="TopCleanupNav" Tag="cleanup" Style="{StaticResource TitleBarIntegratedTabStyle}" Click="Navigation_Click" AllowDrop="True" DragOver="NavTarget_DragOver" DragLeave="NavTarget_DragLeave" Drop="NavTarget_Drop" controls:WorkspaceLocalization.Name="卸载与清理" controls:WorkspaceLocalization.Tip="卸载与清理（支持直接拖入待清理文件）">
                                         <StackPanel Orientation="Horizontal" Spacing="5"><FontIcon Glyph="&#xE74D;" FontSize="13" /><TextBlock controls:WorkspaceLocalization.Text="卸载清理" /></StackPanel>
                                     </ToggleButton>
+                                    <Button x:Name="TopOverflow" Click="TopOverflow_Click" Style="{StaticResource TitleBarChromeIconStyle}" Visibility="Collapsed" controls:WorkspaceLocalization.Name="更多" controls:WorkspaceLocalization.Tip="更多">
+                                        <FontIcon Glyph="&#xE712;" FontSize="15" />
+                                    </Button>
                                 </StackPanel>
                                 <Border x:Name="TopSlidingBar" Width="16" Height="2" CornerRadius="1" Background="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False">
                                     <Border.RenderTransform><TranslateTransform x:Name="TopSlidingTransform" /></Border.RenderTransform>
@@ -237,6 +240,7 @@
             <TitleBar.RightHeader>
                 <StackPanel Orientation="Horizontal" Spacing="3" Margin="0,0,8,0" VerticalAlignment="Center">
                     <StackPanel x:Name="TopRightQuickPod" Orientation="Horizontal" Spacing="3" Visibility="Collapsed" VerticalAlignment="Center">
+                        <Grid>
                         <ToggleButton x:Name="TopOutputsNav" Tag="outputs" Style="{StaticResource TitleBarIntegratedTabStyle}" Padding="8,0" Click="Navigation_Click" controls:WorkspaceLocalization.Name="文件输出区" controls:WorkspaceLocalization.Tip="文件输出区">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <FontIcon Glyph="&#xE8A5;" FontSize="14" />
@@ -245,9 +249,11 @@
                                 </Border>
                             </StackPanel>
                         </ToggleButton>
-                        <Button x:Name="TopTasksButton" Style="{StaticResource TitleBarChromeIconStyle}" Width="Auto" MinWidth="30" Padding="7,0" Click="TaskQueue_Click" controls:WorkspaceLocalization.Name="任务队列" controls:WorkspaceLocalization.Tip="{x:Bind Jobs.Summary, Mode=OneWay}">
+                        <Border x:Name="OutputIndicator" Width="16" Height="2" CornerRadius="1" Background="{ThemeResource WorkspaceAccentBrush}" VerticalAlignment="Bottom" IsHitTestVisible="False" Visibility="Collapsed" />
+                        </Grid>
+                        <Button x:Name="TopTasksButton" Style="{StaticResource TitleBarChromeIconStyle}" Width="Auto" MinWidth="30" Padding="7,0" Click="TaskQueue_Click" controls:WorkspaceLocalization.Name="任务队列">
                             <StackPanel Orientation="Horizontal" Spacing="5">
-                                <ProgressRing Width="14" Height="14" IsIndeterminate="False" Value="{x:Bind Jobs.RingProgress, Mode=OneWay}" Visibility="{x:Bind Jobs.HasRunningJobs, Mode=OneWay}" Foreground="{ThemeResource WorkspaceAccentBrush}" />
+                                <ProgressRing Width="14" Height="14" IsIndeterminate="{x:Bind Jobs.HasIndeterminateJobs, Mode=OneWay}" Value="{x:Bind Jobs.RingProgress, Mode=OneWay}" Visibility="{x:Bind Jobs.HasRunningJobs, Mode=OneWay}" Foreground="{ThemeResource WorkspaceAccentBrush}" />
                                 <FontIcon x:Name="TopTasksIdleIcon" Glyph="&#xE9D5;" FontSize="14" Visibility="{x:Bind Jobs.IsIdle, Mode=OneWay}" />
                                 <Border x:Name="TopTasksBadge" Background="{ThemeResource WorkspaceSubtleBrush}" CornerRadius="7" Padding="5,1" Visibility="{x:Bind Jobs.HasIdleHistory, Mode=OneWay}">
                                     <TextBlock Text="{x:Bind Jobs.TotalCount, Mode=OneWay}" FontSize="10.5" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
@@ -259,7 +265,8 @@
                     </StackPanel>
 
                     <Button x:Name="TitleMemoryReleaseButton" Style="{StaticResource TitleBarChromeIconStyle}" Click="TitleMemoryRelease_Click"
-                        controls:WorkspaceLocalization.Name="结束分析并释放内存" controls:WorkspaceLocalization.Tip="结束分析并释放内存">
+                        ContextRequested="TitleMemoryRelease_ContextRequested"
+                        controls:WorkspaceLocalization.Name="安全释放内存" controls:WorkspaceLocalization.Tip="安全释放内存，右键查看更多操作">
                         <Viewbox x:Name="TitleMemoryReleaseIcon" Width="15" Height="15" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <Canvas Width="24" Height="24">
                                 <Path Data="M 15.5,3.5 L 12.2,9.8 M 7.5,9.5 L 17.5,9.5 L 19.5,20.5 L 5.5,20.5 Z M 6.6,15.5 L 18.4,15.5"
@@ -410,10 +417,10 @@
                     </Grid>
                 </ToggleButton>
 
-                <Button x:Name="LeftTasksButton" Style="{StaticResource LeftRailTaskButtonStyle}" Click="TaskQueue_Click" controls:WorkspaceLocalization.Name="任务队列" controls:WorkspaceLocalization.Tip="{x:Bind Jobs.Summary, Mode=OneWay}">
+                <Button x:Name="LeftTasksButton" Style="{StaticResource LeftRailTaskButtonStyle}" Click="TaskQueue_Click" controls:WorkspaceLocalization.Name="任务队列">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="18" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <ProgressRing Width="15" Height="15" IsIndeterminate="False" Value="{x:Bind Jobs.RingProgress, Mode=OneWay}" Visibility="{x:Bind Jobs.HasRunningJobs, Mode=OneWay}" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <ProgressRing Width="15" Height="15" IsIndeterminate="{x:Bind Jobs.HasIndeterminateJobs, Mode=OneWay}" Value="{x:Bind Jobs.RingProgress, Mode=OneWay}" Visibility="{x:Bind Jobs.HasRunningJobs, Mode=OneWay}" Foreground="{ThemeResource WorkspaceAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <FontIcon x:Name="LeftTasksIdleIcon" Glyph="&#xE9D5;" FontSize="15" Visibility="{x:Bind Jobs.IsIdle, Mode=OneWay}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <TextBlock x:Name="LeftTasksLabel" Grid.Column="1" Tag="RailLabel" controls:WorkspaceLocalization.Text="{x:Bind Jobs.CompactLabel, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <Grid Grid.Column="2" Tag="RailLabel">

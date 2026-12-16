@@ -3,6 +3,7 @@ using FileAssistant.Core.Engines;
 using FileAssistant.Core.Features.Search;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage.Streams;
 
@@ -11,6 +12,16 @@ namespace FileAssistant.App.Features.Preview;
 public sealed partial class FilePreviewView : UserControl
 {
     private CancellationTokenSource? loading;
+    private bool suspended;
+    internal void SetSuspended(bool value)
+    {
+        if (suspended == value) return;
+        suspended = value;
+        if (!value) { Refresh(); return; }
+        loading?.Cancel();
+        SetSkeleton(false); ClearPreview();
+    }
+
     private string? loadedText;
     private string? loadedTextPath;
     private IReadOnlyList<string>? loadedTerms;
@@ -39,13 +50,45 @@ public sealed partial class FilePreviewView : UserControl
     public FilePreviewView()
     {
         InitializeComponent();
-        Loaded += (_, _) => Refresh();
-        Unloaded += (_, _) => { SetSkeleton(false); loading?.Cancel(); ClearPreview(); };
+        TextPreview.AddHandler(UIElement.DoubleTappedEvent, new DoubleTappedEventHandler(Preview_DoubleTapped), true);
+        Loaded += (_, _) =>
+        {
+            suspended = false;
+            Workspace.WorkspacePage.RegisterPreview(this);
+            Refresh();
+        };
+        Unloaded += (_, _) => { Workspace.WorkspacePage.UnregisterPreview(this); SetSkeleton(false); loading?.Cancel(); ClearPreview(); };
         ActualThemeChanged += (_, _) =>
         {
             if (loadedText is not null && TextViewport.Visibility == Visibility.Visible)
                 SearchTextPreview.Render(TextPreview, TextViewport, loadedText, loadedTextPath!, ActualTheme, 12, loadedTerms);
         };
+    }
+
+    private bool CanExpand(object source, bool allowText)
+    {
+        if (File is null || suspended) return false;
+        for (var node = source as DependencyObject; node != null && node != PreviewFrame;
+            node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (node is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase or Microsoft.UI.Xaml.Controls.Primitives.ScrollBar) return false;
+            if (!allowText && node == TextViewport) return false;
+        }
+        return true;
+    }
+
+    private async void Preview_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (File is not { } file || !CanExpand(e.OriginalSource, false)) return;
+        e.Handled = true;
+        await QuickLookDialog.ShowAsync(this, [file], contentQuery: ContentQuery);
+    }
+
+    private async void Preview_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (File is not { } file || !CanExpand(e.OriginalSource, true)) return;
+        e.Handled = true;
+        await QuickLookDialog.ShowAsync(this, [file], contentQuery: ContentQuery);
     }
 
     private bool skeletonRunning;
@@ -65,7 +108,7 @@ public sealed partial class FilePreviewView : UserControl
     {
         loading?.Cancel();
         loading = null;
-        if (!IsLoaded) return;
+        if (!IsLoaded || suspended) return;
         ClearPreview();
         TextViewport.Visibility = StatusPanel.Visibility = Visibility.Collapsed;
         FallbackIcon.Visibility = Visibility.Visible;
@@ -77,13 +120,15 @@ public sealed partial class FilePreviewView : UserControl
         SetSkeleton(true);
         try
         {
+            await Task.Delay(75, cancellation.Token);
+            var edge = PngImageSizing.DisplayEdge(ActualWidth, PreviewHeight, XamlRoot?.RasterizationScale ?? 1, 700);
             var matchText = await SearchTextPreview.ReadAsync(file, contentQuery, cancellation.Token);
             var result = matchText is not null ? new PreviewResult(PreviewKind.Text, Text: matchText)
-                : await App.FileProcessing.PreviewAsync(file.FullPath, 700, cancellation.Token);
+                : await App.FileProcessing.PreviewAsync(file.FullPath, edge, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             if (result.Png is { } png)
             {
-                var (bitmap, _) = await PngImageSizing.DecodeBitmapAsync(png, 640, cancellation.Token);
+                var (bitmap, _) = await PngImageSizing.DecodeBitmapAsync(png, edge, cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 SetSkeleton(false);
                 PreviewImage.Source = bitmap; FallbackIcon.Visibility = Visibility.Collapsed;
@@ -103,9 +148,9 @@ public sealed partial class FilePreviewView : UserControl
             {
                 FallbackIcon.Visibility = Visibility.Visible;
             }
-            if (!string.IsNullOrEmpty(result.Message)) ShowStatus(result.Message);
+            if (!string.IsNullOrEmpty(result.Message)) ShowStatus(result.Message, retry: false);
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception error) when (error is FileProcessingException or IOException)
         { if (!cancellation.IsCancellationRequested) { FallbackIcon.Visibility = Visibility.Visible; ShowStatus(error.Message); } }
         catch (Exception)
@@ -126,5 +171,13 @@ public sealed partial class FilePreviewView : UserControl
         loadedTerms = null;
     }
 
-    private void ShowStatus(string message) { StatusText.Text = message; StatusPanel.Visibility = Visibility.Visible; }
+    private void Retry_Click(object sender, RoutedEventArgs args) => Refresh();
+
+    private void ShowStatus(string message, bool retry = true)
+    {
+        Controls.WorkspaceLocalization.SetText(StatusText, message);
+        Controls.WorkspaceLocalization.SetTip(StatusText, message);
+        RetryPreview.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
+        StatusPanel.Visibility = Visibility.Visible;
+    }
 }

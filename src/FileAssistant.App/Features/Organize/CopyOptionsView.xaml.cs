@@ -26,7 +26,7 @@ public sealed partial class CopyOptionsView : UserControl
             isBlocked: () => ViewModel.IsBusy || ViewModel.BuildPlanCommand.IsRunning,
             executeAsync: async () =>
             {
-                if (ViewModel.Plan is null && ViewModel.CanBuild)
+                if (ViewModel.ShowSettings && ViewModel.Plan is null && ViewModel.CanBuild)
                     await ViewModel.BuildPlanCommand.ExecuteAsync(null);
             });
         ActualThemeChanged += (_, _) => UpdateLayoutCardSurfaces();
@@ -36,6 +36,7 @@ public sealed partial class CopyOptionsView : UserControl
             UpdateLayoutCardSurfaces();
             ViewModel.PlanInvalidated += Invalidated;
             ViewModel.PropertyChanged += Changed;
+            _ = ViewModel.RefreshRecoveriesCommand.ExecuteAsync(null);
             previewTrigger.Request();
         };
         Unloaded += (_, _) =>
@@ -84,8 +85,16 @@ public sealed partial class CopyOptionsView : UserControl
         if (e.PropertyName == nameof(CopyViewModel.HasPendingItems) && ViewModel.HasPendingItems) Panel.ScrollToTop();
     }
 
-    private void SelectCopyOperation_Click(object sender, RoutedEventArgs e) => ViewModel.SetOperation(CopyOperation.Copy);
-    private void SelectMoveOperation_Click(object sender, RoutedEventArgs e) => ViewModel.SetOperation(CopyOperation.Move);
+    private void SelectCopyOperation_Click(object sender, RoutedEventArgs e)
+    {
+        ((ToggleButton)sender).IsChecked = true;
+        ViewModel.SetOperation(CopyOperation.Copy);
+    }
+    private void SelectMoveOperation_Click(object sender, RoutedEventArgs e)
+    {
+        ((ToggleButton)sender).IsChecked = true;
+        ViewModel.SetOperation(CopyOperation.Move);
+    }
 
     private void LayoutChoice_Checked(object sender, RoutedEventArgs e)
     {
@@ -99,30 +108,35 @@ public sealed partial class CopyOptionsView : UserControl
 
     private void GatherFilter_Click(object sender, RoutedEventArgs e)
     {
+        ((ToggleButton)sender).IsChecked = true;
         if (sender is ToggleButton { Tag: string tag } && Enum.TryParse<GatherFilter>(tag, out var filter))
             ViewModel.SelectGatherFilter(filter);
     }
 
     private void ClassifyBy_Click(object sender, RoutedEventArgs e)
     {
+        ((ToggleButton)sender).IsChecked = true;
         if (sender is ToggleButton { Tag: string tag } && Enum.TryParse<ClassifyPrimary>(tag, out var primary))
             ViewModel.SelectClassifyBy(primary);
     }
 
     private void SubDateLayer_Click(object sender, RoutedEventArgs e)
     {
+        ((ToggleButton)sender).IsChecked = true;
         if (sender is ToggleButton { Tag: string tag } && Enum.TryParse<ClassifyDateGranularity>(tag, out var layer))
             ViewModel.SelectSubDateLayer(layer);
     }
 
     private void DateGranularity_Click(object sender, RoutedEventArgs e)
     {
+        ((ToggleButton)sender).IsChecked = true;
         if (sender is ToggleButton { Tag: string tag } && Enum.TryParse<ClassifyDateGranularity>(tag, out var granularity))
             ViewModel.SelectDateGranularity(granularity);
     }
 
     private void NameMatchRule_Click(object sender, RoutedEventArgs e)
     {
+        ((ToggleButton)sender).IsChecked = true;
         if (sender is ToggleButton { Tag: string tag } && Enum.TryParse<NameMatchRule>(tag, out var rule))
             ViewModel.SelectNameMatchRule(rule);
     }

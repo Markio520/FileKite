@@ -232,6 +232,11 @@ public sealed class WaveOneIntegrationTests : IDisposable
                     Assert.Equal(root, Assert.Single(ExplorerActivation.Parse(argv[1..])!.Paths));
                 }
             }
+            ExplorerMenuRegistration.Install(classes, executable, ExplorerMenuItems.Search, (_, en) => en);
+            using (var menu = classes.OpenSubKey(@"Drive\shell\FileKite")!)
+                Assert.Equal("FileKite", menu.GetValue("MUIVerb"));
+            using (var verb = classes.OpenSubKey(@"FileKite.Menu.Drive\shell\00-search")!)
+                Assert.Equal("Search here", verb.GetValue("MUIVerb"));
             ExplorerMenuRegistration.Install(classes, executable, ExplorerMenuItems.Search | ExplorerMenuItems.Unlock);
             using (var file = classes.OpenSubKey(@"FileKite.Menu.File\shell")!)
                 Assert.Equal(["00-unlock"], file.GetSubKeyNames());

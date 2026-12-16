@@ -19,6 +19,42 @@ public sealed class CopyWorkflowTests
     private void Add() => input.AddSearchFiles([new(@"C:\a.txt", false, 10, null), new(@"C:\b.txt", false, 20, null)]);
 
     [Fact]
+    public void Clearing_inputs_resets_move_and_batch_filters_even_without_saved_defaults()
+    {
+        var vm = Model();
+        Add();
+        vm.Operation = CopyOperation.Move;
+        vm.GatherFilter = GatherFilter.Images;
+        vm.ReplaceSkeletonText = true;
+        vm.SkeletonFind = "old";
+        vm.SkeletonReplace = "new";
+        input.ClearCommand.Execute(null);
+        Assert.Equal(CopyOperation.Copy, vm.Operation);
+        Assert.Equal(GatherFilter.All, vm.GatherFilter);
+        Assert.False(vm.ReplaceSkeletonText);
+        Assert.Empty(vm.SkeletonFind);
+        Assert.Empty(vm.SkeletonReplace);
+    }
+
+    [Fact]
+    public async Task Move_undo_only_targets_the_saved_id_for_this_report()
+    {
+        var vm = Model();
+        Add();
+        vm.SetOperation(CopyOperation.Move);
+        await vm.BuildPlanCommand.ExecuteAsync(null);
+        var id = Guid.NewGuid();
+        var record = new CopyRecovery(id, "target", "", "source", "", "", DateTimeOffset.UtcNow, "ready")
+            { Kind = CopyRecoveryKind.MoveUndo };
+        vm.Report = FakeCopy.Report(vm.Plan!) with { MoveRecoveryId = id };
+        vm.Recoveries = [record with { Id = Guid.NewGuid() }];
+        Assert.False(vm.CanUndoThisMove);
+        vm.Recoveries = [vm.Recoveries[0], record];
+        await vm.UndoThisMoveCommand.ExecuteAsync(null);
+        Assert.Equal(id, service.RestoredId);
+    }
+
+    [Fact]
     public async Task Inline_targets_distinguish_same_names_and_survive_filtering()
     {
         var vm = Model();
@@ -228,6 +264,7 @@ public sealed class CopyWorkflowTests
     { public void Open(SearchFile file) { } public void Reveal(SearchFile file) { } public void CopyText(string text) { } }
     private sealed class FakeCopy : ICopyService
     {
+        public Guid? RestoredId;
         public CopyRequest? Request;
         public CopyPlan? Executed;
         public Task<CopyPlan>? PendingPlan;
@@ -246,7 +283,7 @@ public sealed class CopyWorkflowTests
         public Task<CopyPlan> DecideAsync(CopyPlan plan, Guid item, CopyDecision decision, CancellationToken token) => throw new NotSupportedException();
         public Task<IReadOnlyList<CopyRecovery>> RecoveriesAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<CopyRecovery>>([]);
         public Task RestoreAsync(Guid recovery, CancellationToken token) => Task.CompletedTask;
-        public Task<IReadOnlyList<FileAssistant.Core.Features.CreateOrRename.PathChange>> RestoreWithChangesAsync(Guid recovery, CancellationToken token) => Task.FromResult(UndoChanges);
+        public Task<IReadOnlyList<FileAssistant.Core.Features.CreateOrRename.PathChange>> RestoreWithChangesAsync(Guid recovery, CancellationToken token) { RestoredId = recovery; return Task.FromResult(UndoChanges); }
         public Task DiscardBackupAsync(Guid recovery, CancellationToken token) => Task.CompletedTask;
     }
 }

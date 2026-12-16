@@ -21,7 +21,7 @@ public sealed partial class WorkspacePage
         if (e.PropertyName == nameof(Outputs.TotalCount))
         {
             var next = Outputs.TotalCount;
-            if (next > lastOutputsCount)
+            if (!suspended && next > lastOutputsCount)
             {
                 WorkspaceMotion.PlayPopBounce(LeftOutputsBadge, 1.24f);
                 WorkspaceMotion.PlayPopBounce(TopOutputsBadge, 1.24f);
@@ -32,6 +32,7 @@ public sealed partial class WorkspacePage
 
     private void JobsChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (suspended) return;
         if (e.PropertyName == nameof(Jobs.HasRunningJobs))
         {
             var running = Jobs.HasRunningJobs;
@@ -86,15 +87,16 @@ public sealed partial class WorkspacePage
 
         if (isShowingTaskDone)
         {
-            var successBrush = WorkspaceMaterials.ThemeBrush(ActualTheme, "WorkspaceSuccessBrush");
-            var softSuccess = WorkspaceMaterials.ThemeBrush(ActualTheme, "OpSuccessSoftBrush");
+            var interrupted = Jobs.HasInterruptedInRun;
+            var successBrush = WorkspaceMaterials.ThemeBrush(ActualTheme, interrupted ? "WorkspaceTextBrush" : "WorkspaceSuccessBrush");
+            var softSuccess = WorkspaceMaterials.ThemeBrush(ActualTheme, interrupted ? "WorkspaceSubtleBrush" : "OpSuccessSoftBrush");
             LeftTasksButton.Background = TopTasksButton.Background = softSuccess;
             LeftTasksButton.ClearValue(Control.ForegroundProperty);
-            LeftTasksIdleIcon.Glyph = TopTasksIdleIcon.Glyph = "\uE73E";
+            LeftTasksIdleIcon.Glyph = TopTasksIdleIcon.Glyph = interrupted ? "\uE7BA" : "\uE73E";
             LeftTasksIdleIcon.Foreground = TopTasksIdleIcon.Foreground = successBrush;
             LeftTasksLabel.Foreground = successBrush;
             LeftTasksLabel.FontWeight = FontWeights.SemiBold;
-            WorkspaceLocalization.SetText(LeftTasksLabel, "全部已完成");
+            WorkspaceLocalization.SetText(LeftTasksLabel, interrupted ? "任务需核对" : "全部已完成");
             LeftTasksBadge.Opacity = TopTasksBadge.Opacity = 0;
             return;
         }
@@ -194,7 +196,7 @@ public sealed partial class WorkspacePage
         if (e.PropertyName == nameof(WorkspaceViewModel.TotalReferenceCount))
         {
             var next = ViewModel.TotalReferenceCount;
-            if (next > lastStagingCount)
+            if (!suspended && next > lastStagingCount)
             {
                 WorkspaceMotion.PlayPopBounce(LeftWorkspaceBadge, 1.24f);
                 WorkspaceMotion.PlayPopBounce(TopWorkspaceBadge, 1.24f);

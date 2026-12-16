@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 
 namespace FileAssistant.McpServer;
 
@@ -10,15 +11,26 @@ internal static class AppResource
 
     public static object Describe() => new { uri = Uri, name = "FileKite AI Workbench", mimeType = Mime, _meta = Meta };
 
-    public static object Read(string uri)
+    // The HTML is immutable in the assembly. Serialize its large payload just once per host,
+    // never caching a request id or material read from the live developer override.
+    private static readonly Lazy<string> Embedded = new(() => Serialize(null));
+
+    public static string ReadJson(string uri)
     {
         if (uri != Uri) throw new RpcFault(-32002, "Resource not found.");
-        return new { contents = new[] { new { uri, mimeType = Mime, text = Html(), _meta = Meta } } };
+        var path = Environment.GetEnvironmentVariable("FILEKITE_APP_HTML");
+        return string.IsNullOrWhiteSpace(path) ? Embedded.Value : Serialize(path);
     }
 
-    internal static string Html()
+    private static string Serialize(string? path) => JsonSerializer.Serialize(new
     {
-        var devPath = Environment.GetEnvironmentVariable("FILEKITE_APP_HTML");
+        contents = new[] { new { uri = Uri, mimeType = Mime, text = Html(path), _meta = Meta } }
+    }, McpSession.Json);
+
+    internal static string Html() => Html(Environment.GetEnvironmentVariable("FILEKITE_APP_HTML"));
+
+    private static string Html(string? devPath)
+    {
         using var stream = string.IsNullOrWhiteSpace(devPath)
             ? typeof(AppResource).Assembly.GetManifestResourceStream("FileKite.explorer.html")
                 ?? throw new FileNotFoundException("Embedded explorer.html is missing.")

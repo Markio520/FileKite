@@ -22,9 +22,9 @@
         </DataTemplate>
         <DataTemplate x:Key="ImportResultTemplate" x:DataType="input:FileImportItem">
             <StackPanel Spacing="4" Padding="4,8">
-                <TextBlock Text="{x:Bind StatusLabel}" FontWeight="SemiBold" />
+                <TextBlock controls:WorkspaceLocalization.Text="{x:Bind StatusLabel}" FontWeight="SemiBold" />
                 <TextBlock Text="{x:Bind Path}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                <TextBlock Text="{x:Bind Reason}" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" />
+                <TextBlock controls:WorkspaceLocalization.Text="{x:Bind Reason}" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" />
             </StackPanel>
         </DataTemplate>
 
@@ -91,8 +91,9 @@
                 <Grid.RowDefinitions><RowDefinition Height="126" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                 <preview:FileThumbnail File="{x:Bind Source}" Glyph="{x:Bind Glyph}" />
                 <TextBlock Grid.Row="1" Text="{x:Bind DisplayName, Mode=OneWay}" FontSize="12" FontWeight="Normal" Margin="5,9,5,3" TextTrimming="CharacterEllipsis" />
-                <StackPanel Grid.Row="2" Spacing="3" Margin="5,0,5,5" Visibility="{x:Bind NamePreview.IsVisible, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind NamePreview.Details, Mode=OneWay}">
-                    <TextBox Text="{x:Bind NamePreview.CustomName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="{x:Bind NamePreview.CanEditName, Mode=OneWay}" controls:WorkspaceLocalization.Placeholder="填写新名称" AutomationProperties.Name="{x:Bind Name}" controls:WorkspaceLocalization.Help="文件扩展名自动保留" />
+                <StackPanel Grid.Row="2" Spacing="3" Margin="5,0,5,5">
+                    <TextBox Loaded="TileEditor_Loaded" Unloaded="TileEditor_Unloaded" Text="{x:Bind NamePreview.CustomName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="{x:Bind NamePreview.CanEditName, Mode=OneWay}" controls:WorkspaceLocalization.Placeholder="填写新名称" AutomationProperties.Name="{x:Bind Name}" controls:WorkspaceLocalization.Help="文件扩展名自动保留" />
+                    <StackPanel Spacing="3" Visibility="{x:Bind NamePreview.IsVisible, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind NamePreview.Details, Mode=OneWay}">
                     <Grid HorizontalAlignment="Left" Visibility="{x:Bind NamePreview.HasStructuredDiff, Mode=OneWay}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -112,6 +113,7 @@
                     <TextBlock Text="{x:Bind NamePreview.Text, Mode=OneWay}" Visibility="{x:Bind NamePreview.ShowPlainSuccess, Mode=OneWay}" FontWeight="Normal" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource WorkspaceSuccessBrush}" />
                     <TextBlock Text="{x:Bind NamePreview.Text, Mode=OneWay}" Visibility="{x:Bind NamePreview.ShowPlainError, Mode=OneWay}" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
                     <TextBlock Text="{x:Bind NamePreview.Status, Mode=OneWay}" Visibility="{x:Bind NamePreview.HasStatus, Mode=OneWay}" TextTrimming="CharacterEllipsis" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                    </StackPanel>
                 </StackPanel>
                 <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="5,0,5,7">
                     <TextBlock Text="{x:Bind Type}" FontSize="11" Foreground="{ThemeResource WorkspaceSecondaryBrush}" MaxWidth="110" TextTrimming="CharacterEllipsis" />
@@ -140,6 +142,13 @@
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <controls:StagingImportButton TargetViewModel="{x:Bind ViewModel, Mode=OneWay}" PickerRequested="ImportFromStaging_Click" QuickImportRequested="QuickImportFromStaging_Requested" Visibility="{x:Bind ViewModel.IsFunctionInput, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" />
                     <controls:AddFilesButton FilesRequested="PickFiles_Click" FolderRequested="PickFolder_Click" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" />
+                    <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" Visibility="{x:Bind ViewModel.IsStaging, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" Loaded="ReferenceTools_Loaded">
+                        <Button.Flyout><MenuFlyout Opening="ReferenceTools_Opening" MenuFlyoutPresenterStyle="{StaticResource ActionDropDownPresenterStyle}" /></Button.Flyout>
+                        <Grid>
+                            <FontIcon Glyph="&#xE81C;" FontSize="15" />
+                            <Ellipse Width="6" Height="6" HorizontalAlignment="Right" VerticalAlignment="Top" Fill="{ThemeResource WorkspaceAccentBrush}" Visibility="{x:Bind ViewModel.InvalidOnly, Mode=OneWay}" />
+                        </Grid>
+                    </Button>
                     <controls:ActionDropDown controls:WorkspaceLocalization.Content="用于功能" MinWidth="96" Style="{StaticResource WorkspaceToolbarMenuStyle}" Visibility="{x:Bind ViewModel.IsStaging, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanExportAll, Mode=OneWay}">
                         <controls:ActionDropDown.Flyout>
                             <MenuFlyout>
@@ -158,8 +167,7 @@
             </ContentControl>
         </Grid>
 
-        <Grid x:Name="ListHeightHost" Grid.Row="1" SizeChanged="ListHeightHost_SizeChanged">
-            <Grid.RowDefinitions><RowDefinition x:Name="ListHeightRow" Height="*" /><RowDefinition Height="6" /><RowDefinition x:Name="ListRemainderRow" Height="0" /></Grid.RowDefinitions>
+        <Grid Grid.Row="1">
             <controls:ResizablePane x:Name="DetailsHost" MinimumContentWidth="536" AllowDrop="True" DragOver="Files_DragOver" DragLeave="Files_DragLeave" Drop="Files_Drop">
                 <controls:ResizablePane.MainContent>
                     <ContentControl HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsEnabled="{x:Bind InputEnabled, Mode=OneWay}">
@@ -209,6 +217,16 @@
                                             <controls:MarqueeSelection Target="{x:Bind FileList}" SelectionCommitted="Files_MarqueeCommitted">
                                                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
 
+                                                <StackPanel>
+                                                    <Border Visibility="{x:Bind ViewModel.InvalidOnly, Mode=OneWay}" Background="{ThemeResource WorkspaceAccentSoftBrush}" Padding="10,6" controls:MarqueeSelection.IsExcluded="True">
+                                                        <StackPanel Spacing="4">
+                                                            <TextBlock x:Name="InvalidBanner" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceTextBrush}" />
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <Button x:Name="RemoveInvalid" Click="RemoveInvalid_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" />
+                                                                <Button x:Name="ExitInvalid" Click="ExitInvalid_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Border>
                                                 <Grid x:Name="FilesPathBar" Style="{StaticResource WorkspacePathBarStyle}" ColumnSpacing="12">
                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                     <Grid x:Name="FolderIdentity" VerticalAlignment="Center" ColumnSpacing="6">
@@ -244,12 +262,17 @@
                                                     <StackPanel x:Name="ViewActions" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Right" controls:MarqueeSelection.IsExcluded="True">
                                                         <ContentPresenter x:Name="PathBarActionsPresenter" VerticalAlignment="Center" Visibility="Collapsed" />
                                                         <StackPanel x:Name="ViewModeButtonsHost" Orientation="Horizontal" Spacing="2">
+                                                            <Button x:Name="TileSortButton" Visibility="Collapsed" Style="{StaticResource WorkspaceIconButtonStyle}" Padding="6" MinHeight="28" Width="30">
+                                                                <Button.Flyout><MenuFlyout Opening="TileSort_Opening" MenuFlyoutPresenterStyle="{StaticResource ActionDropDownPresenterStyle}" /></Button.Flyout>
+                                                                <FontIcon Glyph="&#xE8CB;" FontSize="14" />
+                                                            </Button>
                                                             <ToggleButton x:Name="ListModeButton" Width="30" MinHeight="28" Click="ListMode_Click" Style="{StaticResource WorkspaceNavigationButtonStyle}" Padding="6" controls:WorkspaceLocalization.Name="列表视图" controls:WorkspaceLocalization.Tip="列表视图"><FontIcon Glyph="&#xEA37;" FontSize="14" /></ToggleButton>
                                                             <ToggleButton x:Name="TileModeButton" Width="30" MinHeight="28" Click="TileMode_Click" Style="{StaticResource WorkspaceNavigationButtonStyle}" Padding="6" controls:WorkspaceLocalization.Name="缩略图视图" controls:WorkspaceLocalization.Tip="缩略图视图"><FontIcon Glyph="&#xF0E2;" FontSize="14" /></ToggleButton>
                                                         </StackPanel>
                                                     </StackPanel>
                                                 </Grid>
 
+                                                </StackPanel>
                                                 <Grid Grid.Row="1" Background="Transparent" RightTapped="Files_RightTapped">
                                                     <Grid.ContextFlyout><MenuFlyout Opening="CollectionMenu_Opening" MenuFlyoutPresenterStyle="{StaticResource ActionDropDownPresenterStyle}" /></Grid.ContextFlyout>
                                                     <Grid.RowDefinitions><RowDefinition x:Name="FilesHeaderRow" Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
@@ -282,9 +305,9 @@
                                                                             <FontIcon Glyph="{x:Bind ViewModel.SizeSortGlyph, Mode=OneWay}" FontSize="9.5" />
                                                                         </StackPanel>
                                                                     </Button>
-                                                                    <controls:ResizeHandle Tag="Name" Style="{StaticResource ColumnResizeHandle}" ResizeRequested="Column_ResizeRequested" controls:WorkspaceLocalization.Name="调整文件名与所在位置列宽" controls:WorkspaceLocalization.Tip="拖动调整文件名与所在位置列宽" />
-                                                                    <controls:ResizeHandle Grid.Column="1" Tag="Type" Style="{StaticResource ColumnResizeHandle}" ResizeRequested="Column_ResizeRequested" controls:WorkspaceLocalization.Name="调整类型列宽" controls:WorkspaceLocalization.Tip="拖动调整类型列宽" />
-                                                                    <controls:ResizeHandle Grid.Column="2" Tag="Size" Style="{StaticResource ColumnResizeHandle}" ResizeRequested="Column_ResizeRequested" controls:WorkspaceLocalization.Name="调整大小列宽" controls:WorkspaceLocalization.Tip="拖动调整大小列宽" />
+                                                                    <controls:ResizeHandle Tag="Name" Style="{StaticResource ColumnResizeHandle}" ResizeRequested="Column_ResizeRequested" ResetRequested="Column_ResetRequested" controls:WorkspaceLocalization.Name="调整文件名与所在位置列宽" controls:WorkspaceLocalization.Tip="拖动调整文件名与所在位置列宽" />
+                                                                    <controls:ResizeHandle Grid.Column="1" Tag="Type" Style="{StaticResource ColumnResizeHandle}" ResizeRequested="Column_ResizeRequested" ResetRequested="Column_ResetRequested" controls:WorkspaceLocalization.Name="调整类型列宽" controls:WorkspaceLocalization.Tip="拖动调整类型列宽" />
+                                                                    <controls:ResizeHandle Grid.Column="2" Tag="Size" Style="{StaticResource ColumnResizeHandle}" ResizeRequested="Column_ResizeRequested" ResetRequested="Column_ResetRequested" controls:WorkspaceLocalization.Name="调整大小列宽" controls:WorkspaceLocalization.Tip="拖动调整大小列宽" />
                                                                 </Grid>
                                                             </Border>
                                                             <ListView x:Name="FileList" ItemTemplate="{StaticResource FileTableTemplate}" SizeChanged="FileList_SizeChanged" ContainerContentChanging="FileList_ContainerContentChanging" Grid.Row="1" ItemsSource="{x:Bind ViewModel.VisibleFiles}" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="True" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}" SelectionChanged="FileList_SelectionChanged" Margin="4,4" Padding="0,0,0,58" Visibility="{x:Bind ViewModel.ShowList, Mode=OneWay}" KeyDown="Files_KeyDown" CanDragItems="True" CanReorderItems="False" DragItemsStarting="Files_DragItemsStarting" DragItemsCompleted="Files_DragItemsCompleted" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" controls:WorkspaceLocalization.Name="待处理文件列表" controls:WorkspaceLocalization.Help="从空白处拖动可框选文件，按住 Ctrl 或 Shift 可追加选择，Esc 取消框选">
@@ -370,9 +393,8 @@
                                                                     <FontIcon Glyph="&#xE783;" FontSize="20" Foreground="{ThemeResource SystemFillColorCriticalBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                 </Border>
                                                                 <TextBlock controls:WorkspaceLocalization.Text="暂时无法加载文件" FontSize="16.5" FontWeight="SemiBold" TextAlignment="Center" />
-                                                                <TextBlock controls:WorkspaceLocalization.Text="文件可能已移动或无法访问，可重试或返回原列表。" FontSize="12.5" TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                                <TextBlock x:Name="InputErrorHint" FontSize="12.5" TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                                                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,4,0,0">
-                                                                    <Button Style="{StaticResource WorkspaceToolbarAccentStyle}" controls:WorkspaceLocalization.Content="重试示例" Command="{x:Bind ViewModel.LoadSamplesCommand}" />
                                                                     <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="返回列表" Command="{x:Bind ViewModel.DismissErrorCommand}" />
                                                                 </StackPanel>
                                                             </StackPanel>
@@ -395,14 +417,19 @@
                                                     <ContentControl x:Name="FloatingActionIsland" Grid.Row="1" Style="{StaticResource WorkspaceFloatingIslandStyle}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,12" controls:MarqueeSelection.IsExcluded="True">
                                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                                             <Border x:Name="IslandSummaryBadge" CornerRadius="10" Padding="8,2" Background="{ThemeResource WorkspaceAccentSoftBrush}" VerticalAlignment="Center">
-                                                                <TextBlock x:Name="IslandSummaryText" controls:WorkspaceLocalization.Text="{x:Bind ViewModel.IslandSummary, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceIslandTextBrush}" VerticalAlignment="Center" />
+                                                                <TextBlock x:Name="IslandSummaryText" TextTrimming="CharacterEllipsis" controls:WorkspaceLocalization.Text="{x:Bind ViewModel.IslandSummary, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceIslandTextBrush}" VerticalAlignment="Center" />
                                                             </Border>
                                                             <Border Width="1" Height="14" Background="{ThemeResource WorkspaceIslandBorderBrush}" Margin="4,0" VerticalAlignment="Center" />
+                                                            <StackPanel x:Name="IslandSecondary" Orientation="Horizontal" Spacing="6">
                                                             <Button controls:WorkspaceLocalization.Content="快速预览" Style="{StaticResource WorkspaceIslandActionStyle}" Click="QuickLook_Click" IsEnabled="{x:Bind ViewModel.CanPreviewSelection, Mode=OneWay}" controls:WorkspaceLocalization.Tip="全尺寸快速预览与画质对比" />
                                                             <Button controls:WorkspaceLocalization.Content="加入暂存" Style="{StaticResource WorkspaceIslandActionStyle}" Click="AddToStaging_Click" Visibility="{x:Bind ViewModel.IsFunctionInput, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanExportSelection, Mode=OneWay}" />
                                                             <Button controls:WorkspaceLocalization.Content="转格式" Style="{StaticResource WorkspaceIslandActionStyle}" Click="ConvertSelected_Click" Visibility="{x:Bind ViewModel.IsNotConversionInput, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanExportSelection, Mode=OneWay}" />
                                                             <Button controls:WorkspaceLocalization.Content="批量改名" Style="{StaticResource WorkspaceIslandActionStyle}" Click="RenameSelected_Click" Visibility="{x:Bind ViewModel.IsNotRenameInput, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanExportSelection, Mode=OneWay}" />
                                                             <Button controls:WorkspaceLocalization.Content="复制整理" Style="{StaticResource WorkspaceIslandActionStyle}" Click="SendSelected_Click" Visibility="{x:Bind ViewModel.IsNotCopyInput, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanExportSelection, Mode=OneWay}" />
+                                                            </StackPanel>
+                                                            <Button x:Name="IslandOverflow" Content="⋯" Visibility="Collapsed" Style="{StaticResource WorkspaceIslandActionStyle}">
+                                                                <Button.Flyout><MenuFlyout Opening="IslandOverflow_Opening" MenuFlyoutPresenterStyle="{StaticResource ActionDropDownPresenterStyle}" /></Button.Flyout>
+                                                            </Button>
                                                             <Button controls:WorkspaceLocalization.Content="移出" Style="{StaticResource WorkspaceIslandActionStyle}" Click="RemoveIslandSelection_Click" controls:WorkspaceLocalization.Tip="只从当前列表移出引用，不删除原件" />
                                                             <Button Content="✕" Style="{StaticResource WorkspaceIslandActionStyle}" Padding="8,3" Click="ClearSelection_Click" controls:WorkspaceLocalization.Name="取消勾选" controls:WorkspaceLocalization.Tip="取消勾选" />
                                                         </StackPanel>
@@ -412,12 +439,16 @@
                                                 <Border Grid.Row="2" controls:MarqueeSelection.IsExcluded="True" Style="{StaticResource WorkspaceFileListFooterStyle}">
                                                     <Grid ColumnSpacing="12">
                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                                        <Grid>
+                                                        <TextBlock x:Name="SaveErrorText" Visibility="{x:Bind ViewModel.CanRetrySave, Mode=OneWay}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                        <StackPanel x:Name="RegularSummary" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                                             <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.ListSummary, Mode=OneWay}" Typography.NumeralAlignment="Tabular" Style="{StaticResource WorkspaceCaptionStyle}" />
                                                             <TextBlock Text="·" Style="{StaticResource WorkspaceCaptionStyle}" />
                                                             <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.SelectionSummary, Mode=OneWay}" MaxWidth="520" TextTrimming="CharacterEllipsis" Style="{StaticResource WorkspaceCaptionStyle}" controls:WorkspaceLocalization.Tip="{x:Bind ViewModel.SelectionSummary, Mode=OneWay}" />
                                                         </StackPanel>
+                                                        </Grid>
                                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                                            <Button x:Name="RetrySave" Click="RetrySave_Click" Visibility="{x:Bind ViewModel.CanRetrySave, Mode=OneWay}" Style="{StaticResource WorkspaceToolbarButtonStyle}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" MinHeight="26" Padding="9,3" />
                                                             <Button controls:WorkspaceLocalization.Content="操作明细" Style="{StaticResource WorkspaceToolbarButtonStyle}" MinHeight="26" Padding="9,3" Visibility="{x:Bind ViewModel.HasFooterMessage, Mode=OneWay}" Click="ImportDetails_Click" />
                                                         </StackPanel>
                                                     </Grid>
@@ -459,7 +490,6 @@
                     </Border>
                 </controls:ResizablePane.CollapsedPaneContent>
             </controls:ResizablePane>
-            <controls:ResizeHandle Grid.Row="1" ResizeDirection="Vertical" ResizeRequested="ListHeight_ResizeRequested" DoubleTapped="ListHeight_Reset" controls:WorkspaceLocalization.Name="调整文件列表高度" controls:WorkspaceLocalization.Tip="上下拖动调整列表高度，双击恢复填满" />
         </Grid>
     </Grid>
 </UserControl>

@@ -8,9 +8,14 @@ public static class ShellFileIcon
 {
     public sealed record Pixels(int Width, int Height, byte[] Bgra);
 
-    private const int CacheCapacity = 256;
+    private const int CacheCapacity = 96;
     private static readonly ConcurrentDictionary<string, Pixels> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentQueue<string> CacheOrder = new();
+
+    public static void ReleaseCache()
+    {
+        while (CacheOrder.TryDequeue(out var key)) Cache.TryRemove(key, out _);
+    }
 
     private static readonly HashSet<string> InstanceSpecificExtensions = new(StringComparer.OrdinalIgnoreCase)
     {

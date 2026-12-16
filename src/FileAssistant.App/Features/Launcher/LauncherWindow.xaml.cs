@@ -47,6 +47,7 @@ public sealed record LauncherRow(
     public string BadgeText => Settings.InterfaceText.Get("常用", "Pinned");
     internal void MarkSelected(bool value)
     {
+        if ((Indicator == Visibility.Visible) == value) return;
         Indicator = value ? Visibility.Visible : Visibility.Collapsed;
         PropertyChanged?.Invoke(this, new(nameof(Indicator)));
     }
@@ -125,6 +126,14 @@ public sealed partial class LauncherWindow : Window
     private bool home;
     private bool visible, previewing, released, picking, selecting, renaming;
     private bool previewSelection, composingQuery;
+    private int activation, queryRevision;
+    private int? pendingEnter;
+    private bool waitingForRows;
+    private const int ContentScope = -1;
+    private static SelectionOption[] ScopeOptions() =>
+        [.. Filters.Select(value => new SelectionOption((int)value, FilterLabel(value))),
+            new SelectionOption(ContentScope, T("正文 (:c)", "Contents (:c)"))];
+    private bool pathsDirty;
     private LauncherRow? renameTarget;
     private Flyout ScopeFlyout => (Flyout)FilterButton.Flyout;
     internal static string FilterLabel(LauncherFilter value) => value switch
@@ -145,7 +154,7 @@ public sealed partial class LauncherWindow : Window
         footerToastTimer = DispatcherQueue.CreateTimer();
         footerToastTimer.Interval = TimeSpan.FromMilliseconds(1850);
         footerToastTimer.IsRepeating = false;
-        footerToastTimer.Tick += (_, _) => ClearFooterFeedback();
+        footerToastTimer.Tick += ToastExpired;
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.SetBorderAndTitleBar(false, false);
@@ -170,7 +179,7 @@ public sealed partial class LauncherWindow : Window
             var ctrlAccel = new KeyboardAccelerator { Key = (VirtualKey)((int)VirtualKey.Number1 + i), Modifiers = VirtualKeyModifiers.Control };
             ctrlAccel.Invoked += async (_, e) =>
             {
-                if (home || renaming || ScopeFlyout.IsOpen || slot >= currentRows.Length) return;
+                if (home || waitingForRows || renaming || ScopeFlyout.IsOpen || slot >= currentRows.Length) return;
                 e.Handled = true;
                 await ActAsync(currentRows[slot], "open");
             };
@@ -180,16 +189,45 @@ public sealed partial class LauncherWindow : Window
         Surface.AddHandler(UIElement.DropEvent, new DragEventHandler(DropPrograms), true);
         Query.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => previewSelection = false), true);
         Query.GotFocus += (_, _) => previewSelection = false;
-        Query.TextCompositionStarted += (_, _) => composingQuery = true;
-        Query.TextCompositionEnded += (_, _) => composingQuery = false;
+        Query.TextCompositionStarted += (_, _) =>
+        {
+            composingQuery = true;
+            previewSelection = false;
+            query?.Cancel();
+        };
+        Query.TextCompositionEnded += (_, _) =>
+        {
+            composingQuery = false;
+            if (visible) StartQuery();
+        };
         foreach (var list in new ListViewBase[] { Results, FavoritesGrid, RecentList })
+        {
             list.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(SelectPressedRow), true);
+            list.CharacterReceived += (_, e) =>
+            {
+                if (renaming || previewing || picking || menuOpen || ScopeFlyout.IsOpen || composingQuery) return;
+                var ch = (char)e.Character;
+                if (char.IsControl(ch) || ch == ' ' && previewSelection && selected is { IsCalculator: false }) return;
+                e.Handled = true;
+                Query.Focus(FocusState.Programmatic);
+                Query.SelectedText = ch.ToString();
+            };
+        }
         loaded = search.LoadAsync();
         App.Preferences.Changed += ThemeChanged;
         ((FrameworkElement)App.Window.Content).ActualThemeChanged += MainThemeChanged;
         Activated += Deactivated;
-        AppWindow.Closing += (_, e) => { if (!released) { e.Cancel = true; HideSearch(); } };
+        AppWindow.Closing += OnLauncherClosing;
     }
+
+    private void OnLauncherClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (released) return;
+        args.Cancel = true;
+        HideSearch();
+    }
+
+    private void ToastExpired(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args) => ClearFooterFeedback();
 
     private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
 
@@ -201,6 +239,10 @@ public sealed partial class LauncherWindow : Window
         Surface.RequestedTheme = WorkspaceMaterials.IsActiveLightTheme(App.Preferences.Current) ? ElementTheme.Light : ElementTheme.Dark;
         Title = T("纸鸢 · 悬浮搜索", "FileKite · Quick Search");
         Query.PlaceholderText = T("搜索文件、文件夹、应用，或输入路径/算式...", "Search files, apps, paths, or math...");
+        AutomationProperties.SetName(Query, T("悬浮搜索", "Quick Search"));
+        AutomationProperties.SetName(Brand, T("纸鸢", "FileKite"));
+        AutomationProperties.SetName(FilterButton, T("搜索范围，Tab 切换", "Search scope. Press Tab to switch."));
+        ToolTipService.SetToolTip(FilterButton, T("按 Tab 切换搜索范围", "Press Tab to switch search scope"));
         ToolTipService.SetToolTip(SearchDragIcon, T("拖动顶栏可移动窗口", "Drag top bar to move window"));
         FavoritesHeading.Text = T("常用软件", "Pinned apps");
         FavShortcutHint.Text = T("Alt + 1~9 启动 · 拖动排序", "Alt + 1~9 · Drag to reorder");
@@ -211,11 +253,9 @@ public sealed partial class LauncherWindow : Window
         UpdateFooterActionLabels();
         FooterPreviewLabel.Text = T("预览", "Preview");
         FooterMoreLabel.Text = T("更多", "More");
-        RenameLabel.Text = T("原地改名", "Rename");
-        RenameConfirmBtn.Content = T("确认", "Apply");
-        RenameCancelBtn.Content = T("取消", "Cancel");
+        if (renaming) TranslateRename();
         FilterName.Text = FilterLabel(filter);
-        FilterButton.ItemsSource = Filters.Select(value => new SelectionOption((int)value, FilterLabel(value))).ToArray();
+        FilterButton.ItemsSource = ScopeOptions();
         Settings.AppIconAssets.SetImage(Brand, App.Preferences.Current.AppIcon);
         NativeWindowChrome.SetDwmDarkMode(WinRT.Interop.WindowNative.GetWindowHandle(this), Surface.RequestedTheme == ElementTheme.Dark);
     }
@@ -225,20 +265,22 @@ public sealed partial class LauncherWindow : Window
 
     private async void Deactivated(object sender, Microsoft.UI.Xaml.WindowActivatedEventArgs e)
     {
+        var visit = activation;
         if (!visible || picking || menuOpen || draggedFavorite != null || e.WindowActivationState != WindowActivationState.Deactivated) return;
         // Allow a drag initiated in Explorer to reach the target before retiring it on focus loss.
         while (visible && !released && NativeWindowChrome.IsPrimaryMouseButtonDown()) await Task.Delay(100);
-        if (visible && !picking && !menuOpen && draggedFavorite == null && NativeWindowChrome.GetForeground() != WinRT.Interop.WindowNative.GetWindowHandle(this)) HideSearch();
+        if (visit == activation && visible && !picking && !menuOpen && draggedFavorite == null && NativeWindowChrome.GetForeground() != WinRT.Interop.WindowNative.GetWindowHandle(this)) HideSearch();
     }
 
     internal void ShowSearch()
     {
+        activation++;
         retention?.Cancel();
+        Query.Text = "";
         visible = true;
         ApplyFilter(App.Preferences.Current.LauncherDefault);
         ApplyTheme();
-        Query.Text = "";
-        FitWindow();
+        FitWindow(onShow: true);
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         AppWindow.Show();
         Activate();
@@ -304,10 +346,15 @@ public sealed partial class LauncherWindow : Window
         CancelInlineRename(refocusQuery: false);
         EndFavoriteDrag();
         footerToastTimer.Stop();
+        footerToastTimer.Tick -= ToastExpired;
+        Activated -= Deactivated;
+        AppWindow.Closing -= OnLauncherClosing;
+        AppWindow.Changed -= FrameChanged;
         if (ScopeFlyout.IsOpen) ScopeFlyout.Hide();
         retention?.Cancel();
         query?.Cancel();
         lifetime.Cancel();
+        lifetime.Dispose();
         emptyDragPreview?.Dispose();
         App.Preferences.Changed -= ThemeChanged;
         ((FrameworkElement)App.Window.Content).ActualThemeChanged -= MainThemeChanged;
@@ -325,9 +372,24 @@ public sealed partial class LauncherWindow : Window
         Released?.Invoke();
     }
 
-    private void QueryChanged(object sender, TextChangedEventArgs e) { if (visible) StartQuery(); }
+    internal void InvalidatePaths()
+    {
+        shortcuts = null;
+        query?.Cancel();
+        if (visible && !renaming) CloseActions();
+    }
+
+    internal void RefreshPaths()
+    {
+        pathsDirty = true;
+        if (visible && !renaming && !previewing && !composingQuery && !released) Refresh();
+    }
+
+    private void QueryChanged(object sender, TextChangedEventArgs e) { if (visible && !composingQuery) StartQuery(); }
     private void StartQuery()
     {
+        queryRevision++;
+        pendingEnter = null;
         CancelInlineRename(refocusQuery: false);
         EndFavoriteDrag();
         query?.Cancel();
@@ -335,15 +397,19 @@ public sealed partial class LauncherWindow : Window
         SetContentProgress("");
         ClearFooterFeedback();
         previewSelection = false;
-        Select(null);
-        Results.ItemsSource = null;
-        FavoritesGrid.ItemsSource = null;
-        RecentList.ItemsSource = null;
-        favoriteCollection = [];
-        favorites = recentRows = currentRows = [];
+        bool wasHome = home;
         home = string.IsNullOrWhiteSpace(Query.Text);
         var parsedPrefix = LauncherCatalog.ParsePrefixedQuery(filter, Query.Text);
         bool contentSearch = parsedPrefix.PrefixTag == LauncherCatalog.ContentPrefix || SearchRules.MayContainContentFilter(parsedPrefix.Text);
+        waitingForRows = !home && !(contentSearch && parsedPrefix.Text.Length == 0);
+        if (wasHome || !waitingForRows)
+        {
+            Select(null);
+            Results.ItemsSource = FavoritesGrid.ItemsSource = RecentList.ItemsSource = null;
+            favoriteCollection = [];
+            favorites = recentRows = currentRows = [];
+        }
+        FilterButton.SelectedValue = parsedPrefix.PrefixTag == LauncherCatalog.ContentPrefix ? ContentScope : (int)parsedPrefix.Filter;
         FilterName.Text = contentSearch
             ? T("正文", "Contents")
             : parsedPrefix.PrefixTag is not null
@@ -357,13 +423,14 @@ public sealed partial class LauncherWindow : Window
             FitWindow();
             return;
         }
-        Status.Text = contentSearch ? T("正在查找文档正文…", "Searching file contents…") : "";
+        Status.Text = contentSearch && currentRows.Length == 0 ? T("正在查找文档正文…", "Searching file contents…") : "";
         if (contentSearch) FitWindow();
         Refresh();
     }
 
-    private async void Refresh()
+    private async void Refresh(bool retry = false)
     {
+        pathsDirty = false;
         query?.Cancel();
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         query = cancel;
@@ -399,43 +466,58 @@ public sealed partial class LauncherWindow : Window
             bool contentSearch = parsed.PrefixTag == LauncherCatalog.ContentPrefix || SearchRules.MayContainContentFilter(parsed.Text);
             var quick = LauncherQuickInput.TryEvaluate(text);
             var quickRow = BuildQuickRow(quick);
+            // A partial-index retry already has a ranked page. Never replace it with
+            // just the pinned, shortcut, calculator or content-preview subset.
+            bool provisional = !retry && waitingForRows;
             if (quickRow is not null)
             {
-                Show([], quickRow);
-                if (quick!.Kind == LauncherQuickKind.Calculator) return;
+                bool exclusive = quick!.IsExclusive(text);
+                if (provisional || exclusive) Show([], quickRow);
+                if (exclusive || cancel.IsCancellationRequested) return;
             }
-            await Task.Delay(contentSearch ? 250 : 70, cancel.Token);
+            await Task.Delay(contentSearch ? 180 : 45, cancel.Token);
             LauncherItem[] links = [];
+            Task<LauncherItem[]>? discovery = null;
             if (!contentSearch)
             {
-                shortcuts ??= Task.Run(() => LauncherShortcuts.Discover(lifetime.Token), lifetime.Token);
-                links = await shortcuts.WaitAsync(cancel.Token);
+                var stop = lifetime.Token;
+                shortcuts ??= Task.Run(() => LauncherShortcuts.Discover(stop), stop);
+                if (shortcuts.IsCompletedSuccessfully) links = shortcuts.Result;
+                else discovery = shortcuts;
             }
             bool acceptingProgress = true;
-            var progress = contentSearch ? new Progress<SearchProgress>(update =>
+            var progress = contentSearch && !retry ? new Progress<SearchProgress>(update =>
             {
                 if (!acceptingProgress || query != cancel || cancel.IsCancellationRequested || update.ContentMatchesFound is not { } found) return;
-                if (update.ContentPreview is { } hits)
+                if (update.ContentPreview is { Count: > 0 } hits)
                     Show(hits.Select(file => new LauncherItem(file)).ToArray(), quickRow);
                 SetContentProgress(string.Format(T("正文 · 扫描 {0:N0} · 命中 {1:N0}", "Contents · {0:N0} checked · {1:N0} found"), update.Examined, found));
             }) : null;
-            var result = await search.QueryAsync(text, filter, links, App.Preferences.Current, provisional =>
-            {
-                // History alone can omit a just-unpinned file while its index lookup is in flight.
-                if (selected is null || selected == quickRow || provisional.Any(i => string.Equals(i.Path, selected.Item.Path, StringComparison.OrdinalIgnoreCase)))
-                    Show(provisional, quickRow);
-            }, cancel.Token, progress);
+            var result = await search.QueryAsync(text, filter, links, App.Preferences.Current,
+                provisional ? items => Show(items, quickRow) : null, cancel.Token, progress, discovery);
             cancel.Token.ThrowIfCancellationRequested();
             acceptingProgress = false;
             SetContentProgress("");
             Show(result.Items, quickRow);
+            if (cancel.IsCancellationRequested) return;
             if (contentSearch && result.Items.Length == 0)
                 Status.Text = result.Partial ? T("部分位置还在建索引…", "Some locations are still being indexed…")
                     : T("已索引的文件正文中没有找到匹配项", "No matches in indexed file contents");
-            if (result.Partial) { await Task.Delay(1200, cancel.Token); Refresh(); }
+            if (result.Partial)
+            {
+                await Task.Delay(1200, cancel.Token);
+                if (visible && query == cancel && !cancel.IsCancellationRequested) Refresh(retry: true);
+            }
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
-        catch (Exception error) { if (visible && !cancel.IsCancellationRequested) ShowLauncherError(error.Message); }
+        catch (Exception error)
+        {
+            if (visible && !cancel.IsCancellationRequested)
+            {
+                if (waitingForRows) Show([], null);
+                ShowLauncherError(error.Message);
+            }
+        }
         finally
         {
             if (query == cancel)
@@ -447,12 +529,22 @@ public sealed partial class LauncherWindow : Window
 
         void Show(LauncherItem[] items, LauncherRow? leading)
         {
-            if (cancel.IsCancellationRequested) return;
-            var path = selected?.Item.Path;
+            if (!visible || query != cancel || cancel.IsCancellationRequested) return;
+            bool first = waitingForRows;
+            var path = first ? null : selected?.Item.Path;
+            var openFirst = pendingEnter == queryRevision;
+            waitingForRows = false;
+            pendingEnter = null;
             var filtered = leading is { IsQuickPath: true }
                 ? items.Where(i => !string.Equals(i.Path, leading.Item.Path, StringComparison.OrdinalIgnoreCase)).ToArray()
                 : items;
-            var body = Rows(filtered, false, true);
+            int offset = leading is null ? 0 : 1;
+            if (!first && currentRows.Length == filtered.Length + offset &&
+                (leading is null || currentRows[0].QuickKind == leading.QuickKind && currentRows[0].Item == leading.Item &&
+                    currentRows[0].ActionValue == leading.ActionValue && currentRows[0].Prefix == leading.Prefix) &&
+                currentRows.Skip(offset).Select(row => row.Item).SequenceEqual(filtered) &&
+                currentRows.Skip(offset).All(row => row.Pinned == search.IsPinned(row.Item.Path))) return;
+            var body = Rows(filtered, false, true, afterQuickRow: leading is not null);
             var rows = leading is null ? body : [leading, .. body];
             HomePanel.Visibility = Visibility.Collapsed;
             ResultsHost.Visibility = Visibility.Visible;
@@ -460,6 +552,7 @@ public sealed partial class LauncherWindow : Window
             FitWindow();
             Choose(rows.FirstOrDefault(r => string.Equals(r.Item.Path, path, StringComparison.OrdinalIgnoreCase)) ?? rows.FirstOrDefault());
             Status.Text = rows.Length == 0 ? T("没有匹配的项目", "No matching items") : "";
+            if (openFirst && rows.Length > 0) _ = ActAsync(rows[0], "open");
         }
     }
 
@@ -476,7 +569,7 @@ public sealed partial class LauncherWindow : Window
                 Prefix: $"{quick.ExpressionOrPath}  ·  ",
                 Difference: T("回车复制结果", "Enter to copy"),
                 Suffix: "",
-                Number: "",
+                Number: LauncherSearch.SlotLabel(0),
                 SearchHit: true,
                 QuickKind: LauncherQuickKind.Calculator,
                 ActionValue: quick.Value);
@@ -492,7 +585,7 @@ public sealed partial class LauncherWindow : Window
             Prefix: quick.IsFolder ? T("快速打开目录 · ", "Open folder · ") : T("快速打开文件 · ", "Open file · "),
             Difference: displayName,
             Suffix: parent.Length > 0 && !string.Equals(parent, displayName, StringComparison.OrdinalIgnoreCase) ? $"  ({parent})" : "",
-            Number: "",
+            Number: LauncherSearch.SlotLabel(0),
             SearchHit: true,
             QuickKind: LauncherQuickKind.QuickPath,
             ActionValue: path);
@@ -583,7 +676,7 @@ public sealed partial class LauncherWindow : Window
         }
     }
 
-    private LauncherRow[] Rows(LauncherItem[] items, bool favorites, bool hits)
+    private LauncherRow[] Rows(LauncherItem[] items, bool favorites, bool hits, bool afterQuickRow = false)
     {
         var labels = LauncherCatalog.ParentLabels(items);
         var peers = items.GroupBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
@@ -594,7 +687,7 @@ public sealed partial class LauncherWindow : Window
                 .FirstOrDefault(p => label.Contains(p, StringComparison.OrdinalIgnoreCase) && peers[item.Name].Any(other =>
                     !other.Parent.Split('\\').Contains(p, StringComparer.OrdinalIgnoreCase))) : null;
             int at = part is null ? -1 : label.LastIndexOf(part, StringComparison.OrdinalIgnoreCase);
-            var slotLabel = favorites && i < 9 ? $"Alt+{i + 1}" : hits && i < 9 ? $"Ctrl+{i + 1}" : "";
+            var slotLabel = favorites || hits ? LauncherSearch.SlotLabel(i, favorites, afterQuickRow) : "";
             return new LauncherRow(item, search.IsPinned(item.Path), at < 0 ? label : label[..at], part ?? "",
                 at < 0 ? "" : label[(at + part!.Length)..], slotLabel, hits);
         }).ToArray();
@@ -612,6 +705,7 @@ public sealed partial class LauncherWindow : Window
 
     private void Select(LauncherRow? row)
     {
+        if (ReferenceEquals(selected, row)) return;
         selected?.MarkSelected(false);
         selected = row;
         row?.MarkSelected(true);
@@ -718,7 +812,11 @@ public sealed partial class LauncherWindow : Window
             FavoritesGrid.SelectedItem = inFav ? row : null;
             RecentList.SelectedItem = inRecent ? row : null;
             if (inFav) FavoritesGrid.ScrollIntoView(row);
-            else if (inRecent) RecentList.ScrollIntoView(row);
+            else if (inRecent) DispatcherQueue.TryEnqueue(() =>
+            {
+                if (visible && home && ReferenceEquals(selected, row) && RecentList.ContainerFromItem(row) is UIElement item)
+                    item.StartBringIntoView();
+            });
         }
         else
         {
@@ -733,13 +831,13 @@ public sealed partial class LauncherWindow : Window
     private void IconRowChanged(FrameworkElement sender, DataContextChangedEventArgs e) => SetIcon((Image)sender);
     private async void SetIcon(Image image)
     {
-        if (!visible || image.DataContext is not LauncherRow row || row.IsCalculator) { image.Source = null; return; }
+        if (!visible || !image.IsLoaded || image.DataContext is not LauncherRow row || row.IsCalculator) { image.Source = null; return; }
         await ShellIconLoader.LoadIntoAsync(image, row.Item.Path, () => visible && ReferenceEquals(image.DataContext, row), lifetime.Token);
     }
 
     private void ConfigureScopeMenu()
     {
-        FilterButton.ItemsSource = Filters.Select(value => new SelectionOption((int)value, FilterLabel(value))).ToArray();
+        FilterButton.ItemsSource = ScopeOptions();
         var menu = ScopeFlyout;
         var optionStyle = (Style)Surface.Resources["ScopeChoice"];
         menu.ShouldConstrainToRootBounds = false;
@@ -754,7 +852,7 @@ public sealed partial class LauncherWindow : Window
             choices.MaxHeight = Math.Max(0, available - 24);
         };
         menu.Closed += (_, _) => { if (visible && !released) Query.Focus(FocusState.Programmatic); };
-        FilterButton.SelectionCommitted += (_, _) => SetFilter((LauncherFilter)FilterButton.SelectedValue);
+        FilterButton.SelectionCommitted += (_, _) => SetFilter(FilterButton.SelectedValue);
     }
 
     private void ApplyFilter(LauncherFilter value)
@@ -764,11 +862,14 @@ public sealed partial class LauncherWindow : Window
         FilterName.Text = FilterLabel(value);
     }
 
-    private void SetFilter(LauncherFilter value)
+    private void SetFilter(int value)
     {
-        ApplyFilter(value);
+        LauncherFilter? scope = value == ContentScope ? null : (LauncherFilter)value;
+        var next = LauncherSearch.ReplacePrefix(Query.Text, scope);
+        if (scope.HasValue) ApplyFilter(scope.Value);
         Query.Focus(FocusState.Programmatic);
-        StartQuery();
+        if (Query.Text == next) StartQuery();
+        else { Query.Text = next; Query.Select(next.Length, 0); }
     }
     private async void PickPrograms(object sender, RoutedEventArgs e)
     {
@@ -787,8 +888,21 @@ public sealed partial class LauncherWindow : Window
     internal async Task AddPrograms(IEnumerable<string> paths)
     {
         await loaded;
-        await search.AddProgramsAsync(paths);
-        if (visible) { Query.Text = ""; StartQuery(); }
+        var dropped = paths.ToArray();
+        var added = await search.AddProgramsAsync(dropped);
+        if (!visible) return;
+        if (added > 0)
+        {
+            if (Query.Text.Length == 0) StartQuery();
+            else Query.Text = "";
+        }
+        if (dropped.Length == 0 || dropped.Any(path => !LauncherSearch.IsProgram(path) || !File.Exists(path)))
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (visible) FlashFooterFeedback(T($"新增 {added} 项，仅支持有效程序或快捷方式",
+                    $"Added {added}. Only valid apps and shortcuts are supported."), isError: true);
+            });
+        else if (added == 0) FlashFooterFeedback(T("已在常用软件中", "Already pinned"));
     }
     private void DragPrograms(object sender, DragEventArgs e)
     {
@@ -820,17 +934,27 @@ public sealed partial class LauncherWindow : Window
         }
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var deferral = e.GetDeferral();
-        try { e.Handled = true; await AddPrograms((await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().Select(f => f.Path)); }
+        try { e.Handled = true; await AddPrograms((await e.DataView.GetStorageItemsAsync()).Select(f => f.Path)); }
         catch (Exception error) { if (visible) ShowLauncherError(error.Message); }
         finally { deferral.Complete(); }
     }
 
     private async void OnKey(object sender, KeyRoutedEventArgs e)
     {
+        if (renaming && e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            CancelInlineRename();
+            return;
+        }
         if (previewing || picking || ScopeFlyout.IsOpen || renaming || composingQuery) return;
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
         if (e.Key == VirtualKey.Escape)
         { e.Handled = true; if (menuOpen) CloseActions(); else HideSearch(); return; }
+        if (e.Key == VirtualKey.F5 && !menuOpen)
+        { e.Handled = true; shortcuts = null; Refresh(); return; }
+        if (ctrl && e.Key == VirtualKey.C && Query.SelectionLength > 0 && !menuOpen) return;
+        if (waitingForRows && (e.Key == VirtualKey.F2 || ctrl && e.Key == VirtualKey.K)) return;
         if (ctrl && e.Key == VirtualKey.K) { e.Handled = true; ToggleActions(); return; }
         if (e.Key == VirtualKey.F2 && !menuOpen && selected is { IsCalculator: false } target)
         { e.Handled = true; BeginInlineRename(target); return; }
@@ -839,7 +963,31 @@ public sealed partial class LauncherWindow : Window
         {
             e.Handled = true;
             int direction = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down) ? -1 : 1;
-            SetFilter(Filters[((int)filter + Filters.Length + direction) % Filters.Length]);
+            int current = FilterButton.SelectedValue == ContentScope ? Filters.Length : FilterButton.SelectedValue;
+            int next = (current + Filters.Length + 1 + direction) % (Filters.Length + 1);
+            SetFilter(next == Filters.Length ? ContentScope : next);
+            return;
+        }
+        if (!ctrl && e.Key == VirtualKey.Back && e.OriginalSource is DependencyObject source)
+        {
+            for (DependencyObject? node = source; node != null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node != Results && node != RecentList && node != FavoritesGrid) continue;
+                e.Handled = true;
+                Query.Focus(FocusState.Programmatic);
+                if (Query.SelectionLength == 0 && Query.SelectionStart > 0)
+                {
+                    var offsets = System.Globalization.StringInfo.ParseCombiningCharacters(Query.Text[..Query.SelectionStart]);
+                    Query.Select(offsets[^1], Query.SelectionStart - offsets[^1]);
+                }
+                Query.SelectedText = "";
+                return;
+            }
+        }
+        if (waitingForRows && e.Key == VirtualKey.Enter && !ctrl && e.OriginalSource is not Button)
+        {
+            pendingEnter = queryRevision;
+            e.Handled = true;
             return;
         }
         if (e.Key is VirtualKey.Left or VirtualKey.Right && home && string.IsNullOrEmpty(Query.Text) && favorites.Length > 0)
@@ -863,10 +1011,9 @@ public sealed partial class LauncherWindow : Window
                 int favIdx = selected is null ? -1 : Array.IndexOf(favorites, selected);
                 if (favIdx >= 0)
                 {
-                    int nextFav = favIdx + step * Math.Max(1, gridColumns);
+                    int nextFav = LauncherSearch.NextFavorite(favIdx, gridColumns, favorites.Length, step);
                     if (nextFav >= 0 && nextFav < favorites.Length) Choose(favorites[nextFav], userInitiated: true);
                     else if (step > 0 && recentRows.Length > 0) Choose(recentRows[0], userInitiated: true);
-                    else if (step > 0 && favIdx < favorites.Length - 1) Choose(favorites[^1], userInitiated: true);
                     else previewSelection = selected is not null;
                 }
                 else
@@ -918,7 +1065,7 @@ public sealed partial class LauncherWindow : Window
     private void ToggleActions(FrameworkElement? anchor = null, Windows.Foundation.Point? cursorPoint = null)
     {
         if (cursorPoint is null && menuOpen) { CloseActions(); return; }
-        if (selected is not { IsCalculator: false } row) return;
+        if (waitingForRows || selected is not { IsCalculator: false } row) return;
         if (activeMenu is { } existing)
         {
             activeMenu = null;
@@ -1004,6 +1151,10 @@ public sealed partial class LauncherWindow : Window
 
     private async Task ActAsync(LauncherRow row, string action)
     {
+        if (waitingForRows) return;
+        var visit = activation;
+        var revision = queryRevision;
+        bool CurrentAction() => visible && activation == visit && queryRevision == revision && !released;
         try
         {
             if (row.IsCalculator)
@@ -1024,8 +1175,14 @@ public sealed partial class LauncherWindow : Window
                     BeginInlineRename(row);
                     break;
                 case "pin":
+                    Query.Focus(FocusState.Programmatic);
+                    if (!row.Pinned && (row.Item.File.IsFolder || !LauncherSearch.IsProgram(row.Item.Path)))
+                    {
+                        FlashFooterFeedback(T("常用软件仅支持程序或快捷方式", "Only apps and shortcuts can be pinned"), isError: true);
+                        return;
+                    }
                     await search.ChangeAsync(row.Item.Path, true);
-                    if (visible)
+                    if (CurrentAction())
                     {
                         Refresh();
                         FlashFooterFeedback(row.Pinned ? T("已取消固定", "Unpinned") : T("已固定到常用 ✓", "Pinned ✓"));
@@ -1036,8 +1193,8 @@ public sealed partial class LauncherWindow : Window
                     if (visible) FlashFooterFeedback(T("已复制路径 ✓", "Path copied ✓"));
                     break;
                 case "stage":
-                    string summary = await App.StageFromLauncherAsync(row.Item.Path);
-                    if (visible) FlashFooterFeedback(T("已加入暂存区 ✓", "Added to Staging ✓"), summary);
+                    var report = await App.StageFromLauncherAsync(row.Item.Path);
+                    if (CurrentAction()) FlashFooterFeedback(App.StageFeedback(report), isError: report.Added == 0 && report.Duplicates == 0);
                     break;
                 case "preview":
                     if (previewing) return;
@@ -1045,11 +1202,16 @@ public sealed partial class LauncherWindow : Window
                     { ContentLimitMB = App.Preferences.Current.ContentLimitMB });
                     var previousBounds = ExpandForPreview();
                     previewing = true;
-                    try { await Preview.QuickLookDialog.ShowAsync(Surface, [row.Item.File], contentQuery: previewQuery); }
+                    var files = currentRows.Where(r => !r.IsCalculator).Select(r => r.Item.File)
+                        .DistinctBy(f => f.FullPath, StringComparer.OrdinalIgnoreCase).ToArray();
+                    int index = Array.FindIndex(files, f => string.Equals(f.FullPath, row.Item.Path, StringComparison.OrdinalIgnoreCase));
+                    try { await Preview.QuickLookDialog.ShowAsync(Surface, index < 0 ? [row.Item.File] : files, Math.Max(index, 0), contentQuery: previewQuery); }
                     finally
                     {
                         previewing = false;
-                        if (!released) RestoreAfterPreview(previousBounds);
+                        if (!released && visit == activation) RestoreAfterPreview(previousBounds);
+                        if (CurrentAction()) Query.Focus(FocusState.Programmatic);
+                        if (pathsDirty) RefreshPaths();
                     }
                     break;
                 case "reveal": new WindowsFileInteraction().Reveal(row.Item.File); HideSearch(); break;
@@ -1068,20 +1230,26 @@ public sealed partial class LauncherWindow : Window
         if (row.IsCalculator) return;
         if (!File.Exists(row.Item.Path) && !Directory.Exists(row.Item.Path))
         {
-            FlashFooterFeedback(T("找不到目标文件或目录", "Item no longer exists"));
+            FlashFooterFeedback(T("找不到目标文件或目录", "Item no longer exists"), isError: true);
             return;
         }
         CloseActions();
         renaming = true;
         renameTarget = row;
+        TranslateRename();
+        RenameBox.Text = Path.GetFileName(row.Item.Path);
+        RenameOverlay.Visibility = Visibility.Visible;
+        RenameBox.Focus(FocusState.Programmatic);
+        int dot = row.Item.File.IsFolder ? -1 : RenameBox.Text.LastIndexOf('.');
+        RenameBox.Select(0, dot > 0 ? dot : RenameBox.Text.Length);
+    }
+
+    private void TranslateRename()
+    {
         RenameLabel.Text = T("F2 改名", "Rename");
         RenameConfirmBtn.Content = T("保存", "Save");
         RenameCancelBtn.Content = T("取消", "Cancel");
-        RenameBox.Text = row.Name;
-        RenameOverlay.Visibility = Visibility.Visible;
-        RenameBox.Focus(FocusState.Programmatic);
-        int dot = row.Item.File.IsFolder ? -1 : row.Name.LastIndexOf('.');
-        RenameBox.Select(0, dot > 0 ? dot : row.Name.Length);
+        AutomationProperties.SetName(RenameBox, RenameLabel.Text);
     }
 
     private void CancelInlineRename(bool refocusQuery = true)
@@ -1091,7 +1259,10 @@ public sealed partial class LauncherWindow : Window
         renameTarget = null;
         RenameOverlay.Visibility = Visibility.Collapsed;
         if (refocusQuery && visible && !released)
+        {
             Query.Focus(FocusState.Programmatic);
+            if (pathsDirty) RefreshPaths();
+        }
     }
 
     private void RenameCancel_Click(object sender, RoutedEventArgs e) => CancelInlineRename();
@@ -1111,58 +1282,35 @@ public sealed partial class LauncherWindow : Window
         }
     }
 
-    private void CommitInlineRename()
+    private async void CommitInlineRename()
     {
-        if (!renaming || renameTarget is not { } target) return;
+        if (!renaming || !RenameConfirmBtn.IsEnabled || renameTarget is not { } target) return;
         var nextName = (RenameBox.Text ?? "").Trim();
         if (nextName.Length == 0 || nextName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || nextName is "." or "..")
         {
-            FlashFooterFeedback(T("文件名包含无效字符", "Invalid file name"));
+            FlashFooterFeedback(T("文件名包含无效字符", "Invalid file name"), isError: true);
             return;
         }
-        if (string.Equals(nextName, target.Name, StringComparison.Ordinal))
+        if (string.Equals(nextName, Path.GetFileName(target.Item.Path), StringComparison.Ordinal))
         {
             CancelInlineRename();
             return;
         }
-        var parent = Path.GetDirectoryName(target.Item.Path);
-        if (string.IsNullOrEmpty(parent)) { CancelInlineRename(); return; }
-        var destination = Path.Combine(parent, nextName);
-        bool sameCaseInsensitive = string.Equals(target.Item.Path, destination, StringComparison.OrdinalIgnoreCase);
-        if (!sameCaseInsensitive && (File.Exists(destination) || Directory.Exists(destination)))
-        {
-            FlashFooterFeedback(T("目标名称已存在", "A file with that name already exists"));
-            return;
-        }
+        RenameConfirmBtn.IsEnabled = false;
         try
         {
-            if (target.Item.File.IsFolder)
-            {
-                if (sameCaseInsensitive)
-                {
-                    var temp = Path.Combine(parent, ".filekite-rename-" + Guid.NewGuid().ToString("N"));
-                    Directory.Move(target.Item.Path, temp);
-                    Directory.Move(temp, destination);
-                }
-                else Directory.Move(target.Item.Path, destination);
-            }
-            else
-            {
-                if (sameCaseInsensitive)
-                {
-                    var temp = Path.Combine(parent, ".filekite-rename-" + Guid.NewGuid().ToString("N"));
-                    File.Move(target.Item.Path, temp);
-                    File.Move(temp, destination);
-                }
-                else File.Move(target.Item.Path, destination);
-            }
-            CancelInlineRename();
+            await ((App)App.Current).RenameFromLauncherAsync(target.Item.Path, nextName);
+            if (released || !visible || renameTarget != target) return;
+            CancelInlineRename(refocusQuery: false);
+            Query.Focus(FocusState.Programmatic);
             Refresh();
             FlashFooterFeedback(T($"已改名为「{nextName}」✓", $"Renamed to \"{nextName}\" ✓"));
         }
+        catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            FlashFooterFeedback(T("改名失败：", "Rename failed: ") + error.Message);
+            if (visible && renameTarget == target) FlashFooterFeedback(T("改名失败：", "Rename failed: ") + error.Message, isError: true);
         }
+        finally { if (!released) RenameConfirmBtn.IsEnabled = true; }
     }
 }

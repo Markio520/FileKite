@@ -291,7 +291,8 @@ public sealed partial class SpaceAnalysisView
         string? inspectedTargetPath = null;
         CancellationTokenSource? inspectCts = null;
         CancellationTokenSource? debounceCts = null;
-        CancellationTokenSource? runCts = null;
+        MigrationJob? migration = null;
+        bool wizardClosed = false;
         bool running = false;
         bool finished = false;
         bool rescanAfterClose = false;
@@ -426,7 +427,14 @@ public sealed partial class SpaceAnalysisView
 
         openLocksmithBtn.Click += (_, _) =>
         {
-            var win = new Features.Locksmith.LocksmithWindow([sourcePath], App.FileLockService);
+            var win = new Features.Locksmith.LocksmithWindow([sourcePath], App.FileLockService, forMigration: true);
+            openLocksmithBtn.IsEnabled = false;
+            win.Closed += async (_, _) =>
+            {
+                if (wizardClosed || running || finished) return;
+                openLocksmithBtn.IsEnabled = true;
+                await RunInspectAsync();
+            };
             win.Activate();
         };
 
@@ -463,9 +471,10 @@ public sealed partial class SpaceAnalysisView
             Background = ResizableDialogShell.ResolveBrush(theme, "WorkspaceDialogBrush"),
             BorderBrush = borderBrush,
             CornerRadius = new CornerRadius(14),
-            Title = T("C 盘大文件夹无损搬家（NTFS 联接）", "Lossless folder migration (NTFS Junction)"),
+            Title = T("文件夹无损搬家（NTFS 联接）", "Lossless folder migration (NTFS Junction)"),
             Content = dialogBody
         };
+        dialog.Closing += (_, args) => { if (running) args.Cancel = true; };
         ResizableDialogShell.Attach(dialog, dialogBody, minWidth: 460, minHeight: 340, dragHeaderHeight: 56);
 
         openTargetBtn.Click += (_, _) =>
@@ -483,7 +492,7 @@ public sealed partial class SpaceAnalysisView
         {
             if (running)
             {
-                runCts?.Cancel();
+                migration?.Cancel();
                 cancelBtn.IsEnabled = false;
                 cancelBtn.Content = T("正在取消…", "Cancelling…");
                 return;
@@ -508,7 +517,8 @@ public sealed partial class SpaceAnalysisView
             primaryBtn.Visibility = Visibility.Collapsed;
             cancelBtn.Content = T("取消搬家", "Cancel migration");
 
-            runCts = new CancellationTokenSource();
+            progressStageText.Text = T("等待其他文件任务完成…", "Waiting for other file operations…");
+            migration = new MigrationJob(App.Jobs, T("文件夹搬家", "Folder migration"), progressStageText.Text);
             var progress = new Progress<FolderMigrationProgress>(p =>
             {
                 progressStageText.Text = p.Stage switch
@@ -521,6 +531,7 @@ public sealed partial class SpaceAnalysisView
                     _ => T("正在处理…", "Working…")
                 };
 
+                migration.Report(progressStageText.Text, p);
                 if (p.Stage is FolderMigrationStage.Switching or FolderMigrationStage.CleaningBackup)
                 {
                     cancelBtn.IsEnabled = false;
@@ -544,7 +555,8 @@ public sealed partial class SpaceAnalysisView
                 progressFileText.Text = p.CurrentPath;
             });
 
-            var result = await MigrationEngine.MigrateAsync(sourcePath, targetPath, progress, runCts.Token);
+            var result = await migration.RunAsync(token => MigrationEngine.MigrateAsync(sourcePath, targetPath, progress, token),
+                T("搬家已取消。", "Migration cancelled."));
             finalResult = result;
             running = false;
             finished = true;
@@ -595,7 +607,7 @@ public sealed partial class SpaceAnalysisView
             debounceCts?.Dispose();
             inspectCts?.Cancel();
             inspectCts?.Dispose();
-            runCts?.Dispose();
+            wizardClosed = true;
             showingDialog = false;
             RefreshMigrationsBadge();
         }
@@ -624,6 +636,8 @@ public sealed partial class SpaceAnalysisView
             HorizontalScrollMode = ScrollMode.Disabled
         };
 
+        bool restoring = false;
+        Button? ledgerClose = null;
         void Populate()
         {
             listHost.Children.Clear();
@@ -731,15 +745,21 @@ public sealed partial class SpaceAnalysisView
 
                     confirmRestoreBtn.Click += async (_, _) =>
                     {
+                        if (restoring) return;
+                        restoring = true;
+                        if (ledgerClose != null) ledgerClose.IsEnabled = false;
+                        foreach (var card in listHost.Children.OfType<Border>())
+                            if (card.Child != inlineProgressBox.Parent) card.Visibility = Visibility.Collapsed;
                         inlineConfirmBox.Visibility = Visibility.Collapsed;
                         inlineProgressBox.Visibility = Visibility.Visible;
                         actions.IsHitTestVisible = false;
                         restoreBtn.IsEnabled = false;
 
-                        using var restoreCts = new CancellationTokenSource();
+                        restoreStatus.Text = T("等待其他文件任务完成…", "Waiting for other file operations…");
+                        var restore = new MigrationJob(App.Jobs, T("迁回原盘", "Restore folder"), restoreStatus.Text);
                         cancelRestoreBtn.Click += (_, _) =>
                         {
-                            restoreCts.Cancel();
+                            restore.Cancel();
                             cancelRestoreBtn.IsEnabled = false;
                             cancelRestoreBtn.Content = T("正在取消…", "Cancelling…");
                         };
@@ -755,6 +775,7 @@ public sealed partial class SpaceAnalysisView
                                 FolderMigrationStage.Switching => T("正在原子切换回原目录…", "Switching back to original folder…"),
                                 _ => T("正在迁回…", "Restoring…")
                             };
+                            restore.Report(restoreStatus.Text, p);
                             if (p.Stage == FolderMigrationStage.Switching)
                             {
                                 cancelRestoreBtn.IsEnabled = false;
@@ -767,7 +788,10 @@ public sealed partial class SpaceAnalysisView
                             }
                         });
 
-                        var res = await MigrationEngine.RestoreAsync(rec, progress, restoreCts.Token);
+                        var res = await restore.RunAsync(token => MigrationEngine.RestoreAsync(rec, progress, token),
+                            T("迁回已取消。", "Restore cancelled."));
+                        restoring = false;
+                        if (ledgerClose != null) ledgerClose.IsEnabled = true;
                         statusBanner.Text = res.Message;
                         statusBanner.Foreground = res.Succeeded ? successBrush : dangerBrush;
                         statusBanner.Visibility = Visibility.Visible;
@@ -843,7 +867,12 @@ public sealed partial class SpaceAnalysisView
                 entries: null,
                 glyph: "\uE8DE",
                 customBody: scroller,
-                closeText: T("关闭", "Close"));
+                closeText: T("关闭", "Close"),
+                configure: (dialog, close) =>
+                {
+                    ledgerClose = close;
+                    dialog.Closing += (_, args) => { if (restoring) args.Cancel = true; };
+                });
         }
         finally
         {

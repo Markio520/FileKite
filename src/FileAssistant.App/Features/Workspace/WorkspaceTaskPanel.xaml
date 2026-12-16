@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <UserControl
     x:Class="FileAssistant.App.Features.Workspace.WorkspaceTaskPanel"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -98,7 +98,7 @@
         </Grid>
 
         <!-- Single-Row Segmented Filter Pills -->
-        <Border x:Name="FilterBarBorder" Grid.Row="1" Margin="12,10,12,0" Padding="3" CornerRadius="8" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
+        <Border x:Name="FilterBarBorder" Visibility="{x:Bind Jobs.HasItems, Mode=OneWay}" Grid.Row="1" Margin="12,10,12,0" Padding="3" CornerRadius="8" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
             <Grid ColumnSpacing="3">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -154,12 +154,13 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Grid VerticalAlignment="Top" Margin="0,2,0,0">
-                                        <ProgressRing Width="15" Height="15" IsIndeterminate="False" Value="{x:Bind Progress, Mode=OneWay}" Visibility="{x:Bind IsRunning, Mode=OneWay}" Foreground="{ThemeResource WorkspaceAccentBrush}" />
+                                        <ProgressRing Width="15" Height="15" IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}" Value="{x:Bind Progress, Mode=OneWay}" Visibility="{x:Bind IsRunning, Mode=OneWay}" Foreground="{ThemeResource WorkspaceAccentBrush}" />
                                         <FontIcon Glyph="&#xE73E;" FontSize="13.5" Visibility="{x:Bind IsCompletedSuccess, Mode=OneWay}" Foreground="{ThemeResource WorkspaceSuccessBrush}" />
                                         <FontIcon Glyph="&#xE946;" FontSize="13.5" Visibility="{x:Bind IsCompletedInterrupted, Mode=OneWay}" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                                     </Grid>
                                     <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock controls:WorkspaceLocalization.Text="{x:Bind Name}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock controls:WorkspaceLocalization.Text="{x:Bind StateLabel, Mode=OneWay}" Style="{StaticResource WorkspaceCaptionStyle}" />
                                         <TextBlock controls:WorkspaceLocalization.Text="{x:Bind Status, Mode=OneWay}" TextWrapping="Wrap" Style="{StaticResource WorkspaceCaptionStyle}" />
                                     </StackPanel>
                                     <Button Grid.Column="2" Command="{x:Bind CancelCommand}" Visibility="{x:Bind IsRunning, Mode=OneWay}" Style="{StaticResource WorkspaceToolbarButtonStyle}" VerticalAlignment="Top" FontSize="12" Padding="9,3" MinHeight="26">
@@ -169,8 +170,11 @@
                                         </StackPanel>
                                     </Button>
                                 </Grid>
-                                <ProgressBar Value="{x:Bind Progress, Mode=OneWay}" Maximum="100" Foreground="{ThemeResource WorkspaceAccentBrush}" Visibility="{x:Bind IsRunning, Mode=OneWay}" />
+                                <ProgressBar Value="{x:Bind Progress, Mode=OneWay}" Maximum="100" IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}" Foreground="{ThemeResource WorkspaceAccentBrush}" Visibility="{x:Bind IsRunning, Mode=OneWay}" />
                                 <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Button Tag="{x:Bind Page}" Click="Return_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" Padding="8,3" MinHeight="26" controls:WorkspaceLocalization.Tip="返回对应功能" controls:WorkspaceLocalization.Name="返回对应功能">
+                                        <FontIcon Glyph="&#xE72B;" FontSize="12" />
+                                    </Button>
                                     <Button Tag="{x:Bind PrimaryOutputDirectory, Mode=OneWay}" Visibility="{x:Bind HasOutputDirectory, Mode=OneWay}" Click="OpenFolder_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" FontSize="12" Padding="9,3" MinHeight="26">
                                         <StackPanel Orientation="Horizontal" Spacing="5">
                                             <FontIcon Glyph="&#xE8B7;" FontSize="12" />
@@ -184,13 +188,16 @@
                                         </StackPanel>
                                         <Button.Flyout>
                                             <Flyout Placement="BottomEdgeAlignedLeft">
+                                                <StackPanel Spacing="6">
+                                                <Button HorizontalAlignment="Right" Tag="{x:Bind Details}" Click="CopyDetails_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="复制全部" />
                                                 <ListView ItemsSource="{x:Bind Details}" MaxHeight="260" SelectionMode="None" Width="340">
                                                     <ListView.ItemTemplate>
                                                         <DataTemplate>
-                                                            <TextBlock Text="{Binding}" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="12" />
+                                                            <TextBlock controls:WorkspaceLocalization.Text="{Binding}" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="12" />
                                                         </DataTemplate>
                                                     </ListView.ItemTemplate>
                                                 </ListView>
+                                                </StackPanel>
                                             </Flyout>
                                         </Button.Flyout>
                                     </Button>

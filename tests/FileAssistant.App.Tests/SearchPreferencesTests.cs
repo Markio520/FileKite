@@ -165,6 +165,27 @@ public sealed class SearchPreferencesTests
     }
 
     [Fact]
+    public async Task Explicit_overwrite_replaces_only_the_matching_preset_and_revalidates_the_query()
+    {
+        var store = new MemorySettings();
+        var vm = Create(store);
+        vm.PresetName = "Photos"; vm.QueryText = "old";
+        await vm.SavePresetCommand.ExecuteAsync(null);
+        vm.PresetName = "Other"; vm.QueryText = "other";
+        await vm.SavePresetCommand.ExecuteAsync(null);
+        vm.PresetName = " photos "; vm.QueryText = "size:bad";
+        Assert.True(vm.CanOverwritePreset);
+        await vm.OverwritePresetCommand.ExecuteAsync(null);
+        Assert.Equal("old", vm.ExportPresets()[0].Conditions.QueryText);
+        vm.QueryText = "new";
+        await vm.OverwritePresetCommand.ExecuteAsync(null);
+        Assert.Equal(0, vm.PresetIndex);
+        var restored = Create(store);
+        await restored.LoadPreferencesAsync();
+        Assert.Equal(["new", "other"], restored.ExportPresets().Select(item => item.Conditions.QueryText));
+    }
+
+    [Fact]
     public async Task Saving_rejects_duplicates_and_invalid_conditions_and_removing_keeps_current_query()
     {
         var store = new MemorySettings();

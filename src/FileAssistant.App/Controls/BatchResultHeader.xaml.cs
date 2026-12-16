@@ -6,13 +6,22 @@ namespace FileAssistant.App.Controls;
 
 public sealed partial class BatchResultHeader : UserControl
 {
+    public static readonly DependencyProperty InterruptedProperty = DependencyProperty.Register(
+        nameof(Interrupted), typeof(bool), typeof(BatchResultHeader), new PropertyMetadata(false, (d, e) =>
+        {
+            var header = (BatchResultHeader)d;
+            header.CheckBadge.Visibility = (bool)e.NewValue ? Visibility.Collapsed : Visibility.Visible;
+            header.WarningBadge.Visibility = (bool)e.NewValue ? Visibility.Visible : Visibility.Collapsed;
+        }));
+    public bool Interrupted { get => (bool)GetValue(InterruptedProperty); set => SetValue(InterruptedProperty, value); }
+
     public static readonly DependencyProperty SummaryProperty = DependencyProperty.Register(
         nameof(Summary), typeof(string), typeof(BatchResultHeader),
         new PropertyMetadata("", (d, e) =>
         {
             var ctrl = (BatchResultHeader)d;
             var text = e.NewValue as string ?? "";
-            ctrl.SummaryText.Text = text;
+            WorkspaceLocalization.SetText(ctrl.SummaryText, text);
             if (!string.IsNullOrEmpty(text)) ctrl.PlayPop();
         }));
 

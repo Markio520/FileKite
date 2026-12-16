@@ -5,6 +5,20 @@ namespace FileAssistant.Core.Tests;
 
 public sealed class RadialWheelSettingsTests
 {
+    [Theory]
+    [InlineData("fk-shelf", "展开/收起文件筐")]
+    [InlineData("fk-shelf-add", "选中项加入文件筐")]
+    public void ShelfActionsAreFileKiteBuiltInsAndSurviveSavingSlots(string id, string label)
+    {
+        var action = Assert.Single(WheelCatalog.BuiltIns, action => action.Id == id);
+        Assert.Equal("filekite", WheelCatalog.Category(action));
+        Assert.Equal(label, WheelCatalog.Label(action, english: false));
+        Assert.Contains("shelf", WheelCatalog.Label(action, english: true), StringComparison.OrdinalIgnoreCase);
+        var settings = new AppSettings { Wheel = new RadialWheelSettings().Bind(0, 3, action) };
+        var reopened = AppPreferences.Parse(JsonSerializer.Serialize(settings, AppPreferences.JsonOptions));
+        Assert.Equal(action, reopened.Wheel.Pages[0].Slots[3]);
+    }
+
     [Fact]
     public void OldProfileStartsWithBlankPagesAndEditingPreservesOtherSlots()
     {

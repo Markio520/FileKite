@@ -12,13 +12,17 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace FileAssistant.App.Features.Locksmith;
 
 public sealed record LocksmithRow(CleanupLock Item)
 {
     public string Pid => $"PID {Item.ProcessId}";
-    public string PathSummary => string.IsNullOrEmpty(Item.ExecutablePath) ? "当前权限无法读取程序路径" : Item.ExecutablePath;
+    public string ProtectedLabel => InterfaceText.Get("系统保护", "Protected");
+    public string CloseLabel => InterfaceText.Get("关闭窗口", "Close window");
+    public string EndLabel => InterfaceText.Get("结束", "End");
+    public string PathSummary => string.IsNullOrEmpty(Item.ExecutablePath) ? InterfaceText.Get("当前权限无法读取程序路径", "Insufficient permissions to read the executable path") : Item.ExecutablePath;
     public Visibility ProtectedVisibility => Item.CanClose ? Visibility.Collapsed : Visibility.Visible;
 }
 
@@ -26,6 +30,7 @@ public sealed partial class LocksmithWindow : Window
 {
     private enum ScanState { Reading, Unlocking, Occupied, Clear, Uncertain }
     private readonly ICleanupService service;
+    private readonly bool forMigration;
     private readonly CancellationTokenSource lifetime = new();
     private readonly CancellationToken stop;
     private string[] targets;
@@ -36,9 +41,10 @@ public sealed partial class LocksmithWindow : Window
     private string activeDetail = "";
     private bool busy, closed, elevatedScan, partialScan, mayNeedElevation;
 
-    internal LocksmithWindow(string[] paths, ICleanupService service)
+    internal LocksmithWindow(string[] paths, ICleanupService service, bool forMigration = false)
     {
         this.service = service;
+        this.forMigration = forMigration;
         targets = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         stop = lifetime.Token;
         InitializeComponent();
@@ -46,19 +52,21 @@ public sealed partial class LocksmithWindow : Window
         SetTitleBar(DragTitle);
         var presenter = (OverlappedPresenter)AppWindow.Presenter;
         presenter.IsMinimizable = presenter.IsMaximizable = false;
-        presenter.IsResizable = false;
+        presenter.IsResizable = true;
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
         var work = area.WorkArea;
         var monitor = Microsoft.UI.Win32Interop.GetMonitorFromDisplayId(area.DisplayId);
         double scale = NativeWindowChrome.GetScaleForMonitor(monitor, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var size = new SizeInt32(Math.Min(work.Width, (int)Math.Round(560 * scale)), Math.Min(work.Height, (int)Math.Round(390 * scale)));
+        var size = new SizeInt32(Math.Min(work.Width, (int)Math.Round(560 * scale)), Math.Min(work.Height, (int)Math.Round(460 * scale)));
+        presenter.PreferredMinimumWidth = size.Width;
+        presenter.PreferredMinimumHeight = Math.Min(work.Height, (int)Math.Round(420 * scale));
         AppWindow.MoveAndResize(new(work.X + (work.Width - size.Width) / 2,
             work.Y + (work.Height - size.Height) / 2, size.Width, size.Height));
         App.Preferences.Changed += SettingsChanged;
         ((FrameworkElement)App.Window.Content).ActualThemeChanged += MainThemeChanged;
         ApplyAppearance();
         var escape = new KeyboardAccelerator { Key = Windows.System.VirtualKey.Escape };
-        escape.Invoked += (_, e) => { e.Handled = true; Close(); };
+        escape.Invoked += (_, e) => { e.Handled = true; if (!busy) Close(); };
         Surface.KeyboardAccelerators.Add(escape);
         Closed += (_, _) =>
         {
@@ -69,7 +77,6 @@ public sealed partial class LocksmithWindow : Window
             lifetime.Cancel();
             lifetime.Dispose();
         };
-        ShowTargets();
         Surface.Loaded += FirstLoad;
     }
 
@@ -81,7 +88,7 @@ public sealed partial class LocksmithWindow : Window
 
     private void ShowTargets()
     {
-        TargetName.Text = targets.Length == 1 ? Path.GetFileName(targets[0]) : $"已选择 {targets.Length} 个项目";
+        TargetName.Text = targets.Length == 1 ? Path.GetFileName(targets[0]) : T($"已选择 {targets.Length} 个项目", $"{targets.Length} items selected");
         TargetPath.Text = string.Join("  ·  ", targets);
         ToolTipService.SetToolTip(TargetPath, string.Join(Environment.NewLine, targets));
     }
@@ -99,6 +106,9 @@ public sealed partial class LocksmithWindow : Window
         if (settings.Mica != (SystemBackdrop is MicaBackdrop)) SystemBackdrop = settings.Mica ? new MicaBackdrop() : null;
         AppWindow.TitleBar.PreferredTheme = Surface.RequestedTheme == ElementTheme.Light ? TitleBarTheme.Light : TitleBarTheme.Dark;
         Title = T("文件占用解锁 · 纸鸢 FileKite", "File Locksmith · FileKite");
+        ShowTargets();
+        ProcessList.ItemsSource = owners.Select(p => new LocksmithRow(p)).ToArray();
+        RecycleButton.Content = T("移入回收站", "Recycle");
         WindowHeading.Text = T("文件占用解锁", "File Locksmith");
         ElevateLink.Content = T("仍提示被占用？以管理员身份重检", "Still locked? Recheck as administrator");
         RevealButton.Content = T("打开所在目录", "Show in Explorer");
@@ -110,7 +120,7 @@ public sealed partial class LocksmithWindow : Window
         var result = await service.RunAsync(request, elevated, null, stop);
         stop.ThrowIfCancellationRequested();
         if (result.Error.Length > 0) throw new IOException(result.Error);
-        if (result.Cancelled) throw new OperationCanceledException("操作已取消。");
+        if (result.Cancelled) throw new OperationCanceledException(T("操作已取消。", "Operation cancelled."));
         return result;
     }
 
@@ -134,9 +144,8 @@ public sealed partial class LocksmithWindow : Window
         owners = report.Locks;
         state = owners.Length > 0 ? ScanState.Occupied : report.Warnings.Length > 0 ? ScanState.Uncertain : ScanState.Clear;
         ProcessList.ItemsSource = owners.Select(p => new LocksmithRow(p)).ToArray();
-        RefreshButton.Content = report.LockQueryPartial ? "完整检测" : "重新检测";
-        var range = report.LockQueryPartial ? "已优先列出确认的占用，完整检测可检查其余文件。" : "";
-        Message(string.Join(Environment.NewLine, new[] { range, state == ScanState.Clear ? "" : feedback }.Concat(report.Warnings.Take(2)).Where(s => s.Length > 0)));
+        var range = report.LockQueryPartial ? T("已优先列出确认的占用，完整检测可检查其余文件。", "Confirmed locks are listed first. Run a full check for remaining files.") : "";
+        Message(string.Join(Environment.NewLine, new[] { range, feedback }.Concat(report.Warnings.Take(2)).Where(s => s.Length > 0)));
         Render();
     }
 
@@ -266,19 +275,19 @@ public sealed partial class LocksmithWindow : Window
         ElevateLink.Visibility = clear && !elevatedScan ? Visibility.Visible : Visibility.Collapsed;
         FooterHint.Text = occupied && stillOpen.Length > 0 ? T("仍有占用，可先保存并从托盘退出", "Still locked. Save your work or exit from the tray.")
             : occupied ? T("先关闭窗口，保留保存工作的机会", "Close windows first to preserve unsaved work.")
-            : clear ? T("移入回收站后可还原", "Items moved to Recycle Bin can be restored.")
+            : clear ? ""
             : unlocking ? T("正在等待进程优雅退出，避免数据丢失", "Waiting for processes to exit safely.")
             : T("仅查询，不自动结束系统服务", "Query only; system services are never ended automatically.");
         RevealButton.Visibility = clear ? Visibility.Visible : Visibility.Collapsed;
-        RefreshButton.Visibility = clear ? Visibility.Collapsed : Visibility.Visible;
+        RecycleButton.Visibility = clear && !forMigration ? Visibility.Visible : Visibility.Collapsed;
         RefreshButton.Content = partialScan ? T("完整检测", "Full check") : T("重新检测", "Recheck");
         Primary.Content = occupied && stillOpen.Length > 0 ? string.Format(T("结束剩余 {0} 个进程…", "End {0} remaining…"), stillOpen.Length) :
             occupied ? (partialScan ? T("温和关闭已列出项", "Close listed") : T("全部温和关闭", "Close all"))
-            : clear ? T("移入回收站", "Recycle")
+            : clear ? T("完成（关闭）", "Done (close)")
             : T("以管理员身份重检", "Recheck as admin");
         Primary.Visibility = active || (uncertain && (elevatedScan || !mayNeedElevation)) ? Visibility.Collapsed : Visibility.Visible;
         Primary.IsEnabled = !busy && (!occupied || owners.Any(p => p.CanClose));
-        RefreshButton.IsEnabled = RevealButton.IsEnabled = ElevateLink.IsEnabled = ProcessList.IsEnabled = !busy;
+        RecycleButton.IsEnabled = RefreshButton.IsEnabled = RevealButton.IsEnabled = ElevateLink.IsEnabled = ProcessList.IsEnabled = !busy;
     }
 
     private async Task WorkAsync(Func<Task> action)
@@ -329,22 +338,19 @@ public sealed partial class LocksmithWindow : Window
             if (!await ConfirmAsync(title, T("强制结束进程可能导致未保存的工作丢失。", "Force-ending processes may cause unsaved work to be lost."), list, T("确认结束", "End process"), danger: true)) return;
         }
         state = ScanState.Unlocking;
-        activeDetail = selected.Length == 1 ? $"{selected[0].Name} (PID {selected[0].ProcessId})" : $"共 {selected.Length} 个占用进程";
+        activeDetail = selected.Length == 1 ? $"{selected[0].Name} (PID {selected[0].ProcessId})" : T($"共 {selected.Length} 个占用进程", $"{selected.Length} locking processes");
         Render();
         var started = Stopwatch.GetTimestamp();
-        var messages = new List<string>();
-        foreach (var batch in selected.Chunk(100))
+        await LocksmithActions.CloseAndRecheckAsync(targets, selected, terminate, elevatedScan, RunAsync, async (elevated, feedback, quick) =>
         {
-            var result = await RunAsync(new(CleanupOperation.CloseLocks) { Paths = targets, Locks = batch, Terminate = terminate });
-            messages.AddRange(result.Results.Where(r => r.Status != CleanupStatus.Succeeded).Select(r => r.Path + " · " + r.Message));
-        }
-        if (Controls.WorkspaceMotion.Enabled)
-        {
-            var remain = 550 - (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            if (remain > 25) await Task.Delay(remain, stop);
-        }
-        activeDetail = "";
-        await ScanAsync(false, string.Join(Environment.NewLine, messages.Distinct()));
+            if (Controls.WorkspaceMotion.Enabled)
+            {
+                var remain = 550 - (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (remain > 25) await Task.Delay(remain, stop);
+            }
+            activeDetail = "";
+            await ScanAsync(elevated, feedback, quick);
+        });
         if (!terminate)
         {
             var requested = selected.Select(p => (p.ProcessId, p.StartTime)).ToHashSet();
@@ -354,9 +360,9 @@ public sealed partial class LocksmithWindow : Window
 
     private async Task RecycleAsync()
     {
-        var plan = (await RunAsync(new(CleanupOperation.PlanFiles) { Paths = targets })).Plan ?? throw new IOException("未生成回收清单。");
+        var plan = (await RunAsync(new(CleanupOperation.PlanFiles) { Paths = targets })).Plan ?? throw new IOException(T("未生成回收清单。", "Could not prepare the recycle list."));
         if (plan.Issues.Count > 0 || plan.Roots.Count == 0)
-            throw new IOException(string.Join(Environment.NewLine, plan.Issues.Select(i => i.Path + " · " + i.Message).DefaultIfEmpty("没有可回收的项目。")));
+            throw new IOException(string.Join(Environment.NewLine, plan.Issues.Select(i => i.Path + " · " + i.Message).DefaultIfEmpty(T("没有可回收的项目。", "No items can be recycled."))));
         if (!await ConfirmAsync(T("确认移入回收站？", "Move to Recycle Bin?"), T("所选项目将移入 Windows 回收站，可随时还原。", "Selected items will move to the Windows Recycle Bin."),
             plan.Roots.Select(r => r.Path).ToArray(), T("移入回收站", "Move to Recycle Bin"), danger: false)) return;
         var result = await RunAsync(new(CleanupOperation.RunFiles) { Plan = plan, Method = CleanupMethod.Recycle });
@@ -364,20 +370,62 @@ public sealed partial class LocksmithWindow : Window
         targets = targets.Where(p => !done.Contains(p)).ToArray();
         if (targets.Length == 0) { Close(); return; }
         ShowTargets();
-        await ScanAsync(false, string.Join(Environment.NewLine, result.Results.Where(r => r.Status != CleanupStatus.Succeeded).Select(r => r.Message)));
+        await ScanAsync(elevatedScan, string.Join(Environment.NewLine, result.Results.Where(r => r.Status != CleanupStatus.Succeeded).Select(r => r.Message)), quick: false);
     }
 
-    private async void Refresh_Click(object sender, RoutedEventArgs args) => await WorkAsync(() => ScanAsync(false, quick: false));
+    private async void Refresh_Click(object sender, RoutedEventArgs args) => await WorkAsync(() => ScanAsync(elevatedScan, quick: false));
     private async void Elevate_Click(object sender, RoutedEventArgs args) => await WorkAsync(() => ScanAsync(true, quick: false));
     private async void CloseOne_Click(object sender, RoutedEventArgs args) => await WorkAsync(() => CloseOwnersAsync([(CleanupLock)((Button)sender).Tag], false));
     private async void EndOne_Click(object sender, RoutedEventArgs args) => await WorkAsync(() => CloseOwnersAsync([(CleanupLock)((Button)sender).Tag], true));
+    private async void Recycle_Click(object sender, RoutedEventArgs args)
+    {
+        if (state == ScanState.Clear && !forMigration) await WorkAsync(RecycleAsync);
+    }
+
+    private Task Done()
+    {
+        Close();
+        return Task.CompletedTask;
+    }
+
     private async void Primary_Click(object sender, RoutedEventArgs args) => await WorkAsync(() => state switch
     {
         ScanState.Occupied when stillOpen.Length > 0 => CloseOwnersAsync(stillOpen, true),
         ScanState.Occupied => CloseOwnersAsync(owners.Where(p => p.CanClose).ToArray(), false),
-        ScanState.Clear => RecycleAsync(),
+        ScanState.Clear => Done(),
         _ => ScanAsync(true, quick: false)
     });
+    private void Process_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (busy || sender is not FrameworkElement { DataContext: LocksmithRow row } target) return;
+        e.Handled = true;
+        var path = row.Item.ExecutablePath;
+        var menu = new MenuFlyout();
+        Add(T("定位程序", "Show program in Explorer"), () =>
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }), path.Length > 0);
+        Add(T("复制路径", "Copy path"), () => Copy(path), path.Length > 0);
+        Add(T("复制 PID", "Copy PID"), () => Copy(row.Item.ProcessId.ToString()), true);
+        menu.ShowAt(target, e.GetPosition(target));
+
+        static void Copy(string value)
+        {
+            var data = new DataPackage();
+            data.SetText(value);
+            Clipboard.SetContent(data);
+        }
+
+        void Add(string label, Action action, bool enabled)
+        {
+            var item = new MenuFlyoutItem { RequestedTheme = Surface.ActualTheme, Text = label, IsEnabled = enabled };
+            item.Click += (_, _) =>
+            {
+                try { action(); }
+                catch (Exception error) { Message(error.Message); }
+            };
+            menu.Items.Add(item);
+        }
+    }
+
     private void Reveal_Click(object sender, RoutedEventArgs args)
     {
         try

@@ -85,7 +85,8 @@ internal static class BentoDialog
 
     public static async Task ShowDetailsAsync(FrameworkElement owner, string title, string? subtitle,
         IReadOnlyList<string>? entries, string glyph = "\uE946", UIElement? customBody = null, string? closeText = null,
-        IReadOnlyList<BentoDialogBadge>? badges = null, string? footnote = null)
+        IReadOnlyList<BentoDialogBadge>? badges = null, string? footnote = null,
+        Action<ContentDialog, Button>? configure = null)
     {
         if (owner.XamlRoot is null) return;
         var theme = owner.ActualTheme;
@@ -96,6 +97,7 @@ internal static class BentoDialog
 
         var dialog = CreateDialog(owner, theme, layout, title, "BentoDetailsDialog", closeBtn);
         closeBtn.Click += (_, _) => dialog.Hide();
+        configure?.Invoke(dialog, closeBtn);
         await dialog.ShowAsync();
     }
 

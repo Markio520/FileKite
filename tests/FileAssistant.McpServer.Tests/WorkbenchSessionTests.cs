@@ -7,6 +7,19 @@ namespace FileAssistant.McpServer.Tests;
 
 public sealed class WorkbenchSessionTests : IDisposable
 {
+    [Fact]
+    public void Idle_renderer_snapshot_is_valid_only_for_the_same_browsing_view()
+    {
+        var snapshot = JsonSerializer.SerializeToElement(new { state = new { sessionId = "a", viewId = "one" } });
+        bool Accept(object model) => WindowShell.CanResume(JsonSerializer.SerializeToElement(model), snapshot);
+        Assert.True(Accept(new { sessionId = "a", viewId = "one" }));
+        Assert.False(Accept(new { sessionId = "a", viewId = "one", waitForSelection = true }));
+        Assert.False(Accept(new { sessionId = "a", viewId = "one", review = new { } }));
+        Assert.False(Accept(new { sessionId = "b", viewId = "one" }));
+        Assert.False(Accept(new { sessionId = "a", viewId = "two" }));
+        Assert.False(Accept(new { viewId = "one" }));
+    }
+
     private readonly string profile = Path.Combine(Path.GetTempPath(), "FileKite-session-" + Guid.NewGuid().ToString("N"));
     private sealed class FakeWindow(Func<JsonElement, CancellationToken, Task<object>> submit, Action closed) : IWorkbenchWindow
     {
@@ -110,10 +123,56 @@ public sealed class WorkbenchSessionTests : IDisposable
         {
             var view = await window.Next();
             Assert.Equal("window", view.GetProperty("mode").GetString());
-            Assert.False(call.IsCompleted);
+            Assert.Equal("opened", Data(await call).GetProperty("replyStatus").GetString());
             window.Dispose();
-            Assert.Equal("closed", Data(await call).GetProperty("status").GetString());
         }
+    }
+
+    [Theory]
+    [InlineData("batch_preview", "batch")]
+    [InlineData("recycle_paths", "staging")]
+    [InlineData("shred_paths", "cleanup")]
+    [InlineData("cleanup_scan", "cleanup")]
+    public async Task AiReviewIsPushedWithoutConsumingWaiter(string tool, string module)
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            using var server = Connect("CLI", false);
+            var pending = Call(server, 2, "open_filekite_sidebar", new { module = "staging", waitForSelection = true });
+            var initial = await window.Next();
+            var paths = new[] { file };
+            object args = tool switch
+            {
+                "cleanup_scan" => new { paths, kind = "duplicates" },
+                "batch_preview" => new { paths, kind = "rename", pattern = "renamed" },
+                _ => new { paths, confirmed = false }
+            };
+            var data = Data(await Call(server, 3, "filekite_" + tool, args));
+            var pushed = await window.Next();
+            Assert.Equal(module, pushed.GetProperty("module").GetString());
+            Assert.True(JsonElement.DeepEquals(data, pushed.GetProperty("review").GetProperty("data")));
+            Assert.Equal(initial.GetProperty("viewId").GetString(), pushed.GetProperty("viewId").GetString());
+            Assert.False(pending.IsCompleted);
+            await window.Submit(pushed);
+            Assert.Equal("Review these files", Data(await pending).GetProperty("command").GetString());
+            Assert.True(File.Exists(file));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task NonBlockingOpenSavesLaterSubmissionAndReportsVolumes()
+    {
+        using var server = Connect("CLI", false);
+        var opened = Data(await Call(server, 2, "open_filekite_sidebar", new { module = "staging" }));
+        Assert.False(opened.GetProperty("waitForSelection").GetBoolean());
+        Assert.NotEmpty(opened.GetProperty("volumes").EnumerateArray());
+        var receipt = JsonSerializer.SerializeToElement(await window.Submit(await window.Next()), McpSession.Json);
+        Assert.False(receipt.GetProperty("delivered").GetBoolean());
+        Assert.Equal("nonblocking_open", receipt.GetProperty("replyReason").GetString());
+        Assert.False(receipt.GetProperty("requiresReconnect").GetBoolean());
+        Assert.True(Data(await Call(server, 3, "filekite_get_pending_selection", new { })).GetProperty("available").GetBoolean());
     }
 
     [Fact]
@@ -156,10 +215,10 @@ public sealed class WorkbenchSessionTests : IDisposable
     public async Task ReopensSameWindowHandlesPingAndReturnsAuthoritativeEvidence()
     {
         using var server = Connect("Any CLI", false);
-        var opening = Call(server, 2, "open_filekite_sidebar", new { module = "staging" });
+        var opening = Call(server, 2, "open_filekite_sidebar", new { waitForSelection = true, module = "staging" });
         var initial = await window.Next();
         Assert.Contains("result", await server.DispatchAsync(Line(3, "ping", new { })));
-        var next = Call(server, 4, "open_filekite_sidebar", new { module = "batch", tab = "organize" });
+        var next = Call(server, 4, "open_filekite_sidebar", new { waitForSelection = true, module = "batch", tab = "organize" });
         var second = await window.Next();
         Assert.Equal(initial.GetProperty("sessionId").GetString(), second.GetProperty("sessionId").GetString());
         Assert.Equal("superseded", Data(await opening).GetProperty("status").GetString());
@@ -179,11 +238,11 @@ public sealed class WorkbenchSessionTests : IDisposable
     public async Task PreviousWindowClosingDuringReplacementPreservesTheNewView()
     {
         using var server = Connect("CLI", false);
-        var first = Call(server, 2, "open_filekite_sidebar", new { module = "staging" });
+        var first = Call(server, 2, "open_filekite_sidebar", new { waitForSelection = true, module = "staging" });
         await window.Next();
         window.BeforeOpen = window.Dispose;
 
-        var second = Call(server, 3, "open_filekite_sidebar", new { module = "staging" });
+        var second = Call(server, 3, "open_filekite_sidebar", new { waitForSelection = true, module = "staging" });
         var replacement = await window.Next();
         Assert.Equal("closed", Data(await first).GetProperty("status").GetString());
         Assert.False(server.WaitForCloseAsync().IsCompleted);
@@ -195,7 +254,7 @@ public sealed class WorkbenchSessionTests : IDisposable
     public async Task RepeatedSubmissionsReportTheConsumedReplyAndRecoverTheirOwnReceipt()
     {
         using var server = Connect("test CLI", false);
-        var open = Call(server, 2, "open_filekite_sidebar", new { module = "staging" });
+        var open = Call(server, 2, "open_filekite_sidebar", new { waitForSelection = true, module = "staging" });
         var view = await window.Next();
         Assert.Equal("waiting", view.GetProperty("replyStatus").GetString());
         Assert.False(view.GetProperty("requiresReconnect").GetBoolean());
@@ -217,7 +276,7 @@ public sealed class WorkbenchSessionTests : IDisposable
         Assert.Equal(selectionId, recovered.GetProperty("selection").GetProperty("selectionId").GetString());
         Assert.Equal(profile, recovered.GetProperty("profileDirectory").GetString());
 
-        var again = Call(server, 4, "open_filekite_sidebar", new { module = "staging" });
+        var again = Call(server, 4, "open_filekite_sidebar", new { waitForSelection = true, module = "staging" });
         var reopened = await window.Next();
         var third = JsonSerializer.SerializeToElement(await window.Submit(reopened), McpSession.Json);
         Assert.Equal("delivered", third.GetProperty("replyStatus").GetString());
@@ -230,7 +289,7 @@ public sealed class WorkbenchSessionTests : IDisposable
         using var disconnected = new CancellationTokenSource();
         var messages = new ConcurrentQueue<string>();
         using var first = Connect("same client", false);
-        var waiting = Call(first, "rpc", "open_filekite_sidebar", new { module = "staging" }, messages.Enqueue, disconnected.Token);
+        var waiting = Call(first, "rpc", "open_filekite_sidebar", new { waitForSelection = true, module = "staging" }, messages.Enqueue, disconnected.Token);
         var firstView = await window.Next();
         await Task.Delay(TimeSpan.FromSeconds(5.5));
         var reports = messages.Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
@@ -264,7 +323,7 @@ public sealed class WorkbenchSessionTests : IDisposable
     public async Task CancelNotificationTargetsExactRequestId()
     {
         using var server = Connect("client", false);
-        var pending = Call(server, 12, "open_filekite_sidebar", new { module = "staging" });
+        var pending = Call(server, 12, "open_filekite_sidebar", new { waitForSelection = true, module = "staging" });
         await window.Next();
         string Cancel(object id) => JsonSerializer.Serialize(new { jsonrpc = "2.0", method = "notifications/cancelled", @params = new { requestId = id } });
         Assert.Null(await server.DispatchAsync(Cancel("12")));

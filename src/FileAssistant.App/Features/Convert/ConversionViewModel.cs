@@ -11,6 +11,8 @@ using FileAssistant.Core.Settings;
 
 namespace FileAssistant.App.Features.Convert;
 
+public sealed record ConversionTypeChoice(string Kind, string Label, IReadOnlySet<string> Paths);
+
 public partial class ConversionViewModel : ObservableObject
 {
     private readonly IFileProcessingService service;
@@ -98,7 +100,19 @@ public partial class ConversionViewModel : ObservableObject
     public string ResultSummary => showReportPreviews && Report is { } report ? report.Summary : runFailure;
     public IReadOnlyList<SelectionOption> ConflictPolicies { get; } = [new(0, "自动编号"), new(1, "跳过同名"), new(2, "覆盖同名文件")];
     [ObservableProperty] public partial int ConflictPolicyValue { get; set; }
-    public string FooterScope => Plan is { } plan ? $"{plan.ReadyCount:N0} 项可转换" : $"{ConversionEntries.Count:N0} 项待检查";
+    public bool HasLastResult => Report is not null && ShowSettings && !IsBusy;
+    public bool HasResultFeedback => !string.IsNullOrWhiteSpace(Feedback) && Feedback != ResultSummary;
+    public bool HasHiddenSelectionWarning => ShowSettings && Input.SelectionCount > Input.VisibleSelectedCount;
+    public string HiddenSelectionWarningText => $"已勾选 {Input.SelectionCount:N0} 项（含 {Math.Max(0, Input.SelectionCount - Input.VisibleSelectedCount):N0} 项被筛选隐藏，仍会一并处理）";
+    [RelayCommand] private void ClearSelection() { if (CanEdit) Input.SetSelection([]); }
+    [RelayCommand] private void ShowLastResult()
+    {
+        if (!HasLastResult) return;
+        Plan = null;
+        Feedback = Report!.Summary;
+        OnReportChanged(Report);
+    }
+    public string FooterScope => IsExecuting ? runningScope : Plan is { } plan ? $"{plan.ReadyCount:N0} 项可转换" : $"{ConversionEntries.Count:N0} 项待检查";
     public string ProductExtension => HasFormats && Enum.IsDefined(Target) ? ConversionCapabilities.Extension(Target) : "";
     public string ProductName => Plan?.Items.FirstOrDefault(item => item.CanRun)?.OutputPath is { } path
         ? Path.GetFileNameWithoutExtension(path) : "";
@@ -106,7 +120,7 @@ public partial class ConversionViewModel : ObservableObject
     public string ExecutionScope => IsExecuting ? runningScope : ScopeSummary +
         (Plan is { } plan ? $"\n预计生成 {plan.ReadyCount:N0} 个文件" : "");
     private const string ReadyFeedback = "计划已就绪。";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasStatusMessage))] public partial string Feedback { get; set; } = string.Empty;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasStatusMessage), nameof(HasResultFeedback))] public partial string Feedback { get; set; } = string.Empty;
     public bool HasStatusMessage => Feedback.Length > 0 && Feedback != ReadyFeedback;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasOutputs)), NotifyCanExecuteChangedFor(nameof(ShowOutputsCommand))] public partial ConversionReport? Report { get; set; }
     public bool CanEdit => !IsBusy;
@@ -136,6 +150,10 @@ public partial class ConversionViewModel : ObservableObject
             ? Input.SelectedScopeSummary : $"仅转换已选 {ConversionEntries.Count:N0} 项。"
         : Input.CurrentFolderId != Guid.Empty ? $"“{Input.CurrentFolderName}”及子文件夹 · 全部 {ConversionEntries.Count:N0} 项"
         : $"未选择文件，将转换输入列表全部 {ConversionEntries.Count:N0} 项。";
+    private ConversionRequest? executedRequest;
+    private string outputTaskName = "";
+    public bool CanRetry => ShowResultPanel && executedRequest is not null && Report?.Items.Any(Retryable) == true;
+    private static bool Retryable(ConversionItemResult item) => item.Output is null && !item.Skipped && item.Item.CanRun;
     private bool CanShowOutputs => Report?.Outputs.Count > 0;
     public bool HasOutputs => CanShowOutputs;
     public IReadOnlyList<SearchFile> OutputFiles =>
@@ -152,14 +170,17 @@ public partial class ConversionViewModel : ObservableObject
         if (args.PropertyName == nameof(WorkspaceViewModel.CollectionRevision))
         {
             var hasInputs = Input.SearchEntries.Count > 0;
-            if (hadInputs && !hasInputs && savedDefaults is { } defaults)
+            if (hadInputs && !hasInputs)
             {
+                ModeValue = (int)ConversionMode.Convert;
+                PresetValue = 0;
+                MaximumEdge = 0;
                 customOutput = customQuality = customEncoding = customConflict = false;
-                ApplyDefaults(null, defaults);
+                if (savedDefaults is { } defaults) ApplyDefaults(null, defaults);
             }
             hadInputs = hasInputs;
         }
-        if (args.PropertyName == nameof(WorkspaceViewModel.VisibleSelectedCount))
+        if (args.PropertyName is nameof(WorkspaceViewModel.VisibleSelectedCount) or nameof(WorkspaceViewModel.SelectionCount))
         {
             NotifyScope();
             return;
@@ -174,6 +195,40 @@ public partial class ConversionViewModel : ObservableObject
         if (args.PropertyName is not (nameof(WorkspaceViewModel.BatchSummary) or nameof(WorkspaceViewModel.EffectiveEntries) or nameof(WorkspaceViewModel.CollectionRevision))) return;
         RefreshInput();
     }
+    public IReadOnlyList<ConversionTypeChoice> TypeChoices { get; private set; } = [];
+
+    private IReadOnlyList<ConversionTypeChoice> BuildTypeChoices(IReadOnlyList<SearchFile> entries)
+    {
+        var choices = new List<ConversionTypeChoice>();
+        var mode = (ConversionMode)ModeValue;
+        void Add(string kind, IEnumerable<SearchFile> files)
+        {
+            var paths = files.Select(file => file.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (paths.Count < entries.Count && ConversionCapabilities.GetCommonTargets(paths, mode).Count > 0)
+                choices.Add(new(kind, $"仅选{kind} ({paths.Count:N0})", paths));
+        }
+        foreach (var group in entries.Where(file => !file.IsFolder).GroupBy(file =>
+            ConversionCapabilities.IsImage(file.FullPath) ? "图片" : ConversionCapabilities.IsDocument(file.FullPath) ? "文本文档"
+            : ConversionCapabilities.IsSpreadsheet(file.FullPath) ? "表格" : ConversionCapabilities.IsPresentation(file.FullPath) ? "演示文稿"
+            : ConversionCapabilities.IsAudio(file.FullPath) ? "音频" : ConversionCapabilities.IsVideo(file.FullPath) ? "视频"
+            : file.Extension.Equals("pdf", StringComparison.OrdinalIgnoreCase) ? "PDF" : "其他文件"))
+        {
+            var before = choices.Count;
+            Add(group.Key, group);
+            if (choices.Count == before)
+                foreach (var type in group.GroupBy(file => file.Extension, StringComparer.OrdinalIgnoreCase))
+                    Add(type.Key.ToUpperInvariant(), type);
+        }
+        return choices;
+    }
+
+    public void SelectType(ConversionTypeChoice choice)
+    {
+        if (!CanEdit || !TypeChoices.Contains(choice)) return;
+        var files = Input.ResolveEffectiveFiles().Where(file => choice.Paths.Contains(file.FullPath)).ToArray();
+        if (files.Length > 0) Input.SetSelection(files);
+    }
+
     private void RefreshInput(bool force = false)
     {
         NotifyScope();
@@ -201,6 +256,8 @@ public partial class ConversionViewModel : ObservableObject
             ConversionTarget.Pdf => entries.All(file => ConversionCapabilities.IsImage(file.FullPath)) ? "PDF · 图片合并" : "PDF", _ => target.ToString().ToUpperInvariant()
         })).ToArray();
         if (!Formats.Any(option => option.Value == TargetFormatValue)) TargetFormatValue = Formats.FirstOrDefault()?.Value ?? -1;
+        TypeChoices = !HasFormats && !HasMissingEngine && entries.Count > 1 ? BuildTypeChoices(entries) : [];
+        OnPropertyChanged(nameof(TypeChoices));
         FormatFeedback = string.Empty;
         if (HasMissingEngine) FormatFeedback = requiredEngine == "libreoffice" ? "文档转换需要 LibreOffice，请前往引擎管理按需下载。文件将在本机转换。" : "音视频引擎缺失，请前往引擎管理下载或修复。";
         else if (entries.Any(file => file.IsFolder)) FormatFeedback = "当前不直接转换磁盘文件夹，请选择其中的文件；软件文件夹会自动展开已收集的文件引用。";
@@ -247,6 +304,8 @@ public partial class ConversionViewModel : ObservableObject
     }
     private void NotifyScope()
     {
+        OnPropertyChanged(nameof(HasHiddenSelectionWarning));
+        OnPropertyChanged(nameof(HiddenSelectionWarningText));
         OnPropertyChanged(nameof(ScopeSummary));
         OnPropertyChanged(nameof(ExecutionScope));
         OnPropertyChanged(nameof(FooterScope));
@@ -256,9 +315,10 @@ public partial class ConversionViewModel : ObservableObject
     private void NotifyPanel()
     {
         foreach (var property in new[] { nameof(ShowSettings), nameof(ShowMoreSettings), nameof(ShowResultPanel),
-            nameof(IsChecking), nameof(CanChangeInput), nameof(PanelTitle), nameof(ResultSummary), nameof(CanRun) })
+            nameof(HasLastResult), nameof(HasResultFeedback), nameof(IsChecking), nameof(CanChangeInput), nameof(PanelTitle), nameof(ResultSummary), nameof(CanRetry), nameof(CanRun) })
             OnPropertyChanged(property);
         RunCommand.NotifyCanExecuteChanged();
+        RetryCommand.NotifyCanExecuteChanged();
         NotifyScope();
     }
     partial void OnIsBusyChanged(bool value) => NotifyPanel();
@@ -319,20 +379,55 @@ public partial class ConversionViewModel : ObservableObject
     private async Task RunAsync()
     {
         if (!CanRun || Plan is not { } plan) return;
-        runningScope = ScopeSummary + $"\n预计生成 {plan.ReadyCount:N0} 个文件";
-        IsExecuting = true; IsBusy = true; Report = null; runFailure = "";
+        await ExecuteAsync(plan, null);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRetry))]
+    private async Task RetryAsync()
+    {
+        if (!CanRetry || Report is not { } previous || executedRequest is null) return;
+        // Preserve the exact page, sheet, source stamp and overwrite approval.
+        // Replanning the source paths would also regenerate successful pages.
+        var items = previous.Items.Where(Retryable).Select(x => x.Item).ToArray();
+        await ExecuteAsync(new(executedRequest, items), previous);
+    }
+
+    private async Task ExecuteAsync(ConversionPlan plan, ConversionReport? previous)
+    {
+        runningScope = previous is not null ? $"仅重试 {plan.ReadyCount:N0} 项" : ScopeSummary + $"\n预计生成 {plan.ReadyCount:N0} 个文件";
+        IsExecuting = true; IsBusy = true; if (previous is null) Report = null; runFailure = "";
         using var current = new CancellationTokenSource(); cancellation = current;
-        var job = jobs.Start(current.Cancel); lastTask = job.Id; ActiveJob = job;
+        var job = jobs.Start(current.Cancel);
+        if (previous is null) { lastTask = job.Id; outputTaskName = job.Name; }
+        ActiveJob = job;
         Feedback = "正在转换，原文件保留…";
         try
         {
-            var report = await service.ConvertAsync(plan, new Progress<ProcessingProgress>(job.Update), current.Token);
-            Report = report; outputs.Add(job.Id, job.Name, report.Outputs); job.Complete(report); Feedback = report.Summary;
+            var report = await service.ConvertAsync(plan, job.CreateProgress(), current.Token);
+            executedRequest = plan.Request;
+            outputs.Add(lastTask, outputTaskName, report.Outputs);
+            if (previous is null) Report = report;
+            else
+            {
+                var index = 0;
+                Report = new(previous.Items.Select(item => Retryable(item) ? report.Items[index++] : item).ToArray(), report.Cancelled);
+            }
+            job.Complete(report);
+            Feedback = Report.Summary;
         }
-        catch (OperationCanceledException) { job.Fail("已取消。"); runFailure = Feedback = "已取消转换。"; }
+        catch (OperationCanceledException) { job.Cancelled("已取消。"); runFailure = Feedback = "已取消转换。"; }
         catch (Exception error) { job.Fail(error.Message); runFailure = Feedback = "转换未完成：" + error.Message; }
         finally { if (ReferenceEquals(cancellation,current)) cancellation = null; Plan = null; IsExecuting = false; IsBusy = false; }
     }
-    [RelayCommand(CanExecute = nameof(IsBusy))] private void Cancel() => cancellation?.Cancel();
+    [RelayCommand(CanExecute = nameof(IsBusy))] private void Cancel()
+    {
+        if (IsExecuting && ActiveJob is { } job) job.CancelCommand.Execute(null);
+        else cancellation?.Cancel();
+    }
+    [RelayCommand] private void RevealOutput()
+    {
+        if (Report?.Items.FirstOrDefault(item => item.Output is not null)?.Output is { } file)
+            outputs.RevealOutput(file);
+    }
     [RelayCommand(CanExecute = nameof(CanShowOutputs))] private void ShowOutputs() => OutputsRequested?.Invoke(this, lastTask);
 }

@@ -96,7 +96,7 @@
     </Style>
     <DataTemplate x:Key="SelectionDropDownItemTemplate" x:DataType="controls:SelectionOption">
         <!-- Inherit the presenter's effective foreground, including high-contrast selection. -->
-        <TextBlock Text="{x:Bind Text}" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{x:Bind Text}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Text}" />
     </DataTemplate>
     <Style x:Key="SelectionDropDownItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
         <Setter Property="Foreground" Value="{ThemeResource WorkspaceTextBrush}" />

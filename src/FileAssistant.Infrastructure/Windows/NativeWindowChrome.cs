@@ -19,6 +19,8 @@ public static class NativeWindowChrome
     private const int WsExClientEdge = 0x00000200;
     private const int WsExStaticEdge = 0x00020000;
     private const int WsExAppWindow = 0x00040000;
+    private const uint SpiGetHighContrast = 0x0042;
+    private const uint HighContrastOn = 0x00000001;
 
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoMove = 0x0002;
@@ -37,6 +39,24 @@ public static class NativeWindowChrome
     public const int DwmCornerDoNotRound = 1;
     public const int DwmCornerRound = 2;
     public const int DwmColorNone = unchecked((int)0xFFFFFFFE);
+
+    public static bool IsHighContrastEnabled()
+    {
+        uint size = (uint)Marshal.SizeOf<HighContrast>();
+        var settings = new HighContrast { Size = size };
+        return SystemParametersInfoW(SpiGetHighContrast, size, ref settings, 0) && (settings.Flags & HighContrastOn) != 0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HighContrast
+    {
+        public uint Size, Flags;
+        public nint Scheme;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfoW(uint action, uint parameter, ref HighContrast data, uint flags);
 
     /// <summary>
     /// Strips Win32 caption/sizing frame, hides the HWND from Alt+Tab/taskbar via WS_EX_TOOLWINDOW,

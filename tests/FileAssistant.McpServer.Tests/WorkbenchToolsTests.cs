@@ -5,7 +5,7 @@ using ImageMagick;
 
 namespace FileAssistant.McpServer.Tests;
 
-public sealed class WorkbenchToolsTests : IDisposable
+public sealed partial class WorkbenchToolsTests : IDisposable
 {
     private readonly DirectoryInfo fixture = Directory.CreateTempSubdirectory("FileKite-AiWorkbench-");
     private readonly string profile;
@@ -176,6 +176,28 @@ public sealed class WorkbenchToolsTests : IDisposable
         var refreshed = Call("cleanup_scan", new { kind = "duplicates", paths = new[] { fixture.FullName }, minBytes = 0 });
         Assert.Empty(refreshed.GetProperty("groups").EnumerateArray());
         using (workbench.GuardRecycle([copy])) Assert.True(File.Exists(copy));
+    }
+
+    [Fact]
+    public void TruncatedDuplicateScanReportsAllGroupsAndRetainsRefreshThreshold()
+    {
+        for (var i = 0; i < 101; i++)
+        {
+            Sample($"first-{i:D3}.txt", $"unique-{i:D3}");
+            Sample($"second-{i:D3}.txt", $"unique-{i:D3}");
+        }
+        var scan = Call("cleanup_scan", new { kind = "duplicates", paths = new[] { fixture.FullName }, minBytes = 1 });
+        Assert.Equal(101, scan.GetProperty("totalGroups").GetInt32());
+        Assert.Equal(100, scan.GetProperty("groups").GetArrayLength());
+        Assert.Equal(1L, scan.GetProperty("minBytes").GetInt64());
+    }
+
+    [Fact]
+    public void BatchCreationRequiresDestinationBeforeReviewingEntries()
+    {
+        var failure = Assert.Throws<ArgumentException>(() => Call("batch_preview", new { kind = "create", entries = new[] { new { relativePath = "draft" } } }));
+        Assert.Contains("existing destination", failure.Message);
+        Assert.False(Directory.Exists(Path.Combine(fixture.FullName, "draft")));
     }
 
     [Fact]

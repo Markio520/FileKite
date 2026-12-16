@@ -211,3 +211,8 @@ export const commands = {
         ],
     ],
 };
+
+export function releaseInactiveStorage(state) {
+    if (state.module === "space" && (state.tab === "growth" || state.tab === "migrate")) return;
+    if (!state.storage?.previewId) state.storage = null;
+}

@@ -9,9 +9,6 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     Title="FileKite"
     mc:Ignorable="d">
-    <Window.SystemBackdrop>
-        <MicaBackdrop Kind="BaseAlt" />
-    </Window.SystemBackdrop>
 
     <Grid x:Name="WindowRoot" Background="{ThemeResource WorkspaceBackgroundBrush}" ActualThemeChanged="WindowRoot_ActualThemeChanged">
         <Grid x:Name="ThemeRippleBackdrop" Visibility="Collapsed" IsHitTestVisible="False">

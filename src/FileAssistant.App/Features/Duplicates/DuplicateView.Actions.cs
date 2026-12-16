@@ -52,7 +52,9 @@ public sealed partial class DuplicateView
         menu.Items.Add(new MenuFlyoutSeparator());
         bool oneCopy = copies.Length == 1 && !copies[0].IsKeeper;
         AddMenuItem(menu, T("与原件对比", "Compare with original"), () => ToggleCompare(), oneCopy);
-        AddMenuItem(menu, T("设为保留原件", "Mark as original"), () => ChooseKeeper(copies[0]), oneCopy);
+        AddMenuItem(menu, copies.Length == 1 && copies[0].IsKeeper
+            ? T("取消保留原件", "Unmark original") : T("设为保留原件", "Mark as original"),
+            () => ChooseKeeper(copies[0]), copies.Length == 1);
         AddMenuItem(menu, T("将所选副本移入回收站…", "Move selected copies to Recycle Bin…"), async () => await CleanCopiesAsync(copies),
             copies.Length > 0 && copies.All(row => !row.IsKeeper));
         var group = selectedGroup.Review;
@@ -146,6 +148,8 @@ public sealed partial class DuplicateView
         {
             filterTimer.Stop();
             ApplyFiltersAndShowPage(0);
+            StatusText.Text = T("筛选结果已更新，请核对后再清理。", "Filter updated. Review the results before cleaning.");
+            return;
         }
         var copies = CopiesList.SelectedItems.OfType<DuplicateCopyRow>().ToArray();
         if (copies.Length > 0)
@@ -162,26 +166,28 @@ public sealed partial class DuplicateView
         if (selectedGroup is not { } group || copies.Length == 0 || copies.Any(copy => copy.Owner != group))
             return Task.CompletedTask;
         if (copies.Length == group.CopyCount) return ConfirmRecycleAsync([group.Review], wholeGroups: true);
-        if (copies.Any(copy => copy.IsKeeper)) return Task.CompletedTask;
+        if (DuplicateScope.BlocksSelection(copies.Length, group.CopyCount, copies.Any(copy => copy.IsKeeper))) return Task.CompletedTask;
         return ConfirmRecycleAsync([group.Review], copies.Select(copy => copy.File).ToArray());
     }
 
     private async Task ConfirmRecycleAsync(CleanupGroup[] scope, DuplicateFile[]? targets = null,
         bool showReceipt = false, bool wholeGroups = false)
     {
-        if (confirmingRecycle || editingRule || operation is not null || scope.Length == 0 || XamlRoot is null) return;
+        if (confirmingRecycle || confirmingScope || editingRule || operation is not null || scope.Length == 0 || XamlRoot is null) return;
         var allFiles = scope.Where(group => wholeGroups || targets is null && !group.KeepsOriginal)
             .Select(group => group.Group).ToHashSet();
         var plan = targets ?? scope.SelectMany(group => group.Group.Files.Where(file => allFiles.Contains(group.Group) || file != group.Original)).ToArray();
         if (plan.Length == 0) return;
+        if (targets is not null && scope.Any(g => g.KeepsOriginal && targets.Contains(g.Original))) return;
 
         string size = FileDisplay.Size(plan.Sum(file => Math.Max(0, file.Allocated)));
-        int keptGroups = scope.Length - allFiles.Count;
+        int keptGroups = scope.Count(group => group.KeepsOriginal && !allFiles.Contains(group.Group));
+        int remaining = scope.Sum(group => group.Group.Files.Count) - plan.Length;
         string explanation = allFiles.Count > 0
             ? T($"其中 {allFiles.Count:N0} 组将回收全部文件（剩余 0 份）{(wholeGroups && scope.Any(g => g.KeepsOriginal) ? "，含标为保留原件的文件" : "")}；移入 Windows 回收站后可还原。",
                 $"{allFiles.Count:N0} group(s) will have all files recycled (0 remaining). Items can be restored from the Windows Recycle Bin.")
-            : T("每组将保留 1 份原件，其余副本移入系统回收站，可随时恢复。",
-                "One original is kept per group; selected duplicate copies will move to the Recycle Bin.");
+            : T($"仅将下列副本移入系统回收站，保留 {remaining:N0} 份。回收前会重新核对文件身份。",
+                $"Only the listed copies will move to the Recycle Bin. {remaining:N0} will remain. File identities will be checked again.");
 
         var badges = new List<BentoDialogBadge>
         {

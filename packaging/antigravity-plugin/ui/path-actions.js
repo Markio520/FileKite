@@ -8,6 +8,7 @@ import {
     input,
     bytes,
     dialog,
+    onDialogClosed,
     action,
     toast,
     tr,
@@ -16,7 +17,7 @@ import {
     showRecoveryBar,
     hideRecoveryBar,
 } from "./elements.js";
-import { t } from "./strings.js";
+import { t, backendText } from "./strings.js";
 
 const MAX_AI_PATHS = 10;
 
@@ -184,7 +185,12 @@ export function commandDrawer(module, paths, jump, plan, view) {
         action(() => submit(custom.value.trim() || tr(...commands[module][0][1]), "", true)),
         "sort-btn",
     );
-    const progressNote = el("span", "caption");
+    const mode = !host.windowMode
+        ? tr("侧边栏 · 直接发送至对话", "側邊欄 · 直接傳送至對話", "Sidebar · Sends to chat")
+        : !$("waiting-banner").hidden
+            ? tr("等待回传 · 直接回复当前对话", "等待回傳 · 直接回覆目前對話", "Waiting · Replies to this conversation")
+            : tr("独立模式 · 本机保存后复制口令给 AI", "獨立模式 · 本機儲存後複製口令給 AI", "Independent · Saves locally. Copy the code for AI.");
+    const progressNote = el("span", "caption", mode);
     const targetSub = el(
         "div",
         "cmd-target",
@@ -235,8 +241,11 @@ export function commandDrawer(module, paths, jump, plan, view) {
             if (plan?.planId) selection.batchPlanId = plan.planId;
             let receipt;
             if (copyOnly) await host.copy(JSON.stringify(selection, null, 2));
-            else receipt = await host.send(selection);
+            else {
+                receipt = await host.send(selection);
+            }
             if (!d.open || !custom.isConnected) return;
+            if (host.windowMode && receipt?.accepted) $("waiting-banner").hidden = true;
             if (d.open) d.close();
             if (host.windowMode && (receipt?.delivered === false || receipt?.replyStatus === "saved")) {
                 const ticket = { sessionId: receipt.sessionId, selectionId: receipt.selectionId };
@@ -270,7 +279,7 @@ export function commandDrawer(module, paths, jump, plan, view) {
                 busy = false;
                 sendButton.disabled = false;
                 sendButton.textContent = sendLabel;
-                progressNote.textContent = "";
+                progressNote.textContent = mode;
             }
         }
     }
@@ -292,7 +301,7 @@ export function commandDrawer(module, paths, jump, plan, view) {
     setTimeout(() => custom.focus(), 20);
 }
 
-export async function recycleDialog(paths, refresh) {
+export async function recycleDialog(paths, refresh, reviewed = null, tool = "recycle_paths", extra = {}) {
     if (!paths.length) return;
     if (paths.length > MAX_AI_PATHS) throw new Error(t("limit"));
     const list = el(
@@ -317,8 +326,23 @@ export async function recycleDialog(paths, refresh) {
     d.classList.add("recycle");
     cancel.focus();
     confirm.disabled = true;
-    const data = await host.call("recycle_paths", { paths, confirmed: false });
-    if (!d.open || !list.isConnected) return;
+    const owner = host.currentView();
+    let data;
+    try {
+        data = reviewed || await host.call(tool, { ...extra, paths, confirmed: false });
+    } catch (error) {
+        if (d.open && list.isConnected) {
+            detail.setAttribute("role", "alert");
+            detail.textContent = backendText(error.message || t("unavailable"));
+            confirm.hidden = true;
+        }
+        return;
+    }
+    if (!d.open || !list.isConnected || owner !== host.currentView()) {
+        if (data.previewId && owner === host.currentView())
+            void host.call("cancel_review", { id: data.previewId }).catch(() => {});
+        return;
+    }
     const ok =
         data.confirmed === false &&
         data.requiresConfirmation &&
@@ -335,24 +359,46 @@ export async function recycleDialog(paths, refresh) {
                 el(
                     "div",
                     "caption",
-                    [bytes(i.allocatedBytes), i.protectionReason || i.message].filter(Boolean).join(" · "),
+                    [bytes(i.allocatedBytes), backendText(i.protectionReason || i.message)].filter(Boolean).join(" · "),
                 ),
             ),
         ),
     );
     confirm.disabled = !ok;
     let executed = false;
+    onDialogClosed(d, list, () => {
+        if (!executed && data.previewId && owner === host.currentView()) void host.call("cancel_review", { id: data.previewId }).catch(e => toast(e.message));
+    });
     confirm.onclick = action(async () => {
         if (executed || !ok) return;
         executed = true;
-        d.close();
+        confirm.disabled = true;
+        confirm.textContent = detail.textContent = tr("正在回收…", "正在回收…", "Recycling…");
+        cancel.textContent = tr("关闭", "關閉", "Close");
         const args = { paths, confirmed: true };
         if (data.previewId) args.previewId = data.previewId;
-        const receipt = await host.call("recycle_paths", args);
-        await refresh();
+        let receipt;
+        try {
+            receipt = await host.call(tool, { ...extra, ...args });
+        } catch (error) {
+            const message = backendText(error.message || t("failed"));
+            if (d.open && list.isConnected) {
+                detail.setAttribute("role", "alert");
+                detail.textContent = message;
+                confirm.hidden = true;
+            } else if (owner === host.currentView()) toast(message);
+            return;
+        }
+        if (owner !== host.currentView()) return;
+        if (d.open && list.isConnected) d.close();
+        let refreshError;
+        try { await refresh(receipt); }
+        catch (error) { refreshError = backendText(error.message || t("unavailable")); }
+        if (owner !== host.currentView()) return;
         const issues = (receipt.items || [])
             .filter((i) => !["covered", "recycled"].includes(i.status))
-            .map((i) => i.path + " · " + (i.message || t("failed")));
+            .map((i) => i.path + " · " + backendText(i.message || t("failed")));
+        if (refreshError) issues.push(refreshError);
         toast(
             receipt.errorCode && issues.length
                 ? issues.join("\n")

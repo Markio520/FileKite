@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime;
 using System.Runtime.InteropServices;
 
@@ -12,7 +11,13 @@ internal static class MemoryReclaimer
 {
     private static readonly SemaphoreSlim trimGate = new(1, 1);
 
-    public static long GetWorkingSetBytes()
+    private static readonly IdleMemoryPolicy idlePolicy = new();
+    private static bool firstIdle = true;
+
+    public static bool ShouldReclaimAfterSync() =>
+        idlePolicy.ShouldReclaimAfterSync(Environment.TickCount64, GetWorkingSetMb());
+
+    public static long? GetPrivateWorkingSetBytes()
     {
         try
         {
@@ -22,19 +27,15 @@ internal static class MemoryReclaimer
         }
         catch { }
 
-        try
-        {
-            using var proc = Process.GetCurrentProcess();
-            return proc.WorkingSet64;
-        }
-        catch { return 0; }
+        return null;
     }
 
-    public static double GetWorkingSetMb() => GetWorkingSetBytes() / (1024d * 1024d);
+    private static double GetWorkingSetMb() => (GetPrivateWorkingSetBytes() ?? 0) / (1024d * 1024d);
 
     public static async Task TrimAsync(bool compactLoh = true, bool trimWorkingSet = true, CancellationToken token = default)
     {
-        if (!await trimGate.WaitAsync(0, token).ConfigureAwait(false)) return;
+        if (compactLoh) await trimGate.WaitAsync(token).ConfigureAwait(false);
+        else if (!await trimGate.WaitAsync(0, token).ConfigureAwait(false)) return;
         try
         {
             await Task.Run(() => TrimCore(compactLoh, trimWorkingSet, token), token).ConfigureAwait(false);
@@ -51,6 +52,7 @@ internal static class MemoryReclaimer
     /// </summary>
     public static async Task TrimSettledAsync(
         Func<bool> shouldStillTrim,
+        Action releaseResources,
         CancellationToken cancellationToken,
         int delayMs)
     {
@@ -58,10 +60,33 @@ internal static class MemoryReclaimer
         {
             // The caller's visibility check can read dispatcher-affine windows.
             await Task.Delay(delayMs, cancellationToken);
-            if (!cancellationToken.IsCancellationRequested && shouldStillTrim())
-                await TrimAsync(token: cancellationToken);
+            if (!await WaitForIdleAsync()) return;
+            releaseResources();
+            // A flurry of close/reopen events should not repeatedly compact the managed heap.
+            await TrimAsync(compactLoh: false, trimWorkingSet: false, token: cancellationToken);
+            // Finalized WinUI objects post cleanup back to the dispatcher. Let it
+            // finish before returning resident pages, so cleanup doesn't fault them back in.
+            await Task.Delay(idlePolicy.SettleDelay(Environment.TickCount64), cancellationToken);
+            if (await WaitForIdleAsync() && GetWorkingSetMb() >= 10)
+            {
+                await Task.Run(ReleaseWorkingSet, cancellationToken);
+                idlePolicy.RecordRelease(Environment.TickCount64);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+
+        // A short journal commit can coincide with the idle check. Retry briefly
+        // without starting a permanent timer or interrupting foreground work.
+        async Task<bool> WaitForIdleAsync()
+        {
+            for (int retry = 0; retry < 4; retry++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (shouldStillTrim()) return true;
+                if (retry < 3) await Task.Delay(400, cancellationToken);
+            }
+            return false;
+        }
     }
 
     private static void TrimCore(bool compactLoh, bool trimWorkingSet, CancellationToken token)
@@ -78,24 +103,34 @@ internal static class MemoryReclaimer
         if (token.IsCancellationRequested) return;
         try
         {
-            if (compactLoh)
-                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-            if (compactLoh)
-                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            if (!compactLoh)
+            {
+                if (!idlePolicy.TryCollect(Environment.TickCount64)) return;
+                // Only the first idle pass may need to return a large warm-up heap.
+                // Keep subsequent automatic collections non-blocking.
+                var releaseStartupHeap = firstIdle && GC.GetGCMemoryInfo().TotalCommittedBytes >= 16 * 1024 * 1024;
+                firstIdle = false;
+                if (!releaseStartupHeap)
+                {
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: false);
+                    return;
+                }
+            }
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         }
         catch (Exception error) { App.LogWarning("MemoryReclaimer.GC", error); }
 
-        if (!trimWorkingSet || token.IsCancellationRequested) return;
+        if (token.IsCancellationRequested) return;
 
-        try
-        {
-            _ = HeapCompact(GetProcessHeap(), 0);
-            if (!token.IsCancellationRequested)
-                _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), (nint)(-1), (nint)(-1), 0);
-        }
+        try { _ = HeapCompact(GetProcessHeap(), 0); }
+        catch (Exception error) { App.LogWarning("MemoryReclaimer.Heap", error); }
+        if (trimWorkingSet && !token.IsCancellationRequested) ReleaseWorkingSet();
+    }
+
+    private static void ReleaseWorkingSet()
+    {
+        try { _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), (nint)(-1), (nint)(-1), 0); }
         catch (Exception error) { App.LogWarning("MemoryReclaimer.WorkingSet", error); }
     }
 

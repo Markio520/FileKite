@@ -118,7 +118,7 @@ public sealed class FileKiteShellTests
         try
         {
             var explorer = FindWindow("Shell_TrayWnd", null) != 0;
-            using var tray = new DesktopShell(hwnd, new(ToggleWindow: "", GlobalSearch: ""), "FileKite", IconPath("cobalt"));
+            using var tray = new DesktopShell(hwnd, new(ToggleWindow: "", GlobalSearch: "", FloatingShelf: ""), "FileKite", IconPath("cobalt"));
             foreach (var choice in AppIconCatalog.Choices)
             {
                 tray.SetIcon(IconPath(choice.Id));

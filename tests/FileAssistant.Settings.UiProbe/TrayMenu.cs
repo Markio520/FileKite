@@ -24,6 +24,7 @@ internal sealed partial class Probe
     private async Task CheckTrayMenu(SharedIndexEngine index, WorkspacePage workspace, string seed)
     {
         await Preferences.UpdateAsync(s => s with { Language = InterfaceLanguage.SimplifiedChinese, Mode = AppearanceMode.Light,
+            FloatingShelf = s.FloatingShelf with { Enabled = true, FixedEdge = true, AutoCollapse = false },
             PrewarmIndex = false, ConfirmBusyExit = false, CheckUpdatesAtStartup = false, AppIcon = "cobalt" });
         await Workspace.LoadCollectionAsync();
         var type = typeof(MainApp);
@@ -32,6 +33,24 @@ internal sealed partial class Probe
         PointInt32? requested = null;
         shell.ContextMenuRequested += p => requested = p;
         Window.AppWindow.Hide();
+        var shelf = type.GetField("floatingShelf", InstancePrivate)!.GetValue(this)!;
+        var toggle = shelf.GetType().GetMethod("Toggle")!;
+        var mode = shelf.GetType().GetField("dockMode", InstancePrivate)!;
+        for (int i = 0; i < 3; i++)
+        {
+            toggle.Invoke(shelf, null);
+            await Until(() => mode.GetValue(shelf)?.ToString() == "Expanded", "Fixed shelf did not expand.");
+            await Task.Delay(i == 1 ? 65 : 320);
+            if (i == 2) break;
+            toggle.Invoke(shelf, null);
+            await Until(() => mode.GetValue(shelf)?.ToString() == "Indicator", "Fixed shelf did not collapse.");
+            await Task.Delay(65);
+        }
+        var dock = shelf.GetType().GetField("dock", InstancePrivate)!.GetValue(shelf)!;
+        var frame = (Border)dock.GetType().GetField("frame", InstancePrivate)!.GetValue(dock)!;
+        await Settle(frame);
+        Require(frame.ActualWidth > 250 && frame.IsHitTestVisible, "Shelf did not settle after a rapid reversal.");
+        await SavePng(frame, "shelf-expanded", minimumSampledColors: 10);
         void RightClick() => SendWaveMessage(WindowHandle, 0x8000 + 61, 0, (1 << 16) | 0x007B);
         RightClick();
         var field = type.GetField("trayMenu", InstancePrivate)!;
@@ -51,6 +70,10 @@ internal sealed partial class Probe
             await Settle(root);
         }
         await Until(() => root.IsLoaded && root.ActualTheme == ElementTheme.Light, "Light tray root was not loaded.");
+        SendWaveMessage(hwnd, 0x0010, 0, 0); // WM_CLOSE, as delivered by Alt+F4
+        await Until(() => !menu.AppWindow.IsVisible, "System close did not dismiss the tray menu.");
+        await Reopen();
+        Log("Tray reopened after native close.");
         Require(requested.HasValue && !Window.AppWindow.IsVisible, "Tray activation exposed the main window.");
         var style = GetTrayWindowStyle(hwnd, -20);
         Require((style & 0x80) != 0 && (style & 0x40000) == 0 && menu.AppWindow.Size.Equals(menu.AppWindow.ClientSize), "Unexpected non-client frame or extended style.");
@@ -97,14 +120,14 @@ internal sealed partial class Probe
             var work = new RectInt32(-1904, -192, 1800, 904);
             var point = new PointInt32(work.X + work.Width, work.Y + work.Height + 20);
             var r = Expected(point, work, scale);
-            Require(r.Width == (int)Math.Round(242 * scale) && r.Height == (int)Math.Round(315 * scale) &&
+            Require(r.Width == (int)Math.Round(242 * scale) && r.Height == (int)Math.Round(349 * scale) &&
                 r.X + r.Width == work.X + work.Width && r.Y + r.Height == work.Y + work.Height - (int)Math.Round(4 * scale), "Mixed-DPI geometry escaped the virtual work area.");
         }
 
         Require(Microsoft.UI.Xaml.Automation.AutomationProperties.GetAcceleratorKey(Element<Button>("OpenAction")) == Preferences.Current.Shortcuts.ToggleWindow &&
             Element<TextBlock>("OpenKeys").Text == Preferences.Current.Shortcuts.ToggleWindow.Replace("Shift+", "⇧+") &&
             Element<TextBlock>("SearchKeys").Text == Preferences.Current.Shortcuts.GlobalSearch, "Shortcut labels are stale.");
-        foreach (string name in new[] { "IndexAction", "SettingsAction", "ExitAction" })
+        foreach (string name in new[] { "IndexAction", "ShelfAction", "SettingsAction", "ExitAction" })
         {
             var row = Element<Button>(name);
             Require(Elements(row).OfType<TextBlock>().Count(t => t.Text == (string)row.Content) == 1,
@@ -218,6 +241,7 @@ internal sealed partial class Probe
         evidence.Add(new { shellCallback = true, requestedX = requested!.Value.X, requestedY = requested.Value.Y, displays = displays.Count,
             nativeScale = root.XamlRoot.RasterizationScale, geometryScales = "100/125/150/175/200%", stagingCount = 3,
             index = "not ready → indexing → ready", liveThemes = "light/dark/system", esc = true, outsideClickActivation = true, hover = true, hoverWithoutEscTipMs = 1800 });
+        await Reopen();
         await CheckTrayScale(menu, root);
         await Reopen(); // The probe exits through the actual menu action after saving its report.
         var pending = Path.Join(seed, "saved-at-quit.txt");
@@ -236,7 +260,14 @@ internal sealed partial class Probe
 
     private static async Task CheckHorizontalDivider(WorkspacePage workspace)
     {
-        var handle = Elements(workspace).OfType<ResizeHandle>().First(h => h.ResizeDirection == Orientation.Vertical && h.ActualWidth > 100);
+        // The staging workspace no longer includes a horizontal divider. Exercise
+        // the shared control on the same themed root without starting a disk scan.
+        var host = (Grid)workspace.Content;
+        var handle = new ResizeHandle { ResizeDirection = Orientation.Vertical, Width = 320, Height = 10 };
+        Grid.SetColumnSpan(handle, 3);
+        Grid.SetRow(handle, 1);
+        host.Children.Add(handle);
+        await Settle(handle);
         var thumb = (Thumb)handle.Content;
         foreach (var mode in new[] { AppearanceMode.Light, AppearanceMode.Dark })
         {
@@ -266,6 +297,7 @@ internal sealed partial class Probe
         }
         VisualStateManager.GoToState(thumb, "Unfocused", false);
         VisualStateManager.GoToState(thumb, "Normal", false);
+        host.Children.Remove(handle);
         await Preferences.UpdateAsync(s => s with { Mode = AppearanceMode.Light });
     }
 
@@ -281,14 +313,14 @@ internal sealed partial class Probe
             foreach (float scale in new[] { 1.25f, 1.5f, 1.75f, 2f })
             {
                 bridge.OverrideScale = scale;
-                var rect = new RectInt32(0, 0, (int)Math.Round(242 * scale), (int)Math.Round(315 * scale));
+                var rect = new RectInt32(0, 0, (int)Math.Round(242 * scale), (int)Math.Round(349 * scale));
                 bridge.MoveAndResize(rect);
                 bridge.Show();
                 await Until(() => root.IsLoaded && root.XamlRoot?.RasterizationScale == scale, "The tray island did not switch DPI.");
                 await Settle(root);
                 var last = (FrameworkElement)root.FindName("ExitAction");
                 var bottom = last.TransformToVisual(root).TransformPoint(new(0, last.ActualHeight)).Y;
-                Require(Math.Abs(root.ActualWidth - 242) < 1 && Math.Abs(root.ActualHeight - 315) < 1 &&
+                Require(Math.Abs(root.ActualWidth - 242) < 1 && Math.Abs(root.ActualHeight - 349) < 1 &&
                     bottom > 305 && bottom <= root.ActualHeight, "Scaled tray menu clipped its last row.");
                 evidence.Add(new { xamlRasterizationScale = scale, root.ActualWidth, root.ActualHeight, exitRowBottom = bottom });
             }

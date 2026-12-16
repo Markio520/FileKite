@@ -5,9 +5,12 @@ namespace FileAssistant.McpServer;
 internal sealed class ToolService(WorkbenchProfile profile,
     Func<string[], CancellationToken, InspectionDetails, object>? inspect = null)
 {
-    private readonly ExplorerData explorer = new(profile.ProfileDirectory);
-    private readonly PathEvidence evidence = new(profile.ProfileDirectory);
-    private readonly WorkbenchTools workbench = new(profile.ProfileDirectory);
+    private readonly Lazy<ExplorerData> explorerData = new(() => new(profile.ProfileDirectory));
+    private readonly Lazy<PathEvidence> pathEvidence = new(() => new(profile.ProfileDirectory));
+    private readonly Lazy<WorkbenchTools> workbenchTools = new(() => new(profile.ProfileDirectory));
+    private ExplorerData explorer => explorerData.Value;
+    private PathEvidence evidence => pathEvidence.Value;
+    private WorkbenchTools workbench => workbenchTools.Value;
     // Changes to reviewed plans, scans and preflight are serialized across both hosts.
     private readonly SemaphoreSlim operations = new(1);
     private readonly SemaphoreSlim detailedInspections = new(1);
@@ -20,7 +23,7 @@ internal sealed class ToolService(WorkbenchProfile profile,
         if (WorkbenchCatalog.Names.Contains(name)) return; // WorkbenchTools validates these schemas.
         string[] allowed = name switch
         {
-            "open_filekite_sidebar" => ["path", "tab", "query", "module", "mode"],
+            "open_filekite_sidebar" => ["path", "tab", "query", "module", "mode", "waitForSelection"],
             "filekite_get_pending_selection" => ["sessionId", "selectionId"],
             "filekite_list_volumes" => [],
             "filekite_space_browse" => ["path", "large", "offset", "limit", "kind"],
@@ -60,8 +63,15 @@ internal sealed class ToolService(WorkbenchProfile profile,
     {
         if (WorkbenchCatalog.Names.Contains(name))
         {
+            if (name == "filekite_cancel_review")
+            {
+                WorkbenchCatalog.Validate(name, args);
+                var id = McpSession.RequiredString(args, "id");
+                return new { cancelled = evidence.CancelRecycle(id) || workbench.CancelReview(id) };
+            }
             var result = workbench.Call(name, args, token);
-            if (name is "filekite_batch_execute" or "filekite_batch_undo")
+            if (result is RecycleReceipt receiptData) explorer.Invalidate(receiptData.InvalidatedPaths);
+            if (name is "filekite_batch_execute" or "filekite_batch_undo" or "filekite_shred_paths")
             {
                 var receipt = JsonSerializer.SerializeToElement(result, McpSession.Json);
                 if (receipt.TryGetProperty("changedPaths", out var paths) && paths.ValueKind == JsonValueKind.Array)
@@ -90,29 +100,29 @@ internal sealed class ToolService(WorkbenchProfile profile,
         return receipt;
     }
 
-    internal Task<object> InitialAsync(WorkbenchLocation location, WindowSession session, string? viewId, CancellationToken token) =>
-        Task.Run(() => Initial(location, session, viewId, token), token);
+    internal Task<object> InitialAsync(WorkbenchLocation location, WindowSession session, string? viewId, CancellationToken token, bool wait = false, object? review = null) =>
+        Task.Run(() => Initial(location, session, viewId, token, wait, review), token);
 
-    private object Initial(WorkbenchLocation location, WindowSession session, string? viewId, CancellationToken token)
+    private object Initial(WorkbenchLocation location, WindowSession session, string? viewId, CancellationToken token, bool wait, object? review)
     {
         var (module, tab, requested, query, mode) = location;
-        var volumes = module is "space" or "search" ? explorer.ListVolumes(token).Volumes : [];
+        var volumes = explorer.ListVolumes(token, includeCategories: module == "space" && review == null).Volumes;
         var path = requested ?? (module != "space" ? null : (volumes.FirstOrDefault(v => v.Indexed && v.TotalBytes.HasValue)
             ?? volumes.FirstOrDefault(v => v.TotalBytes.HasValue))?.Path);
-        object? page = module switch
+        object? page = mode == "window" ? null : module switch
         {
             "search" when query.Length > 0 => explorer.Search(query, path, null, 0, 50, token),
             "space" when path != null => explorer.Browse(path, tab == "large", 0, 50, token),
             _ => null
         };
-        var plan = module == "batch" ? workbench.LatestBatchPlan : null;
+        var plan = module == "batch" && review == null ? workbench.LatestBatchPlan : null;
         var appearance = Profile.ReadAppearance();
         object Model(object? firstPage, object? batchPlan) =>
             new
             {
                 module, tab, path, query, mode, volumes, page = firstPage, batchPlan, sessionId = session.Id, viewId,
                 clientName = session.ClientName, Profile.ProfileDirectory, Profile.DefaultProfileDirectory, Profile.ProfileMismatch,
-                appearance, replyStatus = viewId == null ? "host-managed" : "waiting", requiresReconnect = false
+                appearance, review, waitForSelection = wait, replyStatus = viewId == null ? "host-managed" : wait ? "waiting" : "opened", requiresReconnect = false
             };
         var data = Model(page, plan);
         return JsonSerializer.SerializeToUtf8Bytes(data, McpSession.Json).Length < 1024 * 1024 - 2048 ? data : Model(null, null);
@@ -161,7 +171,7 @@ internal sealed class ToolService(WorkbenchProfile profile,
         args.ValueKind != JsonValueKind.Object || !args.TryGetProperty(key, out var value) ? null :
             value.ValueKind == JsonValueKind.String ? value.GetString() : throw new ArgumentException($"Expected string: {key}");
 
-    private static bool Flag(JsonElement args, string key) =>
+    internal static bool Flag(JsonElement args, string key) =>
         args.ValueKind == JsonValueKind.Object && args.TryGetProperty(key, out var value) && value.GetBoolean();
 
     private static int Number(JsonElement args, string key, int fallback, int min, int max)

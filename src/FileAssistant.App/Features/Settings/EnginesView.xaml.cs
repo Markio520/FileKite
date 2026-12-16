@@ -42,7 +42,7 @@ public sealed partial class EnginesView : UserControl
         lastProgress = model.Stage == EngineInstallStage.Verifying ? 100d : model.Progress;
         UpdateFill();
         PercentText.Visibility = model.IsBusy ? Visibility.Visible : Visibility.Collapsed;
-        PercentText.Text = model.Stage == EngineInstallStage.Verifying ? "校验中" : $"{Math.Round(model.Progress):0}%";
+        PercentText.Text = model.Stage == EngineInstallStage.Verifying ? InterfaceText.Get("校验中", "Verifying") : $"{Math.Round(model.Progress):0}%";
         SyncSheen(model.IsBusy);
         CancelDownload.Content = InterfaceText.Get("取消下载", "Cancel download");
         AutomationProperties.SetName(DownloadProgress, InterfaceText.Get("引擎下载进度", "Engine download progress"));

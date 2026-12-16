@@ -43,10 +43,10 @@ public sealed class ProtocolTests
     {
         Start();
         var tools = Request("tools/list").GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-        Assert.Equal(14, tools.Select(t => t.GetProperty("name").GetString()).Distinct().Count());
+        Assert.Equal(20, tools.Select(t => t.GetProperty("name").GetString()).Distinct().Count());
         foreach (var tool in tools)
         {
-            var readOnly = tool.GetProperty("name").GetString() is not ("filekite_recycle_paths" or "filekite_staging" or "filekite_batch_execute" or "filekite_batch_undo" or "filekite_unlock");
+            var readOnly = tool.GetProperty("name").GetString() is not ("filekite_recycle_paths" or "filekite_staging" or "filekite_batch_execute" or "filekite_batch_undo" or "filekite_unlock" or "filekite_clean_residue" or "filekite_cancel_review" or "filekite_shred_paths" or "filekite_space_growth" or "filekite_folder_migrate");
             Assert.Equal(readOnly, tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
             Assert.Equal(new[] { "model", "app" }, tool.GetProperty("_meta").GetProperty("ui").GetProperty("visibility").EnumerateArray().Select(v => v.GetString()));
         }

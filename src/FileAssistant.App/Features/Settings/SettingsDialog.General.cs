@@ -9,7 +9,7 @@ public sealed partial class SettingsDialog
     private bool explorerItemsExpanded;
     private void BuildGeneral()
     {
-        AddSection("语言与启动", "Language & startup", "多语言 简体 繁体 英文 开机 Windows login system tray launch", cards =>
+        AddSection("语言与启动", "Language & startup", "多语言 简体 繁体 英文 开机 Windows login system tray launch 右键 子菜单 资源管理器 shell context submenu", cards =>
         {
             var culture = CultureInfo.CurrentUICulture;
             var systemName = culture.TwoLetterISOLanguageName != "zh" ? "English" :
@@ -49,7 +49,7 @@ public sealed partial class SettingsDialog
                 g.SwitchRow(T("后台有批处理任务时确认退出", "Confirm before exiting with active batch tasks"),
                     s => s.ConfirmBusyExit, (s, v) => s with { ConfirmBusyExit = v }, glyph: "\uE7BA");
                 g.SwitchRow(T("窗口始终置顶", "Keep the window on top"), s => s.AlwaysOnTop, (s, v) => s with { AlwaysOnTop = v },
-                    T("便于从资源管理器连续拖入文件", "Keep FileAssistant visible while dragging files from Explorer."), "\uE718");
+                    T("便于从资源管理器连续拖入文件", "Keep FileKite visible while dragging files from Explorer."), "\uE718");
                 g.SwitchRow(T("跨重启记住窗口尺寸、屏幕位置与分栏比例", "Remember window size, position, and pane widths"),
                     s => s.RememberWindow, (s, v) => s with { RememberWindow = v }, glyph: "\uE91B");
             }));
@@ -86,9 +86,8 @@ public sealed partial class SettingsDialog
             VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center,
             UseLayoutRounding = true, Child = countText
         };
-        var titleRow = Horizontal(8, Label(T("资源管理器右键菜单", "File Explorer context menu")), countPill);
-        var caption = Label(T("Windows 11 可在“显示更多选项”中展开纸鸢菜单，点此展开自定义子项",
-            "On Windows 11, open Show more options to see FileKite. Expand to customize sub-items."), "SettingCaption");
+        var titleRow = Flow(8, Label(T("资源管理器右键菜单", "File Explorer context menu")), countPill);
+        var caption = Label("", "SettingCaption");
         var headerText = new StackPanel { Spacing = 2, VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center };
         headerText.Children.Add(titleRow);
         headerText.Children.Add(caption);
@@ -142,7 +141,7 @@ public sealed partial class SettingsDialog
                 var content = Horizontal(7, new FontIcon { Glyph = ExplorerItemGlyph(entry.Item), FontSize = 13 },
                     new TextBlock { Text = label, FontSize = 12, TextTrimming = Microsoft.UI.Xaml.TextTrimming.CharacterEllipsis });
                 var item = new CheckBox { Style = LocalStyle("ExplorerCommandChipStyle"), Content = content };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, label);
+                NameControl(item, label);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, "Explorer" + entry.Item);
                 Bind(s =>
                 {
@@ -168,8 +167,15 @@ public sealed partial class SettingsDialog
             countText.Text = s.ExplorerMenu
                 ? string.Format(T("已选 {0} / {1} 项", "{0} / {1} selected"), selected, ExplorerMenuCatalog.Commands.Length)
                 : T("已关闭", "Off");
-            body.Opacity = s.ExplorerMenu ? 1.0 : 0.48;
-            commonBtn.IsEnabled = allBtn.IsEnabled = s.ExplorerMenu;
+            body.Visibility = Visible(s.ExplorerMenu);
+            if (s.ExplorerMenu && selected == 0)
+                caption.Foreground = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "SystemFillColorCautionBrush");
+            else caption.ClearValue(TextBlock.ForegroundProperty);
+            caption.Text = s.ExplorerMenu && selected == 0
+                ? T("尚未勾选任何操作，右键菜单将不会显示。", "No actions selected. The context menu will be hidden.")
+                : s.ExplorerMenu
+                ? T("展开选择右键操作。Windows 11 可在“显示更多选项”中找到纸鸢。", "Expand to choose actions. On Windows 11, look under Show more options.")
+                : T("开启后可自定义右键操作，已选项目会保留。", "Enable to customize actions. Your choices are kept.");
         });
 
         var commands = new Expander
@@ -178,7 +184,12 @@ public sealed partial class SettingsDialog
             Header = header, Content = body, IsExpanded = explorerItemsExpanded,
             UseLayoutRounding = true
         };
-        commands.RegisterPropertyChangedCallback(Expander.IsExpandedProperty, (sender, _) => explorerItemsExpanded = ((Expander)sender).IsExpanded);
+        commands.RegisterPropertyChangedCallback(Expander.IsExpandedProperty, (sender, _) =>
+        {
+            if (((Expander)sender).IsExpanded && !masterSwitch.IsOn) commands.IsExpanded = false;
+            explorerItemsExpanded = commands.IsExpanded;
+        });
+        Bind(s => { if (!s.ExplorerMenu) commands.IsExpanded = false; });
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(commands, "ExplorerCommands");
         cards.Children.Add(commands);
     }

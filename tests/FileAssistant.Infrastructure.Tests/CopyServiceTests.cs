@@ -322,6 +322,7 @@ public sealed class CopyServiceTests : IDisposable
 
         var recovery = Assert.Single(await service.RecoveriesAsync(default));
         Assert.True(recovery.IsMoveUndo);
+        Assert.Equal(recovery.Id, report.MoveRecoveryId);
         Assert.Equal("撤回所选移动", recovery.ActionLabel);
 
         // Tamper check: if original path is occupied, undo must refuse without overwriting.

@@ -193,18 +193,7 @@ internal sealed class CopyRecoveryStore(string directory)
                 throw new IOException($"原位置「{item.OriginalPath}」已存在同名文件或目录，为防止覆盖未执行撤回。");
 
             using var stream = new FileStream(item.MovedPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var actual = WindowsCopyFile.Stamp(stream);
-            if (actual.Length != item.Length)
-                throw new IOException($"文件「{Path.GetFileName(item.MovedPath)}」在移动后已被修改，未覆盖或撤回。");
-            if (item.Hash is { Length: > 0 })
-            {
-                if (CopyFileSystem.Hash(stream, token) != item.Hash)
-                    throw new IOException($"文件「{Path.GetFileName(item.MovedPath)}」内容已变化，未执行撤回。");
-            }
-            else if (actual.ModifiedUtcTicks != item.ModifiedUtcTicks)
-            {
-                throw new IOException($"文件「{Path.GetFileName(item.MovedPath)}」修改时间已变化，未执行撤回。");
-            }
+            VerifyMovedFile(stream, item, token);
         }
 
         // Phase 2: Move back to original paths.
@@ -217,7 +206,7 @@ internal sealed class CopyRecoveryStore(string directory)
             Directory.CreateDirectory(parent);
 
             using var locked = WindowsCopyFile.LockForRename(item.MovedPath);
-            var stamp = WindowsCopyFile.Stamp(locked);
+            var stamp = VerifyMovedFile(locked, item, token);
             if (WindowsCopyFile.SameVolume(stamp, parent))
             {
                 WindowsCopyFile.RenameLocked(locked, item.OriginalPath);
@@ -249,6 +238,15 @@ internal sealed class CopyRecoveryStore(string directory)
 
         Save(record with { State = "已恢复", Message = null });
         return changes;
+    }
+
+    private static FileStamp VerifyMovedFile(FileStream stream, MovedFileRecord item, CancellationToken token)
+    {
+        var actual = WindowsCopyFile.Stamp(stream);
+        if (actual.Identity != item.Identity || actual.Length != item.Length ||
+            (item.Hash is { Length: > 0 } ? CopyFileSystem.Hash(stream, token) != item.Hash : actual.ModifiedUtcTicks != item.ModifiedUtcTicks))
+            throw new IOException($"文件「{Path.GetFileName(item.MovedPath)}」身份或内容已变化，未执行撤回。");
+        return actual;
     }
 
     private void FinishRestore(CopyRecovery record, string displaced, CancellationToken token)

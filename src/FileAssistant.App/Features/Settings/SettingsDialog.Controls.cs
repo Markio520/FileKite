@@ -139,6 +139,16 @@ public sealed partial class SettingsDialog
     private Border Hairline(Thickness margin, double opacity = 0.65) =>
         new() { Height = 1, Margin = margin, Opacity = opacity, Style = LocalStyle("SettingRule") };
 
+    private void ShowRowWhen((Border Row, Border? Divider) row, Func<AppSettings, bool> condition)
+    {
+        Bind(s =>
+        {
+            var visibility = Visible(condition(s));
+            row.Row.Visibility = visibility;
+            if (row.Divider is not null) row.Divider.Visibility = visibility;
+        });
+    }
+
     private sealed class BentoGroupBuilder
     {
         private readonly SettingsDialog owner;
@@ -284,7 +294,12 @@ public sealed partial class SettingsDialog
             ItemsSource = options.Select((o, i) => new SelectionOption(i, o.Label)).ToArray()
         };
         NameControl(control, title);
-        Bind(s => control.SelectedValue = Array.FindIndex(options, o => EqualityComparer<TValue>.Default.Equals(get(s), o.Value)));
+        Bind(s =>
+        {
+            int index = Array.FindIndex(options, o => EqualityComparer<TValue>.Default.Equals(get(s), o.Value));
+            control.SelectedValue = index;
+            ToolTipService.SetToolTip(control, index < 0 ? title : title + " · " + options[index].Label);
+        });
         control.SelectionCommitted += async (_, _) =>
         {
             if (applying || control.SelectedValue < 0) return;

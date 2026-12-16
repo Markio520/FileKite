@@ -1,4 +1,4 @@
-﻿using FileAssistant.Core.Abstractions;
+using FileAssistant.Core.Abstractions;
 using FileAssistant.Core.Features.Search;
 using FileAssistant.Core.Features.SpaceAnalysis;
 using FileAssistant.Core.Settings;
@@ -36,9 +36,17 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
         else Notify();
     }
     private CancellationTokenSource? operation;
+    internal Tasks.ProcessingJobsViewModel? JobQueue { get; init; }
+    private Tasks.ProcessingJob? activeJob;
     private CancellationTokenSource? query;
     private Task activeOperation = Task.CompletedTask;
     private Task activeQuery = Task.CompletedTask;
+    private Task folderReads = Task.CompletedTask;
+
+    // A detached tree can still have one indexed page in flight. The backing
+    // snapshot must outlive all of its readers, even after cancellation.
+    internal void TrackFolderRead(Task read) =>
+        folderReads = folderReads.IsCompleted ? read : Task.WhenAll(folderReads, read);
     private CancellationTokenSource? typeQuery;
     private Task activeTypes = Task.CompletedTask;
     private bool typesReady;
@@ -48,16 +56,30 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
     private sealed record PathUpdate(IReadOnlyList<PathChange> Changes, IReadOnlyList<string> Removed, bool RefreshAll);
     private readonly record struct PendingTarget(int Id, string Path, SpaceIdentity Identity);
     private readonly Queue<PathUpdate> pathUpdates = new();
-    private bool indexViewActive, indexDirty;
+    private bool indexDirty, liveRefreshPaused, indexViewSelected;
+    private bool indexViewActive => indexViewSelected && !liveRefreshPaused;
     private Task indexRefresh = Task.CompletedTask;
     private CancellationTokenSource? indexDelay;
     private CancellationTokenSource? indexRead;
     private Task releasingView = Task.CompletedTask;
     private string? resumeFolder;
     private bool viewUnloaded;
+    // Hiding a window must not discard its current snapshot, selection or pending list.
+    internal void PauseLiveRefresh(bool paused)
+    {
+        liveRefreshPaused = paused;
+        if (paused)
+        {
+            indexDelay?.Cancel();
+            if (indexRead is not null) { indexDirty = true; indexRead.Cancel(); }
+        }
+        else if (indexViewActive && indexDirty && indexRefresh.IsCompleted)
+            indexRefresh = RefreshIndexAsync();
+    }
+
     public void SetIndexViewActive(bool active)
     {
-        indexViewActive = active;
+        indexViewSelected = active;
         viewUnloaded = !active;
         if (!active) { indexDelay?.Cancel(); indexRead?.Cancel(); SuspendIndexView(); return; }
         if (resumeFolder is { } path && scanRoot is { } root && !IsBusy)
@@ -66,7 +88,7 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
             activeOperation = RunAsync(token => ScanCoreAsync(root, path, token, liveRefresh: true));
             return;
         }
-        if (active && indexDirty && indexRefresh.IsCompleted) indexRefresh = RefreshIndexAsync();
+        if (indexViewActive && indexDirty && indexRefresh.IsCompleted) indexRefresh = RefreshIndexAsync();
     }
     private void SuspendIndexView()
     {
@@ -127,7 +149,7 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
                 }, read.Token);
                 if (read.IsCancellationRequested || !indexViewActive || !ReferenceEquals(Snapshot, snapshot) ||
                     pending.Length != 0 || IsBusy) continue;
-                var readers = Task.WhenAll(releasingView, activeQuery, activeTypes, activeGrowth);
+                var readers = Task.WhenAll(releasingView, activeQuery, activeTypes, activeGrowth, folderReads);
                 CancelQuery();
                 CancelTypes();
                 CancelGrowth();
@@ -183,7 +205,7 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
     public bool IsBusy => operation is not null;
     public bool IsQuerying => query is not null || typeQuery is not null;
     public bool IsLoadingView => query is not null || (View == SpaceView.Types && typeQuery is not null);
-    public bool CanEndAnalysis => Snapshot is not null && !IsBusy && pending.Length == 0;
+    public bool CanEndAnalysis => (Snapshot is not null || resumeFolder is not null) && !IsBusy && pending.Length == 0;
     public bool IsCancelling => operation?.IsCancellationRequested == true;
     public string Message { get; private set; } = string.Empty;
     public IReadOnlyList<int> Pending => pending;
@@ -199,11 +221,12 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
     {
         if (IsBusy) return activeOperation;
         scanRoot = root;
+        resumeFolder = null;
         var priorFolder = Snapshot is { } snapshot && string.Equals(root, snapshot.Root, StringComparison.OrdinalIgnoreCase)
             ? snapshot.PathOf(Folder) : null;
         RecycleReport = null;
         pending = [];
-        return activeOperation = RunAsync(token => ScanCoreAsync(root, priorFolder, token, rescan:rescan));
+        return activeOperation = RunAsync(token => ScanCoreAsync(root, priorFolder, token, rescan:rescan), "空间分析");
     }
 
     public Task RecycleAsync()
@@ -223,6 +246,7 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
                 {
                     if (!Recycling || operation?.Token != token || token.IsCancellationRequested) return;
                     RecycleProgress = value;
+                    activeJob?.ReportScan(value.Path, value.Finished, value.Total);
                     Notify();
                 });
                 var report = await recycler.RecycleAsync(snapshot, selection, progress, token);
@@ -240,25 +264,48 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
                 FilesRemoved?.Invoke(this, removed);
                 var path = snapshot.PathOf(Folder);
                 Recycling = false;
-                if (!token.IsCancellationRequested)
+                try
                 {
+                    token.ThrowIfCancellationRequested();
+                    activeJob?.ReportScan(snapshot.Root);
                     await ScanCoreAsync(snapshot.Root, path, token, liveRefresh: true, changedPaths: removed);
                     if (Snapshot is { } updated) RestorePending(updated, keep);
                 }
-                else
+                catch (Exception error)
                 {
+                    // The recycle receipt remains authoritative even if refreshing the view fails.
+                    pending = [];
                     ClearSnapshot();
-                    Message = "处理已停止。请重新扫描以查看当前目录。";
+                    Message = token.IsCancellationRequested ? "处理已停止。请重新扫描以查看当前目录。"
+                        : "回收后刷新失败，请重新扫描。" + error.Message;
+                    CompleteRecycle(report, token.IsCancellationRequested, Message);
                 }
             }
             finally { Recycling = false; }
-        });
+        }, "空间回收");
     }
 
     public void Cancel()
     {
+        if (activeJob is { } job) job.Cancel();
+        else CancelOperation();
+    }
+
+    private void CancelOperation()
+    {
         operation?.Cancel();
         Notify();
+    }
+
+    private void CompleteRecycle(SpaceRecycleReport report, bool cancelled, string? refreshError = null)
+    {
+        if (activeJob is not { } job) return;
+        int done = report.Items.Count(i => i.Status == SpaceRecycleStatus.Recycled);
+        cancelled |= report.Items.Any(i => i.Status == SpaceRecycleStatus.Cancelled);
+        var details = report.Items.Where(i => i.Status != SpaceRecycleStatus.Recycled).Select(i => i.Path + "\n" + i.Message);
+        job.Complete($"已回收 {done:N0} / {report.Items.Count:N0} 项",
+            refreshError is null ? details : details.Prepend(refreshError),
+            cancelled || refreshError != null || done < report.Items.Count, cancelled: cancelled, hasSuccess: done > 0);
     }
 
     public Task RefreshAfterCleanupAsync(IReadOnlyList<string>? removed = null) =>
@@ -362,25 +409,41 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
         CancelQuery();
         CancelTypes();
         CancelGrowth();
-        await Task.WhenAll(activeQuery, activeTypes, activeGrowth);
+        await Task.WhenAll(activeQuery, activeTypes, activeGrowth, folderReads);
         await indexRefresh;
     }
 
-    private async Task RunAsync(Func<CancellationToken, Task> run)
+    private async Task RunAsync(Func<CancellationToken, Task> run, string? name = null)
     {
         var version = stopVersion;
         indexRead?.Cancel();
         using var cancellation = new CancellationTokenSource();
         operation = cancellation;
         Message = string.Empty;
-        try { await run(cancellation.Token); }
-        catch (OperationCanceledException) { Message = "操作已取消。"; }
+        // Background index refresh and view restoration do not create history.
+        activeJob = name == null ? null : JobQueue?.Start(CancelOperation, name, batch: false, page: "space");
+        try
+        {
+            activeJob?.ReportScan(scanRoot ?? "");
+            await run(cancellation.Token);
+            if (activeJob is { IsRunning: true } job)
+            {
+                if (RecycleReport is { } report)
+                    CompleteRecycle(report, cancellation.IsCancellationRequested);
+                else if (cancellation.IsCancellationRequested || Snapshot is not { Cancelled: false } result)
+                    job.Cancelled("操作已取消。");
+                else job.Complete($"已扫描 {result.Files:N0} 个文件，{result.Folders:N0} 个文件夹", [result.Root], false);
+            }
+        }
+        catch (OperationCanceledException) { Message = "操作已取消。"; activeJob?.Cancelled(Message); }
         catch (Exception error)
         {
             Message = "无法完成操作。" + error.Message;
+            activeJob?.Fail(error.Message);
         }
         finally
         {
+            activeJob = null;
             operation = null;
             SuspendIndexView();
             Notify();
@@ -403,6 +466,7 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
             {
                 if (!Scanning || operation?.Token != token || token.IsCancellationRequested) return;
                 ScanProgress = value;
+                activeJob?.ReportScan($"已扫描 {value.Files:N0} 个文件，{value.Folders:N0} 个文件夹");
                 Notify();
             });
             var snapshot = unpublished = scanner is ILiveSpaceScanner live && (rescan || liveRefresh)
@@ -440,7 +504,7 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
     public Task EndAnalysisAsync()
     {
         if (!CanEndAnalysis) return Task.CompletedTask;
-        var readers = Task.WhenAll(activeQuery, activeTypes, activeGrowth);
+        var readers = Task.WhenAll(activeQuery, activeTypes, activeGrowth, folderReads);
         stopVersion++;
         indexDelay?.Cancel();
         pathUpdates.Clear();
@@ -461,7 +525,7 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
         CancelGrowth();
         typesReady = false;
         if (Snapshot is { Entries: IIndexedSpaceView } prior)
-            releasingView = ReleaseAfterReadersAsync(prior, Task.WhenAll(releasingView, activeQuery, activeTypes, activeGrowth));
+            releasingView = ReleaseAfterReadersAsync(prior, Task.WhenAll(releasingView, activeQuery, activeTypes, activeGrowth, folderReads));
         Snapshot = null;
         Result = null;
         TypeTotals = [];
@@ -501,6 +565,17 @@ public sealed partial class SpaceAnalysisViewModel(ISpaceScanner scanner, ISpace
         StartQuery();
         if (view == SpaceView.Growth && Snapshot is { } snap && GrowthReport is null && growthQuery is null)
             StartGrowthCompare(snap);
+    }
+
+    public void ToggleSegment(SpaceKind kind) =>
+        SetFilter(Filter with { Kind = View == SpaceView.LargeFiles && Filter.Kind == kind ? SpaceKind.All : kind });
+
+    internal int? FirstGroupedRow(IReadOnlySet<int> individual)
+    {
+        if (Result is null || Snapshot is null || View != SpaceView.Directory) return null;
+        foreach (var id in Result.Indices)
+            if (!individual.Contains(id) && Snapshot.Entries[id].TotalBytes(LogicalSize) > 0) return id;
+        return null;
     }
 
     public void SetFilter(SpaceFilter filter)

@@ -1,10 +1,15 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsPackable>false</IsPackable></PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" /><PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" /><PackageReference Include="CommunityToolkit.Mvvm" />
     <ProjectReference Include="../../src/FileAssistant.Core/FileAssistant.Core.csproj" />
     <Using Include="Xunit" />
+    <Compile Include="../../src/FileAssistant.App/Features/Settings/SettingsInteraction.cs" Link="Sources/SettingsInteraction.cs" />
+    <Compile Include="../../src/FileAssistant.App/Features/Locksmith/LocksmithActions.cs" Link="Sources/LocksmithActions.cs" />
+    <Compile Include="../../src/FileAssistant.App/Features/SpaceAnalysis/MigrationJob.cs" Link="Sources/MigrationJob.cs" />
+    <Compile Include="../../src/FileAssistant.App/Features/Duplicates/DuplicateScope.cs" Link="Sources/DuplicateScope.cs" />
+    <Compile Include="../../src/FileAssistant.App/Bootstrap/IdleMemoryPolicy.cs" Link="Sources/IdleMemoryPolicy.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/Launcher/LauncherSearch.cs" Link="Sources/LauncherSearch.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/CreateOrRename/NamingViewModel.CreationFiles.cs" Link="Sources/NamingViewModel.CreationFiles.cs" />
     <Compile Include="../../src/FileAssistant.App/Features/CreateOrRename/NamingViewModel.CreationActions.cs" Link="Sources/NamingViewModel.CreationActions.cs" />

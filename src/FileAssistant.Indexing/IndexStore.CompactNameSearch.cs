@@ -61,6 +61,7 @@ public sealed partial class IndexStore
         private readonly byte[] needle = Encoding.UTF8.GetBytes(text.ToUpperInvariant());
         private readonly List<int> found = new(Math.Min(take, PageSize));
         private readonly ArrayBufferWriter<byte> pinyinName = new();
+        private char[]? decodedName;
         private SqliteCommand? readIds;
         private SqliteCommand? gramCmd;
         private int total;
@@ -290,17 +291,19 @@ public sealed partial class IndexStore
                 ScanRows(rows, pinyin, pinyinOnly, extra);
                 return;
             }
-            // The range seek bounds SQLite's work to one existing set of 64 pages.
+            // Trim sparse masks to their first and last hit. A single hit in a
+            // section then touches one page rather than walking all 64 records.
             // Its bit test runs before SQLite materializes either payload column.
             using var cmd = Command(db, tx, """
-                SELECT page,keys,ids FROM name_pages WHERE page BETWEEN $p0 AND $p0+63
-                  AND ($p1 & (1 << (page & 63)))<>0 ORDER BY page
-                """, 0, 0L);
+                SELECT page,keys,ids FROM name_pages WHERE page BETWEEN $p0 AND $p1
+                  AND ($p2 & (1 << (page & 63)))<>0 ORDER BY page
+                """, 0, 0, 0L);
             cmd.Prepare();
             foreach (var (section, mask) in pages)
             {
-                cmd.Parameters[0].Value = section * 64;
-                cmd.Parameters[1].Value = unchecked((long)mask);
+                cmd.Parameters[0].Value = section * 64 + BitOperations.TrailingZeroCount(mask);
+                cmd.Parameters[1].Value = section * 64 + BitOperations.Log2(mask);
+                cmd.Parameters[2].Value = unchecked((long)mask);
                 using var rows = cmd.ExecuteReader();
                 ScanRows(rows, pinyin, pinyinOnly, extra);
             }
@@ -374,7 +377,10 @@ public sealed partial class IndexStore
                         pinyinName.ResetWrittenCount();
                         pinyinName.Write(prefix);
                         pinyinName.Write(tail);
-                        hit = SearchPinyin.Matches(Encoding.UTF8.GetString(pinyinName.WrittenSpan), text);
+                        if (decodedName == null || decodedName.Length < pinyinName.WrittenCount)
+                            decodedName = new char[Math.Max(256, pinyinName.WrittenCount)];
+                        int length = Encoding.UTF8.GetChars(pinyinName.WrittenSpan, decodedName);
+                        hit = SearchPinyin.Matches(decodedName.AsSpan(0, length), text);
                     }
                     if (hit) SetRange(bits, group == 0 ? 0 : ends[group - 1], ends[group]);
                 }

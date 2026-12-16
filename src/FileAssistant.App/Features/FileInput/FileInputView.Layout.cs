@@ -87,14 +87,8 @@ public sealed partial class FileInputView
         App.PaneWidths.SetWidth(foldersWidthKey, width);
     }
 
-    private double? preferredListHeight;
-    private double AvailableListHeight => Math.Max(0, WorkspaceLayout.ActualHeight - WorkspaceHeader.ActualHeight - WorkspaceLayout.RowSpacing - 12);
-    private double ConstrainListHeight(double height) => Math.Clamp(height, Math.Min(320, AvailableListHeight), AvailableListHeight);
-
-    private void ListHeightHost_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateListHeight();
     private void WorkspaceLayout_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        UpdateListHeight();
         UpdateToolbarLayout();
         if (e.NewSize.Width <= 0) return;
         var compact = e.NewSize.Width < 1050;
@@ -122,25 +116,9 @@ public sealed partial class FileInputView
         HeaderActionsHost.TabIndex = wrap ? 1 : 2;
         FilterSearchHost.TabIndex = wrap ? 2 : 1;
     }
-    private void UpdateListHeight()
+    private void Column_ResetRequested(object? sender, EventArgs e)
     {
-        // Keep the default row flexible so a smaller window can remeasure the entire surface.
-        var height = preferredListHeight is { } preferred ? ConstrainListHeight(preferred) : AvailableListHeight;
-        ListHeightRow.Height = new GridLength(Math.Max(1, height), GridUnitType.Star);
-        ListRemainderRow.Height = new GridLength(Math.Max(0, AvailableListHeight - height), GridUnitType.Star);
-    }
-
-    private void ListHeight_ResizeRequested(object? sender, double delta)
-    {
-        if (!double.IsFinite(delta)) return;
-        preferredListHeight = ConstrainListHeight(ConstrainListHeight(preferredListHeight ?? AvailableListHeight) + delta);
-        UpdateListHeight();
-    }
-
-    private void ListHeight_Reset(object sender, DoubleTappedRoutedEventArgs e)
-    {
-        preferredListHeight = null;
-        UpdateListHeight();
-        e.Handled = true;
+        ColumnWidths.Reset(FilesViewport.ActualWidth);
+        if (!showTiles) TableContent.MinWidth = ColumnWidths.MinimumTableWidth;
     }
 }

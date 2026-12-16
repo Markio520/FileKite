@@ -175,7 +175,7 @@ public partial class CopyViewModel : ObservableObject
 
     private const string InitialFeedback = "选择目标目录后，自动扫描并预览整理计划。";
     private const string ReadyFeedback = "计划已就绪，请核对来源和目标路径。";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ResultFeedback), nameof(HasPlanNotice), nameof(EmptyTargetFoldersMessage))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ResultFeedback), nameof(HasResultFeedback), nameof(HasPlanNotice), nameof(EmptyTargetFoldersMessage))]
     public partial string Feedback { get; set; } = InitialFeedback;
     public bool HasPlanNotice => Feedback.Length > 0 && Feedback != InitialFeedback && Feedback != ReadyFeedback;
     [ObservableProperty] public partial bool IsScanning { get; set; }
@@ -201,6 +201,35 @@ public partial class CopyViewModel : ObservableObject
     };
     public bool IsBusy => IsScanning || IsRunning || IsResolving;
     public bool CanCancel => IsScanning || IsRunning;
+    private CopyProgress? transfer;
+    public string PauseLabel => ActiveJob?.IsPaused == true ? "继续" : "暂停";
+
+    [RelayCommand]
+    private void TogglePause()
+    {
+        if (transfer is null || ActiveJob is not { CanCancel: true } job) return;
+        if (job.IsPaused) transfer.Gate.Set(); else transfer.Gate.Reset();
+        job.IsPaused = !job.IsPaused;
+        OnPropertyChanged(nameof(PauseLabel));
+    }
+
+    // Throttle before posting to the UI thread. The engine still emits every
+    // commit/verification boundary to non-UI observers.
+    private sealed class CopyProgress(ProcessingJob job) : ICopyProgress, IDisposable
+    {
+        public ManualResetEventSlim Gate { get; } = new(true);
+        private readonly IProgress<ProcessingProgress> ui = job.CreateProgress();
+        private long next;
+        public void WaitIfPaused(CancellationToken token) => Gate.Wait(token);
+        public void Report(ProcessingProgress value)
+        {
+            var now = Environment.TickCount64;
+            if (now < next && value.Completed < value.Total) return;
+            next = now + 100;
+            ui.Report(value);
+        }
+        public void Dispose() => Gate.Dispose();
+    }
     public bool CanEdit => !IsRunning && !IsResolving;
     public bool CanChangePanel => !IsBusy;
     public bool CanBuild => ShowSettings && !IsBusy && !Input.IsLoading && !Input.HasSamples && Input.EffectiveEntries.Count > 0 && (EffectiveLocation != OutputLocation.Fixed || !string.IsNullOrWhiteSpace(Destination));
@@ -220,6 +249,17 @@ public partial class CopyViewModel : ObservableObject
     public IReadOnlyList<CopyItemResult> ResultItems => Report?.Items ?? [];
     public string ResultSummary => Report?.Summary ?? "处理未完成";
     public string ResultFeedback => Feedback == ResultSummary ? "" : Feedback;
+    public bool HasResultFeedback => !string.IsNullOrWhiteSpace(ResultFeedback);
+    public bool CanUndoThisMove => !IsBusy && Report?.MoveRecoveryId is { } id &&
+        Recoveries.Any(record => record.Id == id && record.IsMoveUndo);
+    [RelayCommand] private async Task UndoThisMoveAsync()
+    {
+        if (CanUndoThisMove && Report?.MoveRecoveryId is { } id) await RecoverAsync(id, false);
+    }
+    [RelayCommand] private void RevealOutput()
+    {
+        if (Report?.Outputs.FirstOrDefault() is { } file) outputs.RevealOutput(file);
+    }
     public bool HasResultItems => ResultItems.Count > 0;
     public bool HasDecision => !IsBusy && SelectedPlanItem?.NeedsDecision == true;
     public bool CanApproveOverwrite => HasDecision && SelectedPlanItem?.CanOverwrite == true;
@@ -230,7 +270,7 @@ public partial class CopyViewModel : ObservableObject
     public string PrimaryActionText => IsLayoutSkeleton ? "复制空目录结构" : IsMoveOperation ? "开始移动" : "开始复制";
     public string CancelActionText => IsMoveOperation ? "取消移动" : "取消复制";
 
-    public string FooterScope => Plan is { } plan
+    public string FooterScope => retryBase is not null && Plan is { } retry ? $"仅重试 {retry.ReadyCount:N0} 项" : Plan is { } plan
         ? plan.IsSkeleton ? $"待新建 {plan.ReadyCount:N0} 个空文件夹" : $"待{(plan.IsMove ? "移动" : "复制")} {plan.ReadyCount:N0} 项"
         : $"待检查 {Input.EffectiveEntries.Count:N0} 项";
 
@@ -310,10 +350,22 @@ public partial class CopyViewModel : ObservableObject
         if (e.PropertyName == nameof(WorkspaceViewModel.CollectionRevision))
         {
             var hasInputs = Input.SearchEntries.Count > 0;
-            if (hadInputs && !hasInputs && savedDefaults is { } defaults)
+            if (hadInputs && !hasInputs)
             {
+                Operation = CopyOperation.Copy;
+                GatherFilter = GatherFilter.All;
+                GatherPrefixSourceFolder = true;
+                ClassifyBy = ClassifyPrimary.FileType;
+                SubDateLayer = ClassifyDateGranularity.None;
+                DateGranularity = ClassifyDateGranularity.YearMonth;
+                PreferMediaDate = true;
+                NameMatchRule = NameMatchRule.ExistingFolderFirst;
+                ReplaceSkeletonText = false;
+                SkeletonFind = SkeletonReplace = "";
+                ShowTargetFoldersView = false;
                 customDestination = customLayout = false;
-                ApplyDefaults(null, defaults);
+                if (savedDefaults is { } defaults) ApplyDefaults(null, defaults);
+                else LayoutValue = (int)CopyLayout.Preserve;
             }
             hadInputs = hasInputs;
         }
@@ -433,6 +485,7 @@ public partial class CopyViewModel : ObservableObject
         OnPropertyChanged(nameof(ResultItems));
         OnPropertyChanged(nameof(ResultSummary));
         OnPropertyChanged(nameof(ResultFeedback));
+        OnPropertyChanged(nameof(HasResultFeedback));
         OnPropertyChanged(nameof(HasResultItems));
         RebuildFilePreviews();
         NotifyState();
@@ -453,6 +506,7 @@ public partial class CopyViewModel : ObservableObject
     partial void OnRecoveriesChanged(IReadOnlyList<CopyRecovery> value)
     {
         SelectedRecovery = value.FirstOrDefault();
+        OnPropertyChanged(nameof(CanUndoThisMove));
         OnPropertyChanged(nameof(HasRecoveries));
         OnPropertyChanged(nameof(NoRecoveries));
         OnPropertyChanged(nameof(CanRecover));
@@ -468,7 +522,7 @@ public partial class CopyViewModel : ObservableObject
         {
             nameof(IsBusy), nameof(CanEdit), nameof(CanChangePanel), nameof(CanBuild), nameof(CanRun), nameof(CanRetry),
             nameof(CanSelectMove), nameof(CanSelectSkeleton),
-            nameof(HasOutputs), nameof(HasResults), nameof(ScopeSummary), nameof(FooterScope), nameof(PlanSummary),
+            nameof(CanUndoThisMove), nameof(HasOutputs), nameof(HasResults), nameof(ScopeSummary), nameof(FooterScope), nameof(PlanSummary),
             nameof(HiddenSelectedCount), nameof(HasHiddenSelectionWarning), nameof(HiddenSelectionWarningText)
         })
             OnPropertyChanged(property);
@@ -534,6 +588,36 @@ public partial class CopyViewModel : ObservableObject
         finally { if (ReferenceEquals(cancellation, current)) cancellation = null; IsScanning = false; }
     }
 
+    [RelayCommand]
+    private void SkipPending()
+    {
+        if (IsBusy || Plan is not { PendingCount: > 0 } plan) return;
+        Plan = plan with { Items = plan.Items.Select(item => item.NeedsDecision
+            ? item with { Action = CopyAction.Skip, Message = "用户选择跳过。" } : item).ToArray() };
+        Feedback = "已跳过剩余同名项，仍可重新检查。";
+    }
+
+    [RelayCommand]
+    private async Task NumberRemainingAsync()
+    {
+        if (IsBusy || Plan is not { PendingCount: > 0 } plan) return;
+        var currentRevision = revision;
+        IsResolving = true;
+        try
+        {
+            var updated = plan;
+            foreach (var item in plan.Items.Where(item => item.NeedsDecision))
+            {
+                updated = await service.DecideAsync(updated, item.Id, CopyDecision.Number, CancellationToken.None);
+                if (revision != currentRevision) return;
+            }
+            Plan = updated;
+            Feedback = "同名冲突已处理，请核对去向。";
+        }
+        catch (Exception error) { Feedback = error.Message; }
+        finally { IsResolving = false; }
+    }
+
     public async Task DecideAsync(Guid id, CopyDecision decision)
     {
         if (IsBusy || Plan is not { } plan) return;
@@ -562,7 +646,9 @@ public partial class CopyViewModel : ObservableObject
         var baseReport = retryBase;
         var jobTitle = plan.IsMove ? "批量移动" : "批量复制";
         var verb = plan.IsMove ? "移动" : "复制";
-        var job = jobs.Start(current.Cancel, jobTitle);
+        var job = jobs.Start(current.Cancel, jobTitle, page: "organize");
+        using var progress = transfer = new CopyProgress(job);
+        OnPropertyChanged(nameof(PauseLabel));
         ActiveJob = job;
         if (baseReport is null)
         {
@@ -574,24 +660,26 @@ public partial class CopyViewModel : ObservableObject
         try
         {
             using var slot = await jobs.Slots.EnterAsync(current.Token);
-            var result = await service.ExecuteAsync(plan, new Progress<ProcessingProgress>(job.Update), current.Token);
+            var result = await service.ExecuteAsync(plan, progress, current.Token);
             outputs.Add(lastTask, outputTaskName, result.Outputs);
             if (result.Changes.Count > 0)
                 PathsChanged?.Invoke(this, result.Changes);
+            var retried = baseReport is null ? null : result.Items.ToDictionary(x => x.Item.Id);
             Report = baseReport is null ? result : result with
             {
-                Plan = baseReport.Plan with { Items = baseReport.Plan.Items.Select(x => result.Items.FirstOrDefault(n => n.Item.Id == x.Id)?.Item ?? x).ToArray() },
-                Items = baseReport.Items.Select(x => result.Items.FirstOrDefault(n => n.Item.Id == x.Item.Id) ?? x).ToArray()
+                Plan = baseReport.Plan with { Items = baseReport.Plan.Items.Select(x => retried!.GetValueOrDefault(x.Id)?.Item ?? x).ToArray() },
+                Items = baseReport.Items.Select(x => retried!.GetValueOrDefault(x.Item.Id) ?? x).ToArray()
             };
-            job.Complete(result.Summary, result.Items.Select(x => $"{x.Item.Source.Path}\n→ {x.Item.Target}\n{x.Message}"), result.Cancelled || result.StopReason is not null,
-                result.Items.Where(item => item.Outcome == CopyOutcome.Success).Select(item => plan.Request.DirectoryFor(item.Item.Source)));
+            job.Complete(result.Summary, result.Items.Where(x => x.Retryable).Concat(result.Items.Where(x => !x.Retryable)).Select(x => $"{x.Item.Source.Path}\n→ {x.Item.Target}\n{x.Message}"), result.Cancelled || result.StopReason is not null || result.Items.Any(x => x.Retryable),
+                result.Items.Where(item => item.Outcome == CopyOutcome.Success).Select(item => plan.Request.DirectoryFor(item.Item.Source)), result.Cancelled);
             Feedback = result.Summary;
         }
-        catch (OperationCanceledException) { job.Fail("已取消。"); RunError = Feedback = $"已取消{verb}。"; }
+        catch (OperationCanceledException) { job.Cancelled("已取消。"); RunError = Feedback = $"已取消{verb}。"; }
         catch (Exception error) { job.Fail(error.Message); RunError = Feedback = $"{verb}未完成：" + error.Message; }
         finally
         {
             if (ReferenceEquals(cancellation, current)) cancellation = null;
+            transfer = null;
             Panel = CopyPanel.Results;
             Plan = null;
             retryBase = null;
@@ -648,7 +736,8 @@ public partial class CopyViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanCancel))]
     private void Cancel()
     {
-        cancellation?.Cancel();
+        if (IsRunning && ActiveJob is { } job) job.CancelCommand.Execute(null);
+        else cancellation?.Cancel();
         Feedback = "正在取消，等待当前读写结束并清理临时文件…";
     }
 

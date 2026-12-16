@@ -26,6 +26,27 @@ public sealed class ExplorerDataTests : IDisposable
         File.WriteAllBytes(Path.Join(Root, "outside.pdf"), new byte[64 * 1024]);
     }
 
+    [Fact]
+    public void ContentQueriesReturnOfficeAndPdfHitSnippetsAndFirstPage()
+    {
+        var doc = Path.Join(Folder, "notes.docx");
+        using (var zip = System.IO.Compression.ZipFile.Open(doc, System.IO.Compression.ZipArchiveMode.Create))
+        using (var w = new StreamWriter(zip.CreateEntry("word/document.xml").Open()))
+            w.Write("""<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Office invoice April</w:t></w:r></w:p></w:body></w:document>""");
+        using var pdf = new UglyToad.PdfPig.Writer.PdfDocumentBuilder();
+        var page = pdf.AddPage(UglyToad.PdfPig.Content.PageSize.A4);
+        var font = pdf.AddStandard14Font(UglyToad.PdfPig.Fonts.Standard14Fonts.Standard14Font.Helvetica);
+        page.AddText("PDF invoice April", 14, new UglyToad.PdfPig.Core.PdfPoint(40,760), font);
+        File.WriteAllBytes(Document, pdf.Build());
+        LocalSearchFiles.PdfTextExtractor = FileAssistant.Infrastructure.Engines.Pdf.PdfSearchTextExtractor.Extract;
+        Save(Root, true);
+        var hits = new ExplorerData(Profile).Search("content:invoice", Root, null, 0, 10);
+        Assert.Equal(2, hits.Entries.Count);
+        Assert.All(hits.Entries, e => Assert.Contains("invoice", e.Snippet));
+        var preview = new WorkbenchTools(Profile).Call("filekite_quicklook", JsonSerializer.SerializeToElement(new { path = Document }));
+        Assert.NotEmpty(JsonSerializer.SerializeToElement(preview, McpSession.Json).GetProperty("png").GetBytesFromBase64());
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

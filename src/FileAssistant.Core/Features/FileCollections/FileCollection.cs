@@ -297,11 +297,39 @@ public sealed class FileCollection
             folders[index] = folder with { ParentId = destination, Name = UniqueName(destination, folder.Name, id) };
         }
         var memberships = entries.Where(entry => entry.FolderId == destination).Select(entry => Normalize(entry.File.FullPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in entries.Where(entry => files.Contains(entry.Id) && !movedTree.Contains(entry.FolderId) && entry.FolderId != destination).ToArray())
+        var write = 0;
+        for (int i = 0; i < entries.Count; i++)
         {
-            if (memberships.Add(Normalize(entry.File.FullPath))) entries[entries.IndexOf(entry)] = entry with { FolderId = destination };
-            else entries.Remove(entry);
+            var entry = entries[i];
+            if (files.Contains(entry.Id) && !movedTree.Contains(entry.FolderId) && entry.FolderId != destination)
+            {
+                if (!memberships.Add(Normalize(entry.File.FullPath))) continue;
+                entry = entry with { FolderId = destination };
+            }
+            entries[write++] = entry;
         }
+        entries.RemoveRange(write, entries.Count - write);
+    }
+
+    public bool Reorder(Guid folder, IEnumerable<Guid> ids, Guid anchor, bool after)
+    {
+        var moving = ids.ToHashSet();
+        if (moving.Count == 0 || moving.Contains(anchor)) return false;
+        var rows = entries.Where(e => e.FolderId == folder).ToList();
+        var selected = rows.Where(e => moving.Contains(e.Id)).ToArray();
+        if (selected.Length != moving.Count) return false;
+        rows.RemoveAll(e => moving.Contains(e.Id));
+        var index = rows.FindIndex(e => e.Id == anchor);
+        if (index < 0) return false;
+        rows.InsertRange(index + (after ? 1 : 0), selected);
+        var changed = false;
+        for (int i = 0, j = 0; i < entries.Count; i++)
+        {
+            if (entries[i].FolderId != folder) continue;
+            changed |= entries[i].Id != rows[j].Id;
+            entries[i] = rows[j++];
+        }
+        return changed;
     }
     public void Remove(IEnumerable<Guid> folderIds, IEnumerable<Guid> entryIds)
     {

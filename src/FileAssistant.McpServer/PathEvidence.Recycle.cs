@@ -33,6 +33,11 @@ public sealed partial class PathEvidence
 
     internal PathEvidence(string? profile, TimeProvider recycleClock) : this(profile) => this.recycleClock = recycleClock;
 
+    internal bool CancelRecycle(string id)
+    {
+        lock (recycleGate) return previews.Remove(id);
+    }
+
     public RecycleReceipt Recycle(string[] paths, bool confirmed, CancellationToken cancellationToken = default, string? previewId = null)
     {
         CheckCount(paths);
@@ -196,7 +201,7 @@ public sealed partial class PathEvidence
         }
     }
 
-    private static byte[] Digest(CleanupRoot root)
+    internal static byte[] Digest(CleanupRoot root)
     {
         using var hash = SHA256.Create();
         using var stream = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);

@@ -49,7 +49,12 @@ internal sealed partial class WorkbenchTools(string profile)
                 "filekite_batch_execute" => Execute(args, token),
                 "filekite_batch_undo" => Undo(args, token),
                 "filekite_batch_status" => BatchStatus(args),
+                "filekite_clean_residue" => CleanResidue(args, token),
                 "filekite_cleanup_scan" => Scan(args, token),
+                "filekite_quicklook" => QuickLook(args, token),
+                "filekite_space_growth" => Growth(args, token),
+                "filekite_folder_migrate" => Migrate(args, token),
+                "filekite_shred_paths" => Shred(args, token),
                 "filekite_unlock" => Unlock(args, token),
                 _ => throw new ArgumentException("Unknown workbench tool.")
             };

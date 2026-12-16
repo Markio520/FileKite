@@ -88,6 +88,35 @@ public sealed class SettingsV6Tests : IDisposable
     }
 
     [Fact]
+    public async Task Denied_settings_replacement_keeps_existing_data_and_allows_flush_and_retry()
+    {
+        var path = Path.Combine(root, "settings-v6.json");
+        var preferences = new AppPreferences(new JsonSettingsStore(path));
+        await preferences.UpdateAsync(s => s with { ImageQuality = 81 });
+        var saved = preferences.Current;
+        var original = await File.ReadAllTextAsync(path);
+        var attributes = File.GetAttributes(path);
+
+        File.SetAttributes(path, attributes | FileAttributes.ReadOnly);
+        try
+        {
+            var denied = await Assert.ThrowsAsync<SettingsFileWriteDeniedException>(() => preferences.UpdateAsync(s => s with { ImageQuality = 92 }));
+            Assert.Equal(path, denied.FilePath);
+            Assert.IsType<UnauthorizedAccessException>(denied.InnerException);
+            await preferences.FlushAsync().WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Same(saved, preferences.Current);
+            Assert.Equal(original, await File.ReadAllTextAsync(path));
+            Assert.Single(Directory.GetFiles(root));
+        }
+        finally { File.SetAttributes(path, attributes); }
+
+        await preferences.UpdateAsync(s => s with { ImageQuality = 92 });
+        var reopened = new AppPreferences(new JsonSettingsStore(path));
+        await reopened.LoadAsync();
+        Assert.Equal(92, reopened.Current.ImageQuality);
+    }
+
+    [Fact]
     public void Engine_overrides_apply_and_clear_without_recreating_the_resolver()
     {
         var settings = new AppSettings();

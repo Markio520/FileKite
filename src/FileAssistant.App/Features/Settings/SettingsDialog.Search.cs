@@ -3,6 +3,7 @@ using FileAssistant.App.Controls;
 using FileAssistant.Core.Settings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Windows.System;
 
@@ -40,7 +41,7 @@ public sealed partial class SettingsDialog
                 Child = Horizontal(5, indexPillDot, indexPillText)
             };
             indexDescription = Label("", "SettingCaption");
-            summary.Children.Add(Horizontal(8, indexTitle, indexPill));
+            summary.Children.Add(Flow(8, indexTitle, indexPill));
             summary.Children.Add(indexDescription);
             indexSync = ActionButton(T("同步", "Sync"), () => RunIndexAction(false), canExecute: CanRunIndexAction);
             indexRebuild = ActionButton(T("重建索引", "Rebuild index"), () => RunIndexAction(true), canExecute: CanRunIndexAction);
@@ -106,21 +107,46 @@ public sealed partial class SettingsDialog
     private bool CanRunIndexAction() => indexReadyForAction && !indexActionPending;
     private void UpdateIndexButtons()
     {
-        if (indexSync is not null) indexSync.IsEnabled = CanRunIndexAction();
-        if (indexRebuild is not null) indexRebuild.IsEnabled = CanRunIndexAction();
-        if (indexFast is not null) indexFast.IsEnabled = hasSelectedVolume && !indexActionPending;
+        var reason = indexActionPending || indexStatus.Updating
+            ? T("索引任务正在运行，请稍后再试。", "Wait for the current indexing job to finish.")
+            : hasSelectedVolume ? T("正在读取索引状态。", "Reading index status.")
+            : T("请先选择要索引的本地卷。", "Select a local volume to index first.");
+        void Update(Button? button, bool enabled)
+        {
+            if (button is null) return;
+            button.IsEnabled = enabled;
+            ToolTipService.SetToolTip(button, enabled ? null : reason);
+            AutomationProperties.SetHelpText(button, enabled ? "" : reason);
+        }
+        Update(indexSync, CanRunIndexAction());
+        Update(indexRebuild, CanRunIndexAction());
+        Update(indexFast, hasSelectedVolume && !indexActionPending);
     }
 
-    private async void RefreshIndexStatus()
+    private bool indexMetadataDirty = true;
+    private int indexRevision;
+    private (long Items, int Ready, int Selected, bool Updating) indexStatus;
+
+    private async void RefreshIndexStatus(bool periodic = false)
     {
+        if (!periodic) indexMetadataDirty = true;
         if (!opened || readingIndexStatus || indexTitle is null || indexDescription is null ||
             !SectionVisible("search", T("NTFS 全盘索引", "NTFS volume index"))) return;
         var title = indexTitle;
         readingIndexStatus = true;
         try
         {
-            var state = await Task.Run(SettingsOperations.GetIndexStatus);
-            if (!opened || indexTitle != title) return;
+            // The working-set caption stays live. Stable volume metadata does not require a SQLite query.
+            bool refresh = indexMetadataDirty || indexRevision != App.IndexRevision || indexStatus.Updating != (App.Index?.IsUpdating == true);
+            if (refresh)
+            {
+                indexMetadataDirty = false;
+                indexRevision = App.IndexRevision;
+                var snapshot = await Task.Run(SettingsOperations.GetIndexStatus);
+                if (!opened || indexTitle != title || !SectionVisible("search", T("NTFS 全盘索引", "NTFS volume index"))) return;
+                indexStatus = snapshot;
+            }
+            var state = indexStatus;
             indexTitle.Text = string.Format(T("已索引 {0:N0} 个文件与目录", "{0:N0} files and folders indexed"), state.Items);
             string status = state.Updating && state.Selected > 0 && state.Ready == state.Selected
                 ? T("文件名已可搜索，正在后台同步", "File names are searchable. Background sync is in progress.") :
@@ -129,9 +155,9 @@ public sealed partial class SettingsDialog
                 state.Ready == state.Selected ? T("索引已就绪", "Index ready") :
                 !shown.PrewarmIndex && state.Ready == 0 ? T("按需加载 · 首次搜索时启动", "On demand · starts on the first search") :
                 T("正在等待索引就绪", "Waiting for the index");
-            indexDescription.Text = status + " · " + string.Format(T("就绪卷 {0}/{1} · 应用工作集 {2}", "{0}/{1} volumes ready · app working set {2}"),
+            indexDescription.Text = status + " · " + string.Format(T("就绪卷 {0}/{1} · 纸鸢进程驻留内存 {2}", "{0}/{1} volumes ready · FileKite resident memory {2}"),
                 state.Ready, state.Selected, FileDisplay.Size(Environment.WorkingSet, shown.Units));
-            UpdateIndexPill(state.Updating, state.Selected > 0 && state.Ready == state.Selected);
+            if (refresh) UpdateIndexPill(state.Updating, state.Selected > 0 && state.Ready == state.Selected);
             indexReadyForAction = !state.Updating && state.Selected > 0;
             hasSelectedVolume = state.Selected > 0;
             UpdateIndexButtons();
@@ -139,6 +165,7 @@ public sealed partial class SettingsDialog
         catch (Exception error)
         {
             if (!opened || indexTitle != title) return;
+            indexMetadataDirty = true;
             indexTitle.Text = T("暂时无法读取索引状态", "Index status is unavailable");
             indexDescription.Text = error.Message;
             indexReadyForAction = false;
@@ -223,7 +250,7 @@ public sealed partial class SettingsDialog
         if (indexActionPending) return;
         if (rebuild && !await ConfirmAsync(T("重建本机索引？", "Rebuild the local index?"),
             T("将重新读取已选卷的文件和目录。重建期间，部分位置的搜索结果可能暂时不完整。",
-              "FileAssistant will read the selected volumes again. Some locations may return partial results until rebuilding finishes."),
+              "FileKite will read the selected volumes again. Some locations may return partial results until rebuilding finishes."),
             T("重建索引", "Rebuild index"))) return;
         indexActionPending = true;
         UpdateIndexButtons();
@@ -259,7 +286,11 @@ public sealed partial class SettingsDialog
                 return result.OrderBy(item => item.Root, StringComparer.OrdinalIgnoreCase).ToArray();
             });
             if (!opened) return;
-            if (!loadedDrives || !driveSnapshot.SequenceEqual(drives)) renderedVolumeSelection = null;
+            if (!loadedDrives || !driveSnapshot.SequenceEqual(drives))
+            {
+                if (loadedDrives) indexMetadataDirty = true;
+                renderedVolumeSelection = null;
+            }
             driveSnapshot = drives;
             loadedDrives = true;
             RenderIndexDrives();
@@ -371,7 +402,8 @@ public sealed partial class SettingsDialog
         });
         async Task Add()
         {
-            var candidate = input.Text.Trim();
+            var candidate = input.Text.Trim().Trim('"').Trim();
+            if (Path.IsPathFullyQualified(candidate)) candidate = Path.TrimEndingDirectorySeparator(candidate);
             if (string.IsNullOrWhiteSpace(candidate)) { input.Focus(FocusState.Programmatic); return; }
             if (App.Preferences.Current.ExcludedDirectories.Contains(candidate, StringComparer.OrdinalIgnoreCase))
             {
@@ -384,16 +416,31 @@ public sealed partial class SettingsDialog
         }
         var add = ActionButton(T("添加", "Add"), Add);
         input.KeyDown += async (_, e) => { if (e.Key == VirtualKey.Enter) { e.Handled = true; await Add(); } };
-        var entry = new Grid { ColumnSpacing = 7, MaxWidth = 220 };
+        var browse = ActionButton(T("浏览…", "Browse…"), async () =>
+        {
+            try
+            {
+                var folders = await FileInput.FileInputSources.PickFolderAsync();
+                if (!opened || folders.Count == 0) return;
+                input.Text = folders[0];
+                await Add();
+            }
+            catch (Exception error) { Notify(T("无法选择目录，请手动输入。", "Cannot open the folder picker. Enter a path instead."), error.Message); }
+        });
+        NameControl(browse, T("选择要排除的目录", "Choose a directory to exclude"), "Settings.Exclude.Browse");
+        var entry = new Grid { ColumnSpacing = 7, HorizontalAlignment = HorizontalAlignment.Stretch };
         entry.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
         entry.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        Place(entry, input); Place(entry, add, 1);
+        entry.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Place(entry, input); Place(entry, browse, 1); Place(entry, add, 2);
 
         var headerText = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         headerText.Children.Add(Horizontal(8, Label(title), countBadge));
         headerText.Children.Add(Label(T("过滤开发依赖缓存与系统回收站，避免零碎缓存淹没结果", "Skip dependency caches and system folders in search results."), "SettingCaption"));
 
-        var header = Pair(Leading(IconBadge("\uE71C"), headerText), entry, 418);
+        var header = new StackPanel { Spacing = 8 };
+        header.Children.Add(Leading(IconBadge("\uE71C"), headerText));
+        header.Children.Add(entry);
         header.MinHeight = 52;
         return Disclosure(title, header, tags, expanded: false);
     }

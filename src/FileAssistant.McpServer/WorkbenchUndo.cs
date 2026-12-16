@@ -58,7 +58,7 @@ internal sealed partial class WorkbenchTools
         {
             var restored = naming.RestoreAsync(journal, token).GetAwaiter().GetResult();
             batch.Summary = restored.Message;
-            batch.ChangedPaths = restored.Changes.SelectMany(c => new[] { c.Before, c.After }).ToArray();
+            batch.ChangedPaths = restored.Changes.SelectMany(c => new[] { c.Before, c.After }).Concat(restored.Removed).ToArray();
             RemapStage(restored.Changes);
             if (naming.RecoveriesAsync(default).GetAwaiter().GetResult().All(r => r.Id != journal || r.Remaining == 0))
                 batch.RenameJournal = null;
@@ -66,12 +66,28 @@ internal sealed partial class WorkbenchTools
         else
         {
             var result = new List<WorkbenchDiff>();
+            var restoredPaths = new List<string>();
+            foreach (var dir in batch.RemovedDirectories.OrderBy(p => p.Length))
+            {
+                CheckWrite(dir);
+                Directory.CreateDirectory(dir);
+                restoredPaths.Add(dir);
+            }
+            batch.RemovedDirectories = [];
+            if (batch.MoveJournal is { } moveId)
+            {
+                var changes = batch.MoveService!.RestoreWithChangesAsync(moveId, token).GetAwaiter().GetResult();
+                RemapStage(changes);
+                result.AddRange(changes.Select(change => new WorkbenchDiff(change.Before, change.After, "success")));
+                restoredPaths.AddRange(changes.SelectMany(change => new[] { change.Before, change.After }));
+                batch.MoveJournal = null;
+            }
             foreach (var (path, stamp) in batch.Outputs.ToArray())
                 if (RecycleOwned(path, stamp.Identity, stamp, result, token)) batch.Outputs.Remove(path);
             foreach (var (path, identity) in batch.CreatedDirectories.OrderByDescending(p => p.Key.Length).ToArray())
                 if (RecycleOwned(path, identity, null, result, token)) batch.CreatedDirectories.Remove(path);
             batch.Rows = result.ToArray();
-            batch.ChangedPaths = result.Where(r => r.Status == "success").Select(r => r.Source).ToArray();
+            batch.ChangedPaths = result.Where(r => r.Status == "success").Select(r => r.Source).Concat(restoredPaths).ToArray();
             batch.Summary = string.Join(" · ", result.GroupBy(r => r.Status).Select(g => $"{g.Key}: {g.Count()}"));
         }
         batch.Undone = !batch.CanUndo;

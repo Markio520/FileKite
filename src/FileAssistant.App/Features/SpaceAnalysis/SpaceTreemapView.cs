@@ -21,6 +21,8 @@ public sealed class SpaceTreemapView : UserControl
 
     public event EventHandler<int>? TileInvoked;
     public event EventHandler<int>? FolderInvoked;
+    internal event Action<Button, Microsoft.UI.Xaml.Input.ContextRequestedEventArgs, int>? TileContextRequested;
+    internal HashSet<int> IndividualTiles() => visuals.Where(tile => tile.Id >= 0).Select(tile => tile.Id).ToHashSet();
 
     public SpaceTreemapView()
     {
@@ -89,9 +91,9 @@ public sealed class SpaceTreemapView : UserControl
         var id = tile.Id;
         var entry = id < 0 ? default : source.Entries[id];
         var kind = id < 0 ? SpaceKind.Other : SpaceKinds.Of(entry);
-        var name = id < 0 ? $"其他 {tile.Grouped:N0} 项" : FileAssistant.Core.Settings.FileDisplay.Name(entry.Name, entry.IsDirectory);
+        var name = id < 0 ? Settings.InterfaceText.Get($"其他 {tile.Grouped:N0} 项", $"Other {tile.Grouped:N0} items") : FileAssistant.Core.Settings.FileDisplay.Name(entry.Name, entry.IsDirectory);
         var size = SpaceLabels.Size(tile.Bytes);
-        var description = id < 0 ? $"{name} · {size}，点击查看本层列表" : $"{name} · {SpaceKinds.Label(kind)} · {size}";
+        var description = id < 0 ? Settings.InterfaceText.Get($"{name} · {size}，点击定位到第一项", $"{name} · {size}. Click to locate the first item.") : $"{name} · {Controls.WorkspaceLocalization.Translate(SpaceKinds.Label(kind))} · {size}";
         var accent = new Border
         {
             Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(-4, -3, -4, 0),
@@ -113,6 +115,7 @@ public sealed class SpaceTreemapView : UserControl
         if (tile.Width >= 28 && tile.Height >= 20) Controls.WorkspaceMotion.AttachHoverLift(button, -1.5f);
         AutomationProperties.SetName(button, description);
         ToolTipService.SetToolTip(button, description);
+        button.ContextRequested += (_, e) => TileContextRequested?.Invoke(button, e, id);
         button.Click += (_, _) => TileInvoked?.Invoke(this, id);
         if (entry.IsDirectory) button.DoubleTapped += (_, e) =>
         {

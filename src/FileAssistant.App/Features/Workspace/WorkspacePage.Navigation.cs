@@ -27,7 +27,9 @@ public sealed partial class WorkspacePage
             .FirstOrDefault(b => Equals(b.Tag, currentPage));
 
         LeftSlidingPill.Opacity = leftTarget is not null && leftTarget.ActualHeight > 0 ? 1 : 0;
-        TopSlidingBar.Opacity = topTarget is not null && topTarget.ActualWidth > 0 ? 1 : 0;
+        OutputIndicator.Visibility = currentPage == "outputs" ? Visibility.Visible : Visibility.Collapsed;
+        FrameworkElement? visibleTarget = topTarget?.Visibility == Visibility.Collapsed ? TopOverflow : topTarget;
+        TopSlidingBar.Opacity = visibleTarget is not null && visibleTarget.ActualWidth > 0 ? 1 : 0;
 
         var nextLeftY = toLeftIndicatorY;
         if (leftTarget is not null && leftTarget.ActualHeight > 0)
@@ -40,11 +42,11 @@ public sealed partial class WorkspacePage
 
         var nextTopX = toTopIndicatorX;
         var nextTopW = Math.Max(14, toTopIndicatorW);
-        if (topTarget is not null && topTarget.ActualWidth > 0)
+        if (visibleTarget is not null && visibleTarget.ActualWidth > 0)
         {
-            var pt = topTarget.TransformToVisual(TopMainNavigation).TransformPoint(new Point(0, 0));
-            nextTopW = Math.Clamp(topTarget.ActualWidth * 0.36, 14, 26);
-            nextTopX = pt.X + (topTarget.ActualWidth - nextTopW) * 0.5;
+            var pt = visibleTarget.TransformToVisual(TopMainNavigation).TransformPoint(new Point(0, 0));
+            nextTopW = Math.Clamp(visibleTarget.ActualWidth * 0.36, 14, 26);
+            nextTopX = pt.X + (visibleTarget.ActualWidth - nextTopW) * 0.5;
         }
 
         if (!animate || !WorkspaceMotion.Enabled)
@@ -110,9 +112,43 @@ public sealed partial class WorkspacePage
         var compactBrand = Appearance.Navigation == NavigationPlacement.Top && ActualWidth is > 0 and < 1180;
         TitleBarBrandLockup.Visibility = compactBrand ? Visibility.Collapsed : Visibility.Visible;
         TitleBarCompactBrand.Visibility = compactBrand ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var button in TopMainNavigation.Children.OfType<ToggleButton>())
+        var budget = ActualWidth - (InterfaceText.IsEnglish ? 515 : 477);
+        var buttons = TopMainNavigation.Children.OfType<ToggleButton>().ToArray();
+        var shown = 0;
+        foreach (var button in buttons)
+        {
             if (button.Content is StackPanel panel && panel.Children.FirstOrDefault() is FontIcon icon)
-                icon.Visibility = ActualWidth > 0 && ActualWidth < 1180 ? Visibility.Collapsed : Visibility.Visible;
+                icon.Visibility = compactBrand ? Visibility.Collapsed : Visibility.Visible;
+            button.Visibility = Visibility.Visible;
+            button.Measure(new Size(double.PositiveInfinity, 40));
+            budget -= button.DesiredSize.Width + 5;
+            if (shown > 0 && budget < 0) button.Visibility = Visibility.Collapsed;
+            else shown++;
+        }
+        TopOverflow.Visibility = shown < buttons.Length ? Visibility.Visible : Visibility.Collapsed;
+        int position = 0;
+        foreach (var child in TopMainNavigation.Children)
+        {
+            if (child is ToggleButton) position++;
+            if (child is Border line) line.Visibility = position < shown ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void TopOverflow_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout { MenuFlyoutPresenterStyle = (Style)Application.Current.Resources["ActionDropDownPresenterStyle"] };
+        foreach (var tab in TopMainNavigation.Children.OfType<ToggleButton>().Where(b => b.Visibility == Visibility.Collapsed))
+        {
+            var item = new MenuFlyoutItem
+            {
+                Text = Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(tab),
+                RequestedTheme = ActualTheme,
+                Style = (Style)Application.Current.Resources["ActionDropDownItemStyle"]
+            };
+            item.Click += (_, _) => NavigateTo((string)tab.Tag);
+            menu.Items.Add(item);
+        }
+        menu.ShowAt(TopOverflow);
     }
 
     private void ApplyTitleBarModeChrome(bool topMode)
@@ -164,6 +200,7 @@ public sealed partial class WorkspacePage
     {
         if (!IsLoaded) return;
         ApplyBrand(App.Preferences.Current);
+        DispatcherQueue.TryEnqueue(() => { ApplyTopResponsiveChrome(); UpdateSlidingIndicators(false); });
         if (preferredRailWidth is null && Appearance.Navigation != NavigationPlacement.Top && !IsLeftRailCompact())
         {
             ApplyRestingRailGeometry(topMode: false, compact: false);

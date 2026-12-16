@@ -68,7 +68,7 @@ public sealed class ReleaseDownloadTests : IDisposable
     }
 
     [Fact]
-    public async Task CancellationAndTruncationRemovePartialFiles()
+    public async Task FailureBeforeReceivingAnyBytesLeavesNoPartialFile()
     {
         using var cts = new CancellationTokenSource();
         var zip = Package();
@@ -85,6 +85,122 @@ public sealed class ReleaseDownloadTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             ReleaseDownload.StageAsync(truncated, release, profile, new ProgressList(), CancellationToken.None));
         Assert.Empty(Directory.EnumerateFiles(profile, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task InterruptedStreamIsRetainedAndResumesOnTheCdn()
+    {
+        var zip = Package();
+        var release = Release(zip);
+        var cut = zip.Length / 2;
+        using var first = Transport((_, _) =>
+        {
+            var response = Bytes(zip[..cut]);
+            response.Content.Headers.ContentLength = zip.Length;
+            return response;
+        });
+        await Assert.ThrowsAnyAsync<IOException>(() =>
+            ReleaseDownload.StageAsync(first, release, profile, null, default));
+        var partial = Assert.Single(Directory.GetFiles(profile, "*.part", SearchOption.AllDirectories));
+        Assert.Equal(zip[..cut], File.ReadAllBytes(partial));
+        using var client = new HttpClient(new RangeHandler(request =>
+        {
+            Assert.Equal((long)cut, Assert.Single(request.Headers.Range!.Ranges).From);
+            if (request.RequestUri!.AbsoluteUri != Cdn) return Redirect(Cdn);
+            var response = Bytes(zip[cut..]);
+            response.StatusCode = HttpStatusCode.PartialContent;
+            response.Content.Headers.ContentRange = new(cut, zip.Length - 1, zip.Length);
+            return response;
+        }));
+        var result = await ReleaseDownload.StageAsync(client, release, profile, null, default);
+        Assert.Equal(zip, File.ReadAllBytes(result.Path));
+        Assert.False(File.Exists(partial));
+    }
+
+    [Theory]
+    [InlineData(200)]
+    [InlineData(416)]
+    [InlineData(206)]
+    public async Task RangeHandlingNeverConcatenatesAnUnverifiedResponse(int status)
+    {
+        var zip = Package();
+        var release = Release(zip);
+        var directory = Directory.CreateDirectory(Path.Combine(profile, "Updates", "v1.3.0")).FullName;
+        var partial = Path.Combine(directory, Name + "." + release.Package!.Sha256!.ToLowerInvariant() + ".part");
+        File.WriteAllBytes(partial, zip[..17]);
+        int requests = 0;
+        using var client = new HttpClient(new RangeHandler(request =>
+        {
+            if (++requests == 1)
+            {
+                Assert.Equal(17L, Assert.Single(request.Headers.Range!.Ranges).From);
+                if (status == 416) return new(HttpStatusCode.RequestedRangeNotSatisfiable);
+                if (status == 206)
+                {
+                    var wrong = Bytes(zip[16..]);
+                    wrong.StatusCode = HttpStatusCode.PartialContent;
+                    wrong.Content.Headers.ContentRange = new(16, zip.Length - 1, zip.Length);
+                    return wrong;
+                }
+            }
+            else Assert.Null(request.Headers.Range);
+            return Bytes(zip);
+        }));
+        Task<DownloadedRelease> Download() => ReleaseDownload.StageAsync(client, release, profile, null, default);
+        if (status == 206)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(Download);
+            Assert.Equal(zip[..17], File.ReadAllBytes(partial));
+            return;
+        }
+        Assert.Equal(zip, File.ReadAllBytes((await Download()).Path));
+        Assert.Equal(status == 416 ? 2 : 1, requests);
+    }
+
+    private sealed class RangeHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(respond(request));
+    }
+
+    [Fact]
+    public async Task CancellationAfterAWriteResumesUsingTheOriginalStrongETag()
+    {
+        var zip = Package();
+        var page = new Uri("https://github.com/Markio520/FileKite/releases");
+        var json = JsonSerializer.SerializeToElement(new { tag_name = "v1.3.0", assets = new[] {
+            new { name = Name, size = zip.Length, browser_download_url = $"{page}/download/v1.3.0/{Name}" } } });
+        var release = PublishedRelease.Parse(json, page, Architecture.X64)!;
+        using var stop = new CancellationTokenSource();
+        using var first = new HttpClient(new RangeHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new CancelAfterChunk(zip, stop)) };
+            response.Headers.ETag = new("\"original\"");
+            return response;
+        }));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ReleaseDownload.StageAsync(first, release, profile, null, stop.Token));
+        var partial = Assert.Single(Directory.GetFiles(profile, "*.part", SearchOption.AllDirectories));
+        Assert.Equal(zip[..32], File.ReadAllBytes(partial));
+        using var retry = new HttpClient(new RangeHandler(request =>
+        {
+            Assert.Equal("\"original\"", request.Headers.IfRange!.EntityTag!.Tag);
+            Assert.Equal(32L, request.Headers.Range!.Ranges.Single().From);
+            var response = Bytes(zip[32..]);
+            response.StatusCode = HttpStatusCode.PartialContent;
+            response.Content.Headers.ContentRange = new(32, zip.Length - 1, zip.Length);
+            return response;
+        }));
+        Assert.Equal(zip, File.ReadAllBytes((await ReleaseDownload.StageAsync(retry, release, profile, null, default)).Path));
+    }
+
+    private sealed class CancelAfterChunk(byte[] content, CancellationTokenSource stop) : MemoryStream(content)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            if (Position == 0) return base.ReadAsync(buffer[..32], token);
+            stop.Cancel();
+            return ValueTask.FromCanceled<int>(token);
+        }
     }
 
     [Fact]

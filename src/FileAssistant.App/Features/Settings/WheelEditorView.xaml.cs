@@ -10,7 +10,8 @@ namespace FileAssistant.App.Features.Settings;
 public sealed partial class WheelEditorView : UserControl
 {
     private readonly Func<Func<RadialWheelSettings, RadialWheelSettings>, Task> save;
-    private readonly Action close;
+    private readonly Action close, openShortcuts;
+    private readonly Func<int, Task<bool>> confirmClear;
     private readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(2.2) };
     private readonly List<WheelAction> picked = [];
     private WheelAction[] favorites = [];
@@ -20,10 +21,13 @@ public sealed partial class WheelEditorView : UserControl
     private string category = "filekite";
     private bool batch, rendering, attached;
 
-    internal WheelEditorView(Func<Func<RadialWheelSettings, RadialWheelSettings>, Task> save, Action close)
+    internal WheelEditorView(Func<Func<RadialWheelSettings, RadialWheelSettings>, Task> save, Action close,
+        Action openShortcuts, Func<int, Task<bool>> confirmClear)
     {
         this.save = save;
         this.close = close;
+        this.openShortcuts = openShortcuts;
+        this.confirmClear = confirmClear;
         InitializeComponent();
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); ToastHost.Visibility = Visibility.Collapsed; };
         Loaded += async (_, _) =>
@@ -35,6 +39,13 @@ public sealed partial class WheelEditorView : UserControl
         Unloaded += (_, _) => { attached = false; StopRecording(); toastTimer.Stop(); ClearDragGhost(); libraryPointerId = null; libraryDragging = false; externalDragging = false; hubHovered = false; hoveredHubPage = -1; dragAction = null; };
         ActualThemeChanged += (_, _) => { if (attached) RefreshSettings(); };
         AutomationProperties.SetAutomationId(this, "Settings.Wheel.Editor");
+        LocalizeEditor();
+    }
+
+    internal void ShowSaved() => Status(T("已保存", "Saved"));
+
+    internal void LocalizeEditor()
+    {
         WheelTitle.Text = T("快捷轮盘", "Quick wheel");
         EnableLabel.Text = T("启用", "Enable");
         Clear.Content = T("清空", "Clear");
@@ -117,7 +128,7 @@ public sealed partial class WheelEditorView : UserControl
             Hint.Text = string.Format(T("槽位 {0} · 拖入或点击右侧动作绑定", "Slot {0} · drag or click an action to bind"), hovered + 1);
             return;
         }
-        Hint.Text = T("右侧拖入动作 · 扇区互拖交换 · 点击中心翻页", "Drag an action · swap slots · click center to turn page");
+        Hint.Text = T("按住触发键呼出，指向动作后松手执行 · 点击中心翻页", "Hold to open, point and release to run · Click center to flip");
     }
 
     internal void RefreshSettings()
@@ -137,6 +148,20 @@ public sealed partial class WheelEditorView : UserControl
             EnableLabel.Text = T("启用", "Enable");
             Clear.Content = T("清空", "Clear");
             Master.IsOn = wheel.Enabled;
+            TriggerText.Text = wheel.Trigger switch
+            {
+                WheelTrigger.X1 => T("侧键 X1", "Mouse X1"),
+                WheelTrigger.X2 => T("侧键 X2", "Mouse X2"),
+                WheelTrigger.Middle => T("鼠标中键", "Middle mouse"),
+                _ => wheel.EffectiveKeyboardTrigger
+            };
+            bool failed = wheel.Enabled && App.WheelRegistrationError != 0;
+            TriggerWarning.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+            string tip = TriggerText.Text + " · " + (failed
+                ? T("注册失败，点击更换触发键", "Registration failed. Click to change trigger.")
+                : T("按住呼出、松手执行。点击更换触发键", "Hold to open, release to run. Click to change trigger."));
+            ToolTipService.SetToolTip(TriggerChip, tip);
+            SetAccessibleName(TriggerChip, tip);
 
             // Compact numbered page buttons [1][2][+]
             PageTabs.Children.Clear();
@@ -175,7 +200,6 @@ public sealed partial class WheelEditorView : UserControl
 
             SyncHeaderDropDowns();
             UpdateHintText();
-            Batch.Content = T("批量连填", "Batch fill");
             BuildLibrary();
             DrawWheel();
             if (animatePageTurn)
@@ -220,13 +244,16 @@ public sealed partial class WheelEditorView : UserControl
 
     private async Task LoadFavorites()
     {
-        try { favorites = await App.ReadWheelFavoritesAsync(); if (attached && category == "file") BuildLibrary(); }
+        try { favorites = await App.ReadWheelFavoritesAsync(); if (attached && (category == "file" || LibrarySearch.Text.Trim().Length > 0)) BuildLibrary(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         { Status(error.Message); }
     }
 
     private void BuildLibrary()
     {
+        Batch.Content = batch ? T("✓ 连填中", "✓ Filling") : T("批量连填", "Batch fill");
+        if (batch) { Batch.Background = Ink("WheelTint"); Batch.Foreground = Ink("WheelAccent"); }
+        else { Batch.ClearValue(Control.BackgroundProperty); Batch.ClearValue(Control.ForegroundProperty); }
         Categories.Children.Clear();
         string[] ids = ["filekite", "file", "syskey"];
         string[] labels = [T("纸鸢", "FileKite"), T("文件与软件", "Files & apps"), T("系统与按键", "System & keys")];
@@ -242,6 +269,9 @@ public sealed partial class WheelEditorView : UserControl
         string query = LibrarySearch.Text.Trim();
         if (category == "file" && query.Length == 0)
         {
+            var choose = Button(T("选择文件或软件…", "Choose file or app…"), PickFile_Click);
+            choose.HorizontalAlignment = HorizontalAlignment.Stretch;
+            LibraryItems.Children.Add(choose);
             var sync = Button(T("同步悬浮搜索「常用软件」到空位", "Fill empty slots from pinned apps"), Sync_Click, true);
             sync.HorizontalAlignment = HorizontalAlignment.Stretch; LibraryItems.Children.Add(sync);
         }
@@ -255,8 +285,7 @@ public sealed partial class WheelEditorView : UserControl
             }
         }
         var rows = wheel.CustomActions.Concat(WheelCatalog.BuiltIns).Concat(favorites)
-            .Where(a => WheelCatalog.Category(a) == category && (query.Length == 0 ||
-                Label(a).Contains(query, StringComparison.CurrentCultureIgnoreCase) || Description(a).Contains(query, StringComparison.CurrentCultureIgnoreCase)));
+            .Where(a => SettingsInteraction.MatchesAction(a, category, query, Label(a), Description(a)));
         int visibleRows = 0;
         foreach (var action in rows) { LibraryItems.Children.Add(LibraryRow(action)); visibleRows++; }
         if (visibleRows == 0 && query.Length > 0) LibraryItems.Children.Add(Text(T("没有匹配的动作", "No matching actions"), 12, Ink("WheelMuted")));
@@ -372,9 +401,25 @@ public sealed partial class WheelEditorView : UserControl
     }
     private async void AddPage_Click(object sender, RoutedEventArgs e) => await save(w => w.AddPage());
     private void Close_Click(object sender, RoutedEventArgs e) => close();
+    private void Trigger_Click(object sender, RoutedEventArgs e) => openShortcuts();
+
+    private async void PickFile_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.WindowHandle);
+            if (await picker.PickSingleFileAsync() is { Path.Length: > 0 } file && attached)
+                await SelectAction(WheelCatalog.FromPath(file.Path));
+        }
+        catch (Exception error) { Status(error.Message); }
+    }
+
     private async void Clear_Click(object sender, RoutedEventArgs e)
     {
         int page = wheel.ActivePage;
+        if (!await confirmClear(page) || !attached || page != wheel.ActivePage) return;
         await save(w => w with { Pages = w.Pages.Select((p, i) => i == page ? p with { Slots = new WheelAction?[8] } : p).ToArray() });
         selected = -1;
     }
@@ -399,7 +444,7 @@ public sealed partial class WheelEditorView : UserControl
         var apps = favorites.Where(a => !wheel.Pages[page].Slots.Take(wheel.Count).Contains(a)).ToArray();
         int room = wheel.Pages[page].Slots.Take(wheel.Count).Count(a => a == null);
         if (apps.Length == 0 || room == 0) { Status(room == 0 ? T("当前页已满", "This page is full") : T("没有可添加的常用软件", "No new pinned apps")); return; }
-        await save(w => w.Fill(page, apps)); Status(string.Format(T("已填入 {0} 项", "Filled {0} slots"), Math.Min(apps.Length, room)));
+        await save(w => w.Fill(page, apps));
     }
 
     private void Editor_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -413,8 +458,10 @@ public sealed partial class WheelEditorView : UserControl
         Library.Height = stack ? 360 : double.NaN;
         BodyScroll.VerticalScrollMode = stack ? ScrollMode.Enabled : ScrollMode.Disabled;
         BodyScroll.VerticalScrollBarVisibility = stack ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-        bool twoLines = ActualWidth < 580;
+        bool twoLines = ActualWidth < 870;
         Grid.SetColumn(HeaderTools, twoLines ? 0 : 1); Grid.SetRow(HeaderTools, twoLines ? 1 : 0);
+        Grid.SetColumnSpan(HeaderLeft, twoLines ? 2 : 1);
+        Grid.SetColumnSpan(HeaderTools, twoLines ? 2 : 1);
         WheelHeader.RowSpacing = twoLines ? 6 : 0;
     }
 }

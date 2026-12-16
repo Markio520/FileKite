@@ -12,6 +12,11 @@
                     </Button>
 
                     <StackPanel Spacing="6" Visibility="{x:Bind ViewModel.ShowMainSettings, Mode=OneWay}">
+                        <Button Style="{StaticResource OpPillButtonStyle}" controls:WorkspaceLocalization.Content="上次结果" Command="{x:Bind ViewModel.ShowLastResultCommand}" Visibility="{x:Bind ViewModel.HasLastResult, Mode=OneWay}" />
+                        <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.HasHiddenSelectionWarning, Mode=OneWay}">
+                            <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.HiddenSelectionWarningText, Mode=OneWay}" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCautionBrush}" FontSize="12" />
+                            <Button Style="{StaticResource OpPillButtonStyle}" controls:WorkspaceLocalization.Content="清除全部勾选" Command="{x:Bind ViewModel.ClearSelectionCommand}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" />
+                        </StackPanel>
 
                         <!-- ==================== RENAME MODE (SIMPLIFIED 3-TAB INSPECTOR) ==================== -->
                         <StackPanel Spacing="6" Visibility="{x:Bind ViewModel.IsRename, Mode=OneWay}">
@@ -152,6 +157,8 @@
                                         <TextBlock controls:WorkspaceLocalization.Text="逐项改名" Style="{StaticResource OpLabelStyle}" />
                                         <TextBlock Grid.Column="1" controls:WorkspaceLocalization.Text="{x:Bind ViewModel.CustomNameSummary, Mode=OneWay}" Style="{StaticResource WorkspaceCaptionStyle}" TextTrimming="CharacterEllipsis" TextAlignment="Right" AutomationProperties.LiveSetting="Polite" />
                                     </Grid>
+                                    <Button Style="{StaticResource OpPillButtonStyle}" controls:WorkspaceLocalization.Content="清空全部手改" Command="{x:Bind ViewModel.ClearCustomNamesCommand}" />
+                                    <TextBlock controls:WorkspaceLocalization.Text="处理所有目录中手改过的项目，包括当前未显示的项目。勾选不影响此范围。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" />
                                     <TextBlock controls:WorkspaceLocalization.Text="直接在中央文件列表填写新名称，扩展名自动保留。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" />
                                 </StackPanel>
 
@@ -162,7 +169,7 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock controls:WorkspaceLocalization.Text="命名模板" Style="{StaticResource OpLabelStyle}" />
-                                        <TextBox Grid.Column="1" Text="{x:Bind ViewModel.RenamePattern, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OpSoftTextBoxStyle}" controls:WorkspaceLocalization.Name="改名组合模板" />
+                                        <TextBox Grid.Column="1" Text="{x:Bind ViewModel.HandwrittenPattern, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OpSoftTextBoxStyle}" controls:WorkspaceLocalization.Name="改名组合模板" />
                                     </Grid>
                                     <StackPanel Orientation="Horizontal" Spacing="4">
                                         <Button controls:WorkspaceLocalization.Content="+原名称" Tag="{}{name}" Click="InsertToken_Click" Style="{StaticResource OpPillButtonStyle}" />
@@ -318,7 +325,7 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon x:Name="ComboCleaningChevron" Glyph="&#xE76C;" FontSize="10" VerticalAlignment="Center" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                                         <TextBlock Grid.Column="1" controls:WorkspaceLocalization.Text="附加文字清洗" FontSize="12" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="2" controls:WorkspaceLocalization.Text="前后缀 / 替换 / 删除" Style="{StaticResource OpLabelStyle}" TextAlignment="Right" />
+                                        <TextBlock Grid.Column="2" controls:WorkspaceLocalization.Text="{x:Bind ViewModel.CleaningSummary, Mode=OneWay}" TextWrapping="Wrap" Style="{StaticResource OpLabelStyle}" TextAlignment="Right" />
                                     </Grid>
                                 </Button>
                                 <StackPanel x:Name="ComboCleaningBody" Spacing="4" Visibility="Collapsed">
@@ -391,7 +398,7 @@
                         </StackPanel>
 
                         <!-- ==================== CREATE MODE (DIRECT OUTLINE WORKFLOW - METHOD A) ==================== -->
-                        <StackPanel Spacing="6" Visibility="{x:Bind ViewModel.IsCreate, Mode=OneWay}">
+                        <StackPanel x:Name="CreationSettings" x:Load="False" Spacing="6" Visibility="{x:Bind ViewModel.IsCreate, Mode=OneWay}">
                             <!-- Top Card: Save Location + Conflict Policy -->
                             <Border Style="{StaticResource OpPrimaryCardStyle}" Padding="9,6">
                                 <StackPanel Spacing="6">
@@ -474,6 +481,55 @@
                                         <TextBox x:Name="BulkCountBox" Grid.Column="1" Text="{x:Bind ViewModel.Count, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OpSoftTextBoxStyle}" controls:WorkspaceLocalization.Name="创建数量" InputScope="Number" />
                                         <Button x:Name="InsertNumberedToOutlineButton" Grid.Column="2" controls:WorkspaceLocalization.Content="填入大纲" Click="InsertNumberedToOutline_Click" Style="{StaticResource OpPillButtonStyle}" Padding="9,4" controls:WorkspaceLocalization.Tip="生成编号项并直接填入中央大纲" />
                                     </Grid>
+                                    <TextBlock Text="{x:Bind ViewModel.CreateNumberExample, Mode=OneWay}" Style="{StaticResource WorkspaceCaptionStyle}" MaxLines="1" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ViewModel.CreateNumberExample, Mode=OneWay}" />
+                                    <Button Style="{StaticResource OpDisclosureStyle}" Click="ToggleCreationTuning_Click" controls:WorkspaceLocalization.Name="编号微调">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon x:Name="CreationTuningChevron" Glyph="&#xE76C;" FontSize="10" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                            <TextBlock controls:WorkspaceLocalization.Text="编号微调" Style="{StaticResource OpLabelStyle}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <StackPanel x:Name="CreationTuningBody" Spacing="4" Visibility="Collapsed">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock controls:WorkspaceLocalization.Text="起始数字" Style="{StaticResource OpLabelStyle}" TextWrapping="Wrap" />
+                                            <TextBox Grid.Column="1" Text="{x:Bind ViewModel.CreateStart, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OpSoftTextBoxStyle}" controls:WorkspaceLocalization.Name="起始数字" InputScope="Number" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock controls:WorkspaceLocalization.Text="每次递增" Style="{StaticResource OpLabelStyle}" TextWrapping="Wrap" />
+                                            <TextBox Grid.Column="1" Text="{x:Bind ViewModel.CreateStep, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OpSoftTextBoxStyle}" controls:WorkspaceLocalization.Name="每次递增" InputScope="Number" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock controls:WorkspaceLocalization.Text="数字位数" Style="{StaticResource OpLabelStyle}" TextWrapping="Wrap" />
+                                            <TextBox Grid.Column="1" Text="{x:Bind ViewModel.CreateDigits, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OpSoftTextBoxStyle}" controls:WorkspaceLocalization.Name="数字位数" InputScope="Number" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock controls:WorkspaceLocalization.Text="编号分隔符" Style="{StaticResource OpLabelStyle}" TextWrapping="Wrap" />
+                                            <controls:SelectionDropDown Grid.Column="1" controls:WorkspaceLocalization.Options="True" ItemsSource="{x:Bind ViewModel.Separators}" SelectedValue="{x:Bind ViewModel.CreateSeparatorValue, Mode=TwoWay}" Style="{StaticResource OpSoftDropDownStyle}" controls:WorkspaceLocalization.Name="编号分隔符" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock controls:WorkspaceLocalization.Text="编号位置" Style="{StaticResource OpLabelStyle}" TextWrapping="Wrap" />
+                                            <controls:SelectionDropDown Grid.Column="1" controls:WorkspaceLocalization.Options="True" ItemsSource="{x:Bind ViewModel.NumberPositions}" SelectedValue="{x:Bind ViewModel.CreateNumberPosition, Mode=TwoWay}" Style="{StaticResource OpSoftDropDownStyle}" controls:WorkspaceLocalization.Name="编号位置" />
+                                        </Grid>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
@@ -573,12 +629,48 @@
                         </StackPanel>
                     </StackPanel>
 
+                    <Button Visibility="{x:Bind ViewModel.HasNamingPreview, Mode=OneWay}"
+                            controls:WorkspaceLocalization.Content="{x:Bind ViewModel.ReviewLabel, Mode=OneWay}"
+                            Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch">
+                        <Button.Flyout>
+                            <Flyout Placement="Left">
+                                <StackPanel Width="340" Spacing="8">
+                                    <ComboBox SelectedIndex="{x:Bind ViewModel.ReviewFilter, Mode=TwoWay}" HorizontalAlignment="Stretch"
+                                              controls:WorkspaceLocalization.Name="筛选名称预览">
+                                        <ComboBoxItem controls:WorkspaceLocalization.Content="全部" />
+                                        <ComboBoxItem controls:WorkspaceLocalization.Content="仅看冲突" />
+                                        <ComboBoxItem controls:WorkspaceLocalization.Content="仅看异常" />
+                                        <ComboBoxItem controls:WorkspaceLocalization.Content="仅看变化" />
+                                    </ComboBox>
+                                    <TextBlock controls:WorkspaceLocalization.Text="筛选仅影响查看，不改变执行范围。" Style="{StaticResource WorkspaceCaptionStyle}" TextWrapping="Wrap" />
+                                    <TextBlock controls:WorkspaceLocalization.Text="此筛选下没有项目" Visibility="{x:Bind ViewModel.NoMatches, Mode=OneWay}" TextWrapping="Wrap" />
+                                    <ListView MaxHeight="330" SelectionMode="None" HorizontalContentAlignment="Stretch"
+                                              ItemsSource="{x:Bind ViewModel.ReviewRows, Mode=OneWay}">
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="local:NamingPreviewRow">
+                                                <StackPanel Spacing="3" Padding="0,6">
+                                                    <TextBlock Text="{x:Bind OriginalName}" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{x:Bind NewName}" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceAccentBrush}" />
+                                                    <TextBlock Text="{x:Bind Difference}" TextWrapping="Wrap" FontSize="12" />
+                                                    <TextBlock controls:WorkspaceLocalization.Text="{x:Bind Status}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{x:Bind Details}" TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource WorkspaceCaptionStyle}" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+
                     <!-- Result / Progress / History Panels -->
-                    <Border Visibility="{x:Bind ViewModel.ShowResultPanel, Mode=OneWay}">
+                    <Border x:Name="ExecutionResultCard" x:Load="{x:Bind ViewModel.ShowResultPanel, Mode=OneWay}">
                         <StackPanel Spacing="7">
-                            <controls:BatchResultHeader Summary="{x:Bind ViewModel.Summary, Mode=OneWay}" />
+                            <controls:BatchResultHeader Interrupted="{x:Bind ViewModel.ActiveJob.IsInterrupted, Mode=OneWay}" Summary="{x:Bind ViewModel.Summary, Mode=OneWay}" />
+                            <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.Feedback, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasResultFeedback, Mode=OneWay}" TextWrapping="Wrap" FontSize="12.5" AutomationProperties.LiveSetting="Polite" />
                             <TextBlock controls:WorkspaceLocalization.Text="逐项结果显示在中央。创建文件夹时，可点击左侧目录查看其内部结果。" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                             <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="撤销本次" Command="{x:Bind ViewModel.UndoLastCommand}" IsEnabled="{x:Bind ViewModel.CanUndoLast, Mode=OneWay}" HorizontalAlignment="Stretch" />
+                            <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="定位首个输出文件" Visibility="{x:Bind ViewModel.HasOutputs, Mode=OneWay}" Command="{x:Bind ViewModel.RevealOutputCommand}" />
                             <controls:BatchOutputHandoffCard
                                 Visibility="{x:Bind ViewModel.HasOutputs, Mode=OneWay}"
                                 PrimaryGlyph="&#xE8AB;"
@@ -596,9 +688,10 @@
                                 ShowOutputsCommand="{x:Bind ViewModel.ShowOutputsCommand, Mode=OneWay}" />
                         </StackPanel>
                     </Border>
-                    <controls:BatchProgressCard
-                        Visibility="{x:Bind ViewModel.HasProgress, Mode=OneWay}"
-                        controls:WorkspaceLocalization.Text="正在执行批量命名…"
+                    <controls:BatchProgressCard x:Name="ExecutionProgressCard"
+                        x:Load="{x:Bind ViewModel.HasProgress, Mode=OneWay}"
+                        Title="{x:Bind ViewModel.PanelTitle, Mode=OneWay}"
+                        IsIndeterminate="{x:Bind ViewModel.ActiveJob.IsIndeterminate, Mode=OneWay}"
                         Progress="{x:Bind ViewModel.ActiveJob.Progress, Mode=OneWay}"
                         Status="{x:Bind ViewModel.ActiveJob.Status, Mode=OneWay}"
                         controls:WorkspaceLocalization.Name="批量处理进度" />

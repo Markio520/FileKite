@@ -1,4 +1,4 @@
-﻿using FileAssistant.App.Features.CreateOrRename;
+using FileAssistant.App.Features.CreateOrRename;
 using FileAssistant.App.Features.Outputs;
 using FileAssistant.App.Features.Tasks;
 using FileAssistant.App.Features.Workspace;
@@ -16,6 +16,43 @@ public sealed class NamingWorkflowTests
     private readonly FakeNaming service = new();
     private NamingViewModel Model() => new(service, input, new(new Interaction()), new()) { RenameBaseName = "文件", RenameAction = 0, CreateMethod = 0 };
     private void Add() => input.AddSearchFiles([new(@"C:\source\a.txt", false, 10, null), new(@"C:\source\b.txt", false, 20, null)]);
+    [Fact]
+    public void Composed_rename_and_handwritten_template_keep_separate_patterns()
+    {
+        var vm = Model();
+        vm.SelectUniformSubMode(5);
+        vm.RenamePattern = "{date}-{name}";
+        vm.SelectRenameTab(0);
+        vm.ChipAddParent = true;
+        Assert.Equal("{parent}_{name}_{n}", vm.RenamePattern);
+        vm.SelectRenameTab(2);
+        Assert.True(vm.IsUniformSubMode);
+        vm.SelectUniformSubMode(5);
+        Assert.Equal("{date}-{name}", vm.RenamePattern);
+        Assert.Empty(vm.RemoveAt);
+        Assert.Empty(vm.RemoveCount);
+        vm.Find = "old";
+        Assert.Contains("替换", vm.CleaningSummary);
+    }
+
+    [Fact]
+    public void Rename_warns_about_filtered_selection_and_clears_manual_edits_across_filters()
+    {
+        var vm = Model();
+        Add();
+        input.SetSelection([input.VisibleFiles[0]]);
+        input.SearchText = "b.txt";
+        Assert.True(vm.HasHiddenSelectionWarning);
+        vm.ClearSelectionCommand.Execute(null);
+        Assert.False(vm.HasHiddenSelectionWarning);
+        vm.SelectUniformSubMode(7);
+        vm.SetCustomName(@"C:\source\a.txt", "A1");
+        vm.SetCustomName(@"C:\source\b.txt", "B1");
+        vm.ClearCustomNamesCommand.Execute(null);
+        Assert.Equal(0, vm.CustomNameCount);
+        Assert.Equal("b", Assert.Single(input.VisibleFiles).NamePreview.CustomName);
+    }
+
     [Fact] public async Task Custom_edits_keep_full_path_identity_and_survive_filtering_and_selection()
     {
         var vm = Model(); Add(); service.UsePlanner = true; vm.RenameAction = 7;
@@ -396,6 +433,51 @@ public sealed class NamingWorkflowTests
         vm.SelectCreationParents([root]); vm.SelectCreationParents([second]);
         Assert.Equal("交付", Assert.Single(second.Children).Name); Assert.Same(plan, vm.Plan); Assert.True(vm.CanRun);
     }
+    [Fact]
+    public void Multi_target_outline_preserves_private_drafts_and_only_revises_its_own_additions()
+    {
+        var vm = BulkModel();
+        AddNames(vm, "A\nB");
+        var parents = vm.Directories.ToArray();
+        vm.SelectCreationParents([parents[0]]);
+        AddNames(vm, "privateA\nshared\\oldA");
+        vm.SelectCreationParents([parents[1]]);
+        AddNames(vm, "privateB\nshared\\oldB");
+        var original = parents.Select(p => p.Children.ToArray()).ToArray();
+        vm.SelectCreationParents(parents, browse: false);
+        Assert.Empty(vm.ExportCurrentOutline());
+        Assert.Equal("", vm.SyncOutlineDrafts([new(0, "shared"), new(1, "edit")]));
+        Assert.Equal("", vm.SyncOutlineDrafts([new(0, "shared"), new(1, "edited")]));
+        Assert.Equal("", vm.AppendNumberedToOutline("item", "2", false));
+        foreach (var parent in parents)
+        {
+            var nested = parent.Children.Single(x => x.Name == "shared");
+            Assert.Equal(["old" + parent.Name, "edited"], nested.Children.Select(x => x.Name));
+            Assert.Contains(parent.Children, x => x.Name == "item_002");
+            Assert.Single(parent.Children, x => x.Name.StartsWith("private", StringComparison.Ordinal));
+        }
+        vm.ClearCurrentOutlineDrafts();
+        for (var i = 0; i < parents.Length; i++)
+        {
+            Assert.Equal(original[i], parents[i].Children.ToArray());
+            Assert.Equal("old" + parents[i].Name, Assert.Single(parents[i].Children[1].Children).Name);
+        }
+    }
+
+    [Fact]
+    public void Quick_creation_numbering_has_independent_fields_and_a_matching_live_example()
+    {
+        var vm = BulkModel();
+        vm.Start = "35"; vm.Step = "8"; vm.Digits = "4"; vm.NumberPosition = 1; vm.SeparatorValue = 0;
+        vm.CreateBaseName = "item";
+        vm.CreateStart = "3"; vm.CreateStep = "2"; vm.CreateDigits = "2";
+        vm.CreateNumberPosition = 0; vm.CreateSeparatorValue = 1; vm.Count = "2";
+        Assert.Equal("03-item  ·  05-item", vm.CreateNumberExample);
+        Assert.Equal("", vm.AppendNumberedToOutline(vm.CreateBaseName, vm.Count, false));
+        Assert.Equal(["03-item", "05-item"], vm.ExportCurrentOutline().Select(x => x.Name));
+        Assert.Equal(("35", "8", "4", 1, 0), (vm.Start, vm.Step, vm.Digits, vm.NumberPosition, vm.SeparatorValue));
+    }
+
     [Fact] public async Task Common_children_merge_into_multiple_parents_and_keep_each_original_structure()
     {
         var vm = BulkModel(); AddNames(vm, "甲\n乙\n丙"); var parents = vm.Directories.ToArray();

@@ -96,6 +96,7 @@ public sealed record CopyItemResult(CopyPlanItem Item, CopyOutcome Outcome, stri
 
 public sealed record CopyReport(CopyPlan Plan, IReadOnlyList<CopyItemResult> Items, bool Cancelled, string? StopReason = null)
 {
+    public Guid? MoveRecoveryId { get; init; }
     public IReadOnlyList<PathChange> Changes { get; init; } = [];
     public IReadOnlyList<ProducedFile> Outputs => Items.Where(x => x.Output is not null).Select(x => x.Output!).ToArray();
     public string Summary => $"成功 {Items.Count(x => x.Outcome == CopyOutcome.Success)} · 跳过 {Items.Count(x => x.Outcome == CopyOutcome.Skipped)} · 未完成 {Items.Count(x => x.Retryable)}" +
@@ -114,6 +115,12 @@ public sealed record CopyRecovery(Guid Id, string Target, string Backup, string 
     public string Description => IsMoveUndo
         ? $"{Created.LocalDateTime:g} · {State}（共 {MovedItems?.Count ?? 0} 项文件移动）\n目标目录：{Target}{(Message is null ? "" : "\n" + Message)}"
         : $"{Created.LocalDateTime:g} · {State}\n{Target}\n备份：{Backup}{(Message is null ? "" : "\n" + Message)}";
+}
+
+// Copy checks the gate only outside atomic commit and recovery operations.
+public interface ICopyProgress : IProgress<ProcessingProgress>
+{
+    void WaitIfPaused(CancellationToken token);
 }
 
 public interface ICopyService

@@ -7,6 +7,99 @@ public sealed partial class WorkspaceLocalization
 {
     private static readonly Dictionary<string, string> English = new(StringComparer.Ordinal)
     {
+        ["新建子文件夹…"] = "New subfolder…",
+        ["解散分组，内容移到上一级…"] = "Ungroup and move contents up…",
+        ["从列表移除…"] = "Remove from list…",
+        ["软件文件夹"] = "Group",
+        ["收起"] = "Collapse",
+        ["添加到其他文件夹"] = "Add to another folder",
+        ["移动到文件夹"] = "Move to folder",
+        ["已创建并选中新建文件夹。"] = "Folder created and selected.",
+        ["加入文件夹"] = "Add folder",
+        ["导入文件夹"] = "Import folder",
+        ["从暂存区导入清理清单"] = "Import from staging into Cleanup",
+        ["暂存区当前目录路径"] = "Current staging path",
+        ["按文件类型筛选"] = "Filter by file type",
+        ["暂存区分组目录树"] = "Staging group tree",
+        ["暂存区文件夹和文件列表"] = "Staged files and folders",
+        ["目标文件夹目录树"] = "Destination folder tree",
+        ["暂存区当前为示例文件，请先前往「文件暂存区」添加真实文件"] = "Staging contains examples. Add real files to Staging first.",
+        ["当前目录暂无可导入的文件"] = "No files to import from this folder.",
+        ["没有匹配的暂存区文件"] = "No staged files match.",
+        ["名称应为 1–120 个字符，不能包含斜杠、换行或仅为点。"] = "Use 1–120 characters without slashes or line breaks. A name cannot consist only of dots.",
+        ["同级已有这个名称，请换一个名称。"] = "This folder already contains that name. Choose another.",
+        ["软件文件夹层级过深。"] = "The group hierarchy is too deep.",
+        ["目标软件文件夹已不存在。"] = "The destination group no longer exists.",
+        ["软件文件夹已不存在。"] = "The group no longer exists.",
+        ["软件文件夹名称无效。"] = "Invalid group name.",
+        ["加入失败，请检查文件和目标文件夹后重试。"] = "Could not add files. Check the files and destination folder and try again.",
+        ["不能把软件文件夹移到自身或其子文件夹中。"] = "A group cannot be moved into itself or its descendants.",
+        ["移动后的软件文件夹层级过深。"] = "Moving would exceed the group depth limit.",
+        ["导入后的软件文件夹层级过深。"] = "Importing would exceed the group depth limit.",
+        ["覆盖保存"] = "Overwrite",
+        ["已有同名条件。可点击“覆盖保存”更新，或更换名称另存。"] = "A saved search already has this name. Choose Overwrite to update it or enter a different name.",
+        ["请输入 1–60 个字符的条件名称。"] = "Enter a search name of 1–60 characters.",
+        ["请先填写搜索文件夹路径。"] = "Enter the search folder path first.",
+        ["已保留在本次运行中，请重试保存。"] = "Kept for this session. Retry saving.",
+        ["已从本次列表移除，请重试保存。"] = "Removed for this session. Retry saving.",
+        ["无法读取已保存的搜索设置，本次使用默认设置。修改后可重新保存。"] = "Saved settings could not be read. Defaults are active. Edit and save again.",
+        ["无法保存搜索设置；本次操作仍可继续，请重试保存。"] = "Could not save search settings. You can continue and retry saving.",
+        ["未索引"] = "Not indexed",
+        ["失效"] = "Missing",
+        ["正在读取当前文件夹"] = "Reading the current folder",
+        ["按占用排序的目录树"] = "Folders sorted by disk usage",
+        ["空间分析文件列表"] = "Disk usage files",
+        ["文件类型占用统计"] = "Disk usage by file type",
+        ["查重模式"] = "Duplicate scan mode",
+        ["最低相似度"] = "Minimum similarity",
+        ["目录或磁盘路径"] = "Folder or drive path",
+        ["查重范围"] = "Duplicate scan scope",
+        ["查看或编辑查重范围"] = "View or edit duplicate scan scope",
+        ["选目录"] = "Choose folder",
+        ["content:合同"] = "content:contract",
+        ["产品 主图"] = "product cover",
+        ["!备份"] = "!backup",
+        ["运行中"] = "Running",
+        ["已暂停"] = "Paused",
+        ["暂停"] = "Pause",
+        ["继续"] = "Resume",
+        ["失败"] = "Failed",
+        ["已完成"] = "Completed",
+        ["已取消"] = "Cancelled",
+        ["待改名"] = "Ready to rename",
+        ["待创建"] = "Ready to create",
+        ["跳过"] = "Skip",
+        ["需调整"] = "Needs attention",
+        ["已跳过"] = "Skipped",
+        ["未完成"] = "Incomplete",
+        ["批量复制"] = "Copy",
+        ["批量移动"] = "Move",
+        ["已有"] = "Existing",
+        ["新增"] = "New",
+        ["正在移动"] = "Moving",
+        ["正在复制"] = "Copying",
+        ["正在校验"] = "Verifying",
+        ["正在跨盘写入"] = "Writing across drives",
+        ["仅显示前 100 条明细"] = "Only the first 100 details are shown",
+        ["返回对应功能"] = "Go to module",
+        ["在安全的读写边界暂停或继续"] = "Pause or resume at a safe transfer boundary",
+        ["仅重试失败项"] = "Retry failed items only",
+        ["定位首个输出文件"] = "Locate first output",
+        ["查看异常与冲突"] = "Review issues and conflicts",
+        ["核对名称变化"] = "Review name changes",
+        ["筛选名称预览"] = "Filter name previews",
+        ["仅看冲突"] = "Conflicts only",
+        ["仅看异常"] = "Issues only",
+        ["仅看变化"] = "Changes only",
+        ["筛选仅影响查看，不改变执行范围。"] = "Filters affect the view only. The execution scope stays the same.",
+        ["此筛选下没有项目"] = "No matching items",
+        ["跳过剩余同名项"] = "Skip remaining conflicts",
+        ["已跳过剩余同名项，仍可重新检查。"] = "Skipped remaining conflicts. You can check the plan again.",
+        ["名称未变化"] = "Unchanged",
+        ["未匹配 / 名称未变化"] = "No match / unchanged",
+        ["目标名称已存在。"] = "That name already exists.",
+        ["目标名称已存在或本批次重名。"] = "This name exists or occurs twice in this batch.",
+        ["目标名称已存在或清单重名。"] = "This name exists or occurs twice in the list.",
         [" 项"] = " items",
         [" 项 · 仅处理已加载的选中结果"] = " items · only selected, loaded results will be processed",
         ["· 全选仅限已加载项（Ctrl+A）"] = "· Select all applies to loaded items (Ctrl+A)",
@@ -119,6 +212,10 @@ public sealed partial class WorkspaceLocalization
         ["取消搜索"] = "Cancel search",
         ["取消选择"] = "Clear selection",
         ["任务队列"] = "Task queue",
+        ["部分完成"] = "Partially completed",
+        ["删除位置和字符数都须至少为 1。第一个字符的位置为 1。"] = "Enter a position and character count of at least 1. The first character is at position 1.",
+        ["复制全部"] = "Copy all",
+        ["仅显示前 100 条明细"] = "Showing the first 100 entries",
         ["日期区间（含结束日期全天）"] = "Date range (including the entire end date)",
         ["软件文件夹导航"] = "Group navigation",
         ["筛选"] = "Filters",
@@ -305,6 +402,7 @@ public sealed partial class WorkspaceLocalization
         ["未勾选示例"] = "No samples selected",
         ["任务空闲"] = "No active tasks",
         ["任务已完成"] = "Task completed",
+        ["任务需核对"] = "Review tasks",
         ["全部已完成"] = "All tasks completed",
         ["打开目录"] = "Open folder",
         ["调整窗口大小"] = "Resize window",
@@ -870,7 +968,7 @@ public sealed partial class WorkspaceLocalization
         ["选择或拖入目录，开始文件查重"] = "Select or drop folders to find duplicates",
         ["排序"] = "Sort",
         ["拖入文件夹或磁盘，开始文件查重"] = "Drop folders or drives to find duplicates",
-        ["复用本机共享索引，纯本地校验文件内容与相似图片，不上传也不改动原件"] = "Uses the local shared index to verify file contents offline without modifying originals.",
+        ["复用本机共享索引，纯本地校验文件内容，不上传也不改动原件"] = "Uses the local shared index to verify file contents offline without modifying originals.",
         ["开始查重"] = "Start scan",
         ["+ 选择文件夹"] = "+ Choose folder",
         ["快速选择常用位置"] = "Quick pick a folder",
@@ -897,10 +995,12 @@ public sealed partial class WorkspaceLocalization
         ["取消保留原件"] = "Unmark original",
         ["副本"] = "Copy",
         ["设为保留原件"] = "Mark as original",
+        ["副本 · 设为原件"] = "Copy · Keep",
         ["待选择扫描范围"] = "Select a scan scope",
         ["全屏并排对比"] = "Side-by-side compare",
         ["收起 (Esc)"] = "Close (Esc)",
-        ["结束分析并释放内存"] = "End analysis & free memory",
+        ["安全释放内存"] = "Free memory safely",
+        ["安全释放内存，右键查看更多操作"] = "Free memory safely. Right-click for more options.",
         ["压缩与安装包"] = "Archives & installers",
         ["常用"] = "Pinned",
 
@@ -1048,6 +1148,15 @@ public sealed partial class WorkspaceLocalization
     // Only format known machine-generated counts from the workspace. Free-form labels always pass through.
     private static readonly (Regex Rule, string English)[] StatusFormats =
     [
+        Format(@"^已选 ([\d,\.]+) 项 · ([\d,\.]+) 个文件$", "$1 selected · $2 files"),
+        Format(@"^加入 ([\d,\.]+) 项$", "Add $1"),
+        Format(@"^([A-Za-z0-9.+_-]+) 文件$", "$1 file"),
+        Format(@"^([A-Za-z0-9.+_-]+) 文件 · 失效$", "$1 file · Missing"),
+        Format(@"^仅重试 ([\d,\.]+) 项$", "Retrying $1 items"),
+        Format(@"^已处理 ([\d,\.]+)/([\d,\.]+) 项$", "Processed $1/$2"),
+        Format(@"^成功 (\d+) 项 · 未完成 (\d+) 项$", "$1 completed · $2 incomplete"),
+        Format(@"^成功 (\d+) 项 · 跳过 (\d+) 项 · 未完成 (\d+) 项$", "$1 completed · $2 skipped · $3 incomplete"),
+        Format(@"^成功 (\d+) · 跳过 (\d+) · 未完成 (\d+)$", "$1 completed · $2 skipped · $3 incomplete"),
         Format(@"^筛选 · ([\d,\.]+)$", "Filters · $1"),
         Format(@"^([\d,\.]+) 项$", "$1 items"),
         Format(@"^导入 ([\d,\.]+) 项$", "Import $1"),
@@ -1088,6 +1197,15 @@ public sealed partial class WorkspaceLocalization
         Format(@"^处理中 ([\d,\.]+) 项$", "$1 in progress"),
         Format(@"^处理中 · ([\d,\.]+) 项$", "$1 in progress"),
         Format(@"^任务队列 \(([\d,\.]+)\)$", "Task queue ($1)"),
+        Format(@"^空间分析 (\d+)$", "Space analysis $1"),
+        Format(@"^空间回收 (\d+)$", "Recycle from space analysis $1"),
+        Format(@"^文件查重 (\d+)$", "Find duplicates $1"),
+        Format(@"^查重回收 (\d+)$", "Recycle duplicates $1"),
+        Format(@"^已扫描 ([\d,\.]+) 个文件，([\d,\.]+) 个文件夹$", "Scanned $1 files and $2 folders"),
+        Format(@"^已回收 ([\d,\.]+) / ([\d,\.]+) 项$", "Recycled $1 of $2 items"),
+        Format(@"^操作已取消。$", "Operation cancelled."),
+        Format(@"^处理已停止。请重新扫描以查看当前目录。$", "Stopped. Scan again to refresh this folder."),
+        Format(@"^回收后刷新失败，请重新扫描。(.*)$", "Could not refresh after recycling. Scan again. $1"),
         Format(@"^([\d,\.]+) 项正在处理 · 共 ([\d,\.]+) 项任务$", "$1 running · $2 tasks"),
         Format(@"^暂无运行中任务 · 共 ([\d,\.]+) 条记录$", "No active tasks · $1 in history"),
         Format(@"^匹配 ([\d,\.—]+) 项 · 已加载 ([\d,\.]+) 项 · 已选 ([\d,\.]+) 项$", "$1 matches · $2 loaded · $3 selected"),
@@ -1107,6 +1225,42 @@ public sealed partial class WorkspaceLocalization
         if (string.IsNullOrEmpty(sourceText)) return sourceText;
         var language = InterfaceText.ResolvedLanguage(App.Preferences?.Current.Language ?? Core.Settings.InterfaceLanguage.System);
         if (language == Core.Settings.InterfaceLanguage.SimplifiedChinese) return sourceText;
+        if (sourceText.Length >= 5 && sourceText[3] == '“')
+        {
+            var action = sourceText[..3];
+            if (action is "已保存" or "已套用" or "已移除")
+            {
+                var suffix = action == "已移除" ? "”，当前搜索不变。" : "”。";
+                if (sourceText.Length >= 4 + suffix.Length && sourceText.EndsWith(suffix, StringComparison.Ordinal))
+                {
+                    var verb = action switch { "已保存" => "Saved ", "已套用" => "Applied ", _ => "Removed " };
+                    return InterfaceText.Get(action + "“", verb + "“") + sourceText[4..^suffix.Length] +
+                        InterfaceText.Get(suffix, action == "已移除" ? "”. The current search is unchanged." : "”.");
+                }
+            }
+        }
+        if (TranslateSearchOutputs(sourceText) is { } localized) return localized;
+        if (TryTranslateBatch(sourceText, out var batchText)) return batchText;
+        if (sourceText.StartsWith("成功 ", StringComparison.Ordinal) && sourceText.EndsWith(" · 已取消", StringComparison.Ordinal))
+            return Translate(sourceText[..^6]) + " · " + Translate("已取消");
+        var newline = sourceText.IndexOf('\n');
+        if (newline > 0 && newline + 1 < sourceText.Length && char.IsAsciiDigit(sourceText[newline + 1]) &&
+            sourceText.AsSpan(newline + 1).Contains('/'))
+        {
+            var metrics = sourceText[(newline + 1)..];
+            return Translate(sourceText[..newline]) + "\n" + InterfaceText.Get(metrics,
+                metrics.Replace(" 项/s", " items/s").Replace("预计剩余 ", "ETA "), language);
+        }
+        // Preserve file names and paths verbatim, including Chinese characters.
+        if (sourceText.StartsWith("正在", StringComparison.Ordinal))
+        {
+            var separator = sourceText.IndexOfAny(['：', ' ']);
+            if (separator > 0 && English.TryGetValue(sourceText[..separator], out var verb))
+                return InterfaceText.Get(sourceText[..separator], verb, language) + " " + sourceText[(separator + 1)..];
+        }
+        var space = sourceText.LastIndexOf(' ');
+        if (space > 0 && int.TryParse(sourceText.AsSpan(space + 1), out _) && English.TryGetValue(sourceText[..space], out var name))
+            return InterfaceText.Get(sourceText[..space], name, language) + sourceText[space..];
         if (English.TryGetValue(sourceText, out var text))
             return language == Core.Settings.InterfaceLanguage.English ? text : InterfaceText.Get(sourceText, text, language);
         foreach (var (rule, english) in StatusFormats)

@@ -31,15 +31,18 @@ public partial class ProcessingJobsViewModel : ObservableObject
     public int FinishedCount => Items.Count - RunningCount;
     public bool HasRunningJobs => RunningCount > 0;
     public bool HasFinishedJobs => FinishedCount > 0;
+    public bool HasInterruptedInRun { get; private set; }
     public bool IsIdle => RunningCount == 0;
     public bool HasIdleHistory => IsIdle && Items.Count > 0;
-    public double OverallProgress => RunningCount == 0 ? 0 : Items.Where(job => job.IsRunning).Average(job => job.Progress);
+    public bool HasIndeterminateJobs => Items.Any(job => job.IsRunning && job.IsIndeterminate);
+    public double OverallProgress => Items.Where(job => job.IsRunning && !job.IsIndeterminate)
+        .Select(job => job.Progress).DefaultIfEmpty().Average();
     public double RingProgress => RunningCount == 0 ? 0 : Math.Clamp(OverallProgress, 8, 100);
     public string Summary => RunningCount > 0
         ? $"{RunningCount} 项正在处理 · 共 {Items.Count} 项任务"
         : Items.Count > 0 ? $"暂无运行中任务 · 共 {Items.Count} 条记录" : "任务空闲";
     public string CompactLabel => RunningCount > 0 ? $"处理中 · {RunningCount} 项" : "任务队列";
-    public string CompactPercent => RunningCount > 0 ? $"{Math.Round(OverallProgress):0}%" : string.Empty;
+    public string CompactPercent => HasRunningJobs && !HasIndeterminateJobs ? $"{Math.Round(OverallProgress):0}%" : string.Empty;
 
     [RelayCommand(CanExecute = nameof(HasFinishedJobs))]
     public void ClearFinished()
@@ -53,10 +56,12 @@ public partial class ProcessingJobsViewModel : ObservableObject
         NotifyProgress();
     }
 
-    public ProcessingJob Start(Action cancel, string name = "格式转换", bool batch = true)
+    public ProcessingJob Start(Action cancel, string name = "格式转换", bool batch = true, string page = "convert")
     {
-        var job = new ProcessingJob(++sequence, $"{name} {sequence}", cancel);
-        job.PropertyChanged += (_, _) => NotifyProgress();
+        if (IsIdle) HasInterruptedInRun = false;
+        var job = new ProcessingJob(++sequence, $"{name} {sequence}", cancel) { Page = page };
+        job.Changed += NotifyPercent;
+        job.Finished += TrimHistory;
         if (batch)
         {
             unfinishedBatches++;
@@ -66,6 +71,14 @@ public partial class ProcessingJobsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasItems)); OnPropertyChanged(nameof(IsEmpty)); NotifyProgress();
         return job;
     }
+    private void TrimHistory(ProcessingJob job, IEnumerable<string> folders)
+    {
+        job.Finished -= TrimHistory;
+        HasInterruptedInRun |= job.IsInterrupted;
+        foreach (var old in Items.Where(x => !x.IsRunning).Skip(50).ToArray()) Items.Remove(old);
+        NotifyProgress();
+    }
+
     private void FinishBatch(ProcessingJob job, IEnumerable<string> folders)
     {
         job.Finished -= FinishBatch;
@@ -84,8 +97,15 @@ public partial class ProcessingJobsViewModel : ObservableObject
         OnPropertyChanged(nameof(RunningCount)); OnPropertyChanged(nameof(FinishedCount));
         OnPropertyChanged(nameof(HasRunningJobs)); OnPropertyChanged(nameof(HasFinishedJobs));
         OnPropertyChanged(nameof(IsIdle)); OnPropertyChanged(nameof(HasIdleHistory));
-        OnPropertyChanged(nameof(OverallProgress)); OnPropertyChanged(nameof(RingProgress));
-        OnPropertyChanged(nameof(CompactLabel)); OnPropertyChanged(nameof(CompactPercent));
+        OnPropertyChanged(nameof(CompactLabel));
         ClearFinishedCommand.NotifyCanExecuteChanged();
+        NotifyPercent();
+    }
+    private void NotifyPercent()
+    {
+        OnPropertyChanged(nameof(HasIndeterminateJobs));
+        OnPropertyChanged(nameof(OverallProgress));
+        OnPropertyChanged(nameof(RingProgress));
+        OnPropertyChanged(nameof(CompactPercent));
     }
 }

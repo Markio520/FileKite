@@ -126,6 +126,12 @@
             </StackPanel>
 
             <StackPanel x:Name="HeaderTools" Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="TriggerChip" Style="{StaticResource WheelButton}" CornerRadius="14" MaxWidth="170" Click="Trigger_Click" AutomationProperties.AutomationId="Settings.Wheel.TriggerChip">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon x:Name="TriggerWarning" Glyph="&#xE7BA;" FontSize="13" Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
+                        <TextBlock x:Name="TriggerText" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
                 <TextBlock x:Name="EnableLabel" FontSize="12" VerticalAlignment="Center"/>
                 <ToggleSwitch x:Name="Master" MinWidth="0" OnContent="" OffContent="" Toggled="Enabled_Toggled" VerticalAlignment="Center"/>
                 <Button x:Name="CloseButton" Style="{StaticResource WheelButton}" Click="Close_Click"

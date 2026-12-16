@@ -15,6 +15,13 @@ internal sealed record WorkbenchProfile(string ProfileDirectory, string DefaultP
 
     private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
+    internal int ContentLimit()
+    {
+        var value = ReadProperty(ReadSettings("settings-v6.json"), "ContentLimitMB");
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var limit) && limit is 0 or 20 or 50 or 200
+            ? limit : new AppSettings().ContentLimitMB;
+    }
+
     internal WorkbenchAppearance ReadAppearance()
     {
         var defaults = new AppSettings();

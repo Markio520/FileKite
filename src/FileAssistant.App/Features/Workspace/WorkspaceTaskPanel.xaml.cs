@@ -55,7 +55,10 @@ public sealed partial class WorkspaceTaskPanel : UserControl
             Jobs.Items.CollectionChanged -= ItemsCollectionChanged;
         };
     }
-    private void JobsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => UpdateItems();
+    private void JobsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Jobs.RunningCount) && filter != "all") UpdateItems();
+    }
     private void ItemsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateItems();
     private void Filter_Click(object sender, RoutedEventArgs e)
     {
@@ -71,6 +74,23 @@ public sealed partial class WorkspaceTaskPanel : UserControl
         if (!shown.SequenceEqual(items)) { shown = items; QueueList.ItemsSource = items; }
         EmptyFilter.Visibility = Jobs.HasItems && items.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
+    private void Return_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string page }) return;
+        Close_Click(sender, e);
+        (App.Window as MainWindow)?.WorkspacePage?.NavigateTo(page);
+    }
+    private void CopyDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: IEnumerable<string> details } button) return;
+        try
+        {
+            ShellInteraction.CopyText(string.Join(Environment.NewLine, details.Select(Controls.WorkspaceLocalization.Translate)));
+            Controls.WorkspaceMotion.FlashCopied(button);
+        }
+        catch (Exception error) { App.ReportFailure(error); }
+    }
+
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string dir } && !string.IsNullOrWhiteSpace(dir))

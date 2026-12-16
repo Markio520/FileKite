@@ -24,7 +24,8 @@ public partial class OutputsViewModel(IFileInteraction interaction) : Observable
     public bool HasSelection => Selected is not null;
     public bool HasFiles => entries.Count > 0;
     public int TotalCount => entries.Count;
-    public bool IsEmpty => VisibleFiles.Count == 0;
+    public bool IsEmpty => !HasFiles;
+    public bool HasNoMatches => HasFiles && VisibleFiles.Count == 0;
     public string Summary => $"显示 {VisibleFiles.Count} / {entries.Count} 项输出";
     public string SelectionSummary => selection.Count == 0 ? "选择输出文件以查看位置，或将结果继续流转到下一道工序" : $"已选 {selection.Count} 项 · 可直接打开或流转至改名/转换/复制";
     public string IslandSummary => $"已选 {selection.Count:N0} 项产物";
@@ -80,7 +81,7 @@ public partial class OutputsViewModel(IFileInteraction interaction) : Observable
         selection = items; Selected = items.LastOrDefault();
         OnPropertyChanged(nameof(SelectionSummary));
         OnPropertyChanged(nameof(IslandSummary));
-        Inspector.SelectedFile = Selected is null ? null : WorkspaceFile.FromSource(Selected.File);
+        Inspector.SetSelection(items.Select(item => WorkspaceFile.FromSource(item.File)).ToArray());
     }
     partial void OnSearchTextChanged(string value) => Refresh();
     partial void OnTaskIdChanged(int value) => Refresh();
@@ -88,17 +89,21 @@ public partial class OutputsViewModel(IFileInteraction interaction) : Observable
     {
         SetSelection([]);
         visibleFiles.ReplaceAll(entries.Where(entry => (TaskId == 0 || entry.TaskId == TaskId) &&
-            (SearchText.Length == 0 || entry.FullPath.Contains(SearchText, StringComparison.OrdinalIgnoreCase))));
+            (SearchText.Length == 0 || entry.FullPath.Contains(SearchText, StringComparison.OrdinalIgnoreCase)
+                || entry.TaskName.Contains(SearchText, StringComparison.OrdinalIgnoreCase))));
         OnPropertyChanged(nameof(HasFiles)); OnPropertyChanged(nameof(TotalCount)); OnPropertyChanged(nameof(Summary));
-        OnPropertyChanged(nameof(IsEmpty)); OnPropertyChanged(nameof(VisibleOutputFiles));
+        OnPropertyChanged(nameof(IsEmpty)); OnPropertyChanged(nameof(HasNoMatches)); OnPropertyChanged(nameof(VisibleOutputFiles));
     }
     [RelayCommand] private void Open() => Interact(() => { if (Selected is not null) interaction.Open(Selected.File); });
+    internal void RevealOutput(ProducedFile output) =>
+        Interact(() => interaction.Reveal(new SearchFile(output.FullPath, output.IsDirectory, output.Size, output.Modified)));
     [RelayCommand] private void Reveal() => Interact(() => { if (Selected is not null) interaction.Reveal(Selected.File); });
     [RelayCommand] private void CopyPath() => Interact(() => { if (selection.Count > 0) interaction.CopyText(string.Join(Environment.NewLine, selection.Select(item => item.FullPath))); });
     private void Interact(Action action) { try { action(); } catch (FileInteractionException error) { Feedback = error.Message; } }
     [RelayCommand] private void ClearRecords()
     {
         entries.Clear();
+        SearchText = "";
         TaskId = 0;
         while (Tasks.Count > 1) Tasks.RemoveAt(Tasks.Count - 1);
         Refresh();

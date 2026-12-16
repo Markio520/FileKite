@@ -36,6 +36,7 @@ internal static class WindowsCopyFile
                 if (Marshal.ReadInt32(message) == 2)
                     progress(Marshal.ReadInt64(message, 8 + 8 + 2 * IntPtr.Size + 5 * sizeof(long)));
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return 1; }
             catch (Exception error) { callbackError = error; return 1; }
             return 0;
         };

@@ -151,9 +151,11 @@ internal sealed partial class WindowShell
         PublishShell();
     }
 
-    private void LoadHostAppearance()
+    private WorkbenchAppearance? hostAppearance;
+
+    private void LoadHostAppearance(WorkbenchAppearance? updated = null)
     {
-        var appearance = WorkbenchProfile.Resolve(profile).ReadAppearance();
+        var appearance = hostAppearance = updated ?? WorkbenchProfile.Resolve(profile).ReadAppearance();
         appIcon = AppIconCatalog.Normalize(appearance.AppIcon);
         bool isDark = appearance.Mode switch
         {
@@ -207,9 +209,19 @@ internal sealed partial class WindowShell
     private void OnSettingsFileChanged()
     {
         if (closing) return;
-        manualThemeOverride = false;
+        var next = WorkbenchProfile.Resolve(profile).ReadAppearance();
+        if (next == hostAppearance) return;
         var prevIcon = appIcon;
-        LoadHostAppearance();
+        if (hostAppearance?.Mode == next.Mode && hostAppearance.Palette == next.Palette)
+        {
+            hostAppearance = next;
+            appIcon = AppIconCatalog.Normalize(next.AppIcon);
+        }
+        else
+        {
+            manualThemeOverride = false;
+            LoadHostAppearance(next);
+        }
         if (!string.Equals(prevIcon, appIcon, StringComparison.OrdinalIgnoreCase)) ApplyWindowIcons();
         ApplyWindowVisuals();
         if (connected) PublishShell();
@@ -270,6 +282,8 @@ internal sealed partial class WindowShell
                     try { action(); } catch (Exception e) { Fail(e); }
                 return 0;
             case 5: // WM_SIZE
+                if (!closing) SetMinimized(w == 1);
+                if (w == 1) return 0;
                 Resize();
                 if (connected) PublishShell();
                 return 0;
@@ -307,6 +321,18 @@ internal sealed partial class WindowShell
                 {
                     var rect = new Native.Rect { Right = width, Bottom = height };
                     Fill(dc, rect, ActivePalette.ShellBgr);
+                    if (restoringRenderer)
+                    {
+                        Native.SetBkMode(dc, 1);
+                        Native.SetTextColor(dc, dark ? 0x00E2E2E2u : 0x00404040u);
+                        var oldFont = Native.SelectObject(dc, Native.GetStockObject(17));
+                        try
+                        {
+                            Native.DrawTextW(dc, L("正在恢复视图…", "正在還原檢視…", "Restoring view…"),
+                                -1, ref rect, 0x01 | 0x04 | 0x20);
+                        }
+                        finally { if (oldFont != 0) Native.SelectObject(dc, oldFont); }
+                    }
                 }
                 finally { Native.EndPaint(handle, ref paint); }
                 return 0;
@@ -314,7 +340,7 @@ internal sealed partial class WindowShell
                 SaveBounds(handle);
                 closing = true;
                 if (initialized) Native.DestroyWindow(handle);
-                else { ready.TrySetCanceled(); Native.ShowWindow(handle, 0); }
+                else { ready.TrySetCanceled(); pageReady.TrySetCanceled(); Native.ShowWindow(handle, 0); }
                 return 0;
             case 2: // WM_DESTROY
                 Native.PostQuitMessage(0);

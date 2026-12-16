@@ -43,6 +43,20 @@ public sealed partial class NamingService(string recoveryDirectory) : INamingSer
         }).ToArray() };
     }, token);
 
+    // The launcher edits a complete leaf name, including its extension. Keep
+    // conflict resolution, identity checks and the undo journal shared with batch rename.
+    public Task<NamingPlan> PlanInlineRenameAsync(string path, string name, CancellationToken token) => Task.Run(() =>
+    {
+        NamingRulesEngine.ValidateName(name);
+        var request = new NamingRequest(NamingMode.Rename, [path], new());
+        var source = Scan(request, token).Single();
+        if (source.Error != null) throw new IOException(source.Error);
+        var parent = Path.GetDirectoryName(source.Path) ?? throw new IOException("不能修改磁盘或共享根目录名称。");
+        var target = Path.Combine(parent, name);
+        if (target == source.Path) throw new ArgumentException("名称未变化。");
+        return NamingPlanner.ResolveRename(request, [new(Guid.NewGuid(), source, target, source.IsDirectory)], CopyFileSystem.Exists);
+    }, token);
+
     private static IReadOnlyList<NamingSource> Scan(NamingRequest request, CancellationToken token)
     {
         var result = new List<NamingSource>(); var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

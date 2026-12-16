@@ -48,6 +48,8 @@ public sealed partial class SpaceAnalysisView
             };
             menu.Items.Add(item);
         }
+        if (model.View == SpaceView.Growth)
+            Add(T("进入该目录查看", "Show folder contents"), "\uE8B7", () => model.Browse(id), entry.IsDirectory && !entry.IsSkipped);
         Add(entry.IsDirectory ? T("打开文件夹", "Open folder") : T("打开文件", "Open file"), "\uE8E5", () => model.Open(id),
             selected.Length == 1 && !entry.IsSkipped && !entry.IsCloud);
         Add(T("在资源管理器中定位", "Reveal in Explorer"), "\uED25", () => model.Reveal(id), selected.Length == 1);
@@ -198,19 +200,31 @@ public sealed partial class SpaceAnalysisView
             Style = (Style)Application.Current.Resources["WorkspaceToolbarButtonStyle"],
             IsEnabled = false
         };
+        var clear = new Button { Content = T("清空清单", "Clear list"), Style = (Style)Application.Current.Resources["WorkspaceToolbarButtonStyle"] };
+        var countBadge = new TextBlock();
+        var sizeBadge = new TextBlock();
+        Border Badge(TextBlock label) => new()
+        {
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 3, 8, 3),
+            Background = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "WorkspaceAccentSoftBrush"), Child = label
+        };
         var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Badge(countBadge), Badge(sizeBadge) } });
         body.Children.Add(summary);
         body.Children.Add(listCard);
-        body.Children.Add(remove);
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { remove, clear } });
 
         Button? primaryButton = null;
         void Refresh()
         {
             var items = model.Pending;
             var bytes = items.Sum(id => snapshot.Entries[id].CountedBytes);
-            summary.Text = T(
-                $"将处理 {items.Count:N0} 项 · 预计释放 {SpaceLabels.Size(bytes)}",
-                $"{items.Count:N0} item{(items.Count == 1 ? "" : "s")} pending · Est. free {SpaceLabels.Size(bytes)}");
+            countBadge.Text = T($"待处理 {items.Count:N0} 项", $"{items.Count:N0} pending");
+            sizeBadge.Text = T($"预计释放 {SpaceLabels.Size(bytes)}", $"Est. free {SpaceLabels.Size(bytes)}");
+            clear.IsEnabled = items.Count > 0;
+            remove.IsEnabled = false;
+            summary.Text = items.Count == 0 ? T("清单已清空，磁盘文件保留。", "List cleared. Files remain on disk.") :
+                T("移出和清空仅修改清单，原文件保留。", "Remove and Clear only change this list. Files stay on disk.");
             list.ItemsSource = items.Select(id => new SpaceReviewRow(id, snapshot.PathOf(id),
                 Controls.WorkspaceLocalization.Translate(SpaceKinds.Label(SpaceKinds.Of(snapshot.Entries[id])))
                 + T(" · 移入回收站", " · Move to Recycle Bin")
@@ -225,10 +239,13 @@ public sealed partial class SpaceAnalysisView
             model.RemoveFromPending(list.SelectedItems.OfType<SpaceReviewRow>().Select(row => row.Id).ToArray());
             Refresh();
         };
+        clear.Click += (_, _) =>
+        {
+            model.RemoveFromPending(model.Pending);
+            Refresh();
+        };
         Refresh();
 
-        var initialCount = model.Pending.Count;
-        var initialBytes = model.Pending.Sum(id => snapshot.Entries[id].CountedBytes);
         showingDialog = true;
         bool confirmed;
         try
@@ -241,11 +258,6 @@ public sealed partial class SpaceAnalysisView
                 primaryText: T("移入回收站", "Move to Recycle Bin"),
                 glyph: "\uE74D",
                 danger: false,
-                badges:
-                [
-                    new Controls.BentoDialogBadge(T($"待处理 {initialCount:N0} 项", $"{initialCount:N0} pending")),
-                    new Controls.BentoDialogBadge(T($"预计释放 {SpaceLabels.Size(initialBytes)}", $"Est. free {SpaceLabels.Size(initialBytes)}"), Controls.BentoBadgeTone.Success)
-                ],
                 footnote: T("移入回收站后可通过 Windows 还原。系统可用空间通常要等清空回收站后才会增加。",
                     "Items moved to the Recycle Bin can be restored in Windows. Free disk space usually increases after emptying the Recycle Bin."),
                 cancelText: T("返回分析", "Back to analysis"),
@@ -285,6 +297,24 @@ public sealed partial class SpaceAnalysisView
             Padding = new Thickness(4),
             Child = list
         };
+        var body = new StackPanel { Spacing = 8, Children = { listCard } };
+        if (failed > 0)
+        {
+            var check = new Button
+            {
+                Content = T("检查失败项的文件占用", "Check locks on failed items"),
+                Style = (Style)Application.Current.Resources["WorkspaceToolbarButtonStyle"]
+            };
+            check.Click += (_, _) =>
+            {
+                var paths = report.Items.Where(item => item.Status == SpaceRecycleStatus.Failed).Select(item => item.Path).ToArray();
+                var window = new Locksmith.LocksmithWindow(paths, App.FileLockService);
+                check.IsEnabled = false;
+                window.Closed += (_, _) => check.IsEnabled = true;
+                window.Activate();
+            };
+            body.Children.Add(check);
+        }
         string? footnote = report.FreeBefore is { } before && report.FreeAfter is { } after
             ? T($"操作前可用 {SpaceLabels.Size(before)} · 操作后可用 {SpaceLabels.Size(after)}",
                 $"Free before: {SpaceLabels.Size(before)} · Free after: {SpaceLabels.Size(after)}")
@@ -298,7 +328,7 @@ public sealed partial class SpaceAnalysisView
                 subtitle: ReportSummary(report),
                 entries: null,
                 glyph: failed > 0 ? "\uE7BA" : "\uE73E",
-                customBody: listCard,
+                customBody: body,
                 badges: badges,
                 footnote: footnote);
         }

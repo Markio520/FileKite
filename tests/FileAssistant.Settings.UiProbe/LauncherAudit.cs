@@ -47,8 +47,11 @@ internal sealed partial class Probe
         for (int i = 0; i < 28; i++) File.WriteAllText(Path.Join(root, $"uiscroll-{i:D2}.txt"), "Fixture for list scrolling");
         File.WriteAllText(Path.Join(root, "kiteaudit-runner.cmd"),
             "@echo off\r\n> \"%~dp0shortcut-opened.txt\" echo Shortcut ran.\r\n", Encoding.ASCII);
+        var pinned = Path.Join(root, "fkgeek.exe");
+        File.WriteAllText(pinned, "");
+        File.WriteAllText(Path.Join(root, "fkgeek64.exe"), "");
         File.WriteAllText(Path.Join(profile, "launcher-history.json"),
-            JsonSerializer.Serialize(new[] { new LauncherUse(Path.Join(root, "kiteaudit-note.txt"), 1) }));
+            JsonSerializer.Serialize(new[] { new LauncherUse(Path.Join(root, "kiteaudit-note.txt"), 1), new LauncherUse(pinned, Pinned: true) }));
         return root;
     }
 
@@ -82,12 +85,13 @@ internal sealed partial class Probe
         LocalSearchFiles.PdfTextExtractor = PdfSearchTextExtractor.Extract;
         await index.SynchronizeAsync();
         await Preferences.UpdateAsync(s => s with { PrewarmIndex = false, CheckUpdatesAtStartup = false, LauncherDefault = LauncherFilter.Applications,
+            Shortcuts = s.Shortcuts with { GlobalSearch = "Ctrl+Alt+F10" },
             Mode = AppearanceMode.Light, Palette = "sand" });
         typeof(MainApp).GetMethod("InstallDesktopShell", InstancePrivate)!.Invoke(this, null);
         var launcherField = typeof(MainApp).GetField("launcher", InstancePrivate)!;
         Window.AppWindow.Hide();
         SendWaveMessage(WindowHandle, 0x0312, (int)ShortcutAction.GlobalSearch + 101, 0);
-        await Until(() => launcherField.GetValue(this) is LauncherWindow { AppWindow.IsVisible: true }, "Alt+Space did not open the launcher.");
+        await Until(() => launcherField.GetValue(this) is LauncherWindow { AppWindow.IsVisible: true }, "Global search did not open the launcher.");
         var launcher = (LauncherWindow)launcherField.GetValue(this)!;
         var surface = (FrameworkElement)launcher.Content;
         var input = (TextBox)surface.FindName("Query");
@@ -96,17 +100,39 @@ internal sealed partial class Probe
         await Until(() => surface.XamlRoot is not null && ((ListView)surface.FindName("RecentList")).Items.Count == 1, "Launcher home did not load.");
         await Settle(surface);
 
+        var pending = typeof(LauncherWindow).GetField("query", InstancePrivate)!;
         string[] Results() => results.Items.OfType<LauncherRow>().Select(row => row.Item.Path).ToArray();
         async Task Search(string text, params string[] names)
         {
             input.Text = text;
             var expected = names.Select(name => Path.Join(fixtureRoot, name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            try { await Until(() => expected.SetEquals(Results()), $"Expected matches for {text}.", 8); }
+            // A content preview can already contain every hit before the final ranked page arrives.
+            try { await Until(() => expected.SetEquals(Results()) && pending.GetValue(launcher) is null, $"Expected matches for {text}.", 8); }
             catch (TimeoutException ex)
             {
                 throw new InvalidDataException($"{ex.Message} Got [{string.Join(", ", Results().Select(Path.GetFileName))}], status: {status.Text}", ex);
             }
         }
+
+        await Search("fkgeek", "fkgeek.exe", "fkgeek64.exe");
+        var refresh = typeof(LauncherWindow).GetMethod("Refresh", InstancePrivate)!;
+        var initialSize = launcher.AppWindow.Size;
+        int replacements = 0;
+        long registration = results.RegisterPropertyChangedCallback(ItemsControl.ItemsSourceProperty, (_, _) => replacements++);
+        try
+        {
+            foreach (int indexToKeep in new[] { 0, 1, 0 })
+            {
+                results.SelectedIndex = indexToKeep;
+                var selection = results.SelectedItem;
+                refresh.Invoke(launcher, [true]);
+                await Until(() => pending.GetValue(launcher) is null, "Partial index refresh did not finish.");
+                Require(replacements == 0 && ReferenceEquals(selection, results.SelectedItem) && launcher.AppWindow.Size.Equals(initialSize),
+                    "An unchanged ranked page flickered or lost selection on retry.");
+            }
+        }
+        finally { results.UnregisterPropertyChangedCallback(ItemsControl.ItemsSourceProperty, registration); }
+        Log("Pinned and indexed executable matches stayed bound over three retries.");
 
         string[] bodyHits = ["kiteaudit-report.docx", "kiteaudit-invoice.pdf", "kiteaudit-note.txt"];
         await Search(":c " + BodyMarker, bodyHits);
@@ -133,8 +159,9 @@ internal sealed partial class Probe
         {
             var button = (Button)surface.FindName("FooterPreviewButton");
             await Until(() => launcher.AppWindow.IsVisible && button.IsEnabled, "The selected result did not enable the preview button.");
-            Log($"Opening preview for {term}.");
+            Log($"Opening preview for {term} in {(results.SelectedItem as LauncherRow)?.Name}.");
             InvokeButton(button);
+            await Until(() => PreviewDialog() is not null, "The floating preview did not open.");
             RichTextBlock? block = null;
             await Until(() => PreviewDialog() is { } modal &&
                 (block = Elements(modal).OfType<RichTextBlock>().FirstOrDefault(b => b.TextHighlighters.Count > 0)) is not null,
@@ -151,7 +178,8 @@ internal sealed partial class Probe
         async Task ClosePreview()
         {
             PreviewDialog()!.Hide();
-            await Until(() => PreviewDialog() is null, "The preview did not close.");
+            await Until(() => PreviewDialog() is null && typeof(LauncherWindow).GetField("previewing", InstancePrivate)!.GetValue(launcher) is false,
+                "The preview did not close.");
         }
 
         var wordPreview = await OpenPreview("正文验收独有词");

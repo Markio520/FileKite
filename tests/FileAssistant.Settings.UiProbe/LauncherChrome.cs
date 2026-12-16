@@ -173,7 +173,7 @@ internal sealed partial class Probe
         var work = DisplayArea.GetFromWindowId(window.Id, DisplayAreaFallback.Nearest).WorkArea;
         evidence.Add(new { launcherScope = scenario, anchor, menu, origin = new { origin.X, origin.Y },
             work = new { work.X, work.Y, work.Width, work.Height }, count });
-        Require(count == 7, $"Expected seven launch scopes ({scenario}), found {count}.");
+        Require(count == 8, $"Expected seven file scopes plus content search ({scenario}), found {count}.");
         Require(menu.Width > 0 && menu.Height > 0 && menu.Top >= anchor.Bottom - 1 && menu.Top - anchor.Bottom <= 28 * surface.XamlRoot.RasterizationScale,
             $"The search scope menu opened away from the bottom of its control ({scenario}). Button {anchor}, menu {menu}.");
         Require(origin.X + menu.Left >= work.X - 1 && origin.X + menu.Right <= work.X + work.Width + 1 &&

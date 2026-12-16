@@ -24,6 +24,45 @@ public sealed class CleanupWorkflowTests
     private static CleanupPlan Plan(string path) => new([new(path, [])], [], DateTimeOffset.UtcNow);
 
     [Fact]
+    public void SoftwareSortKeepsUnknownSizesLast()
+    {
+        var app = new InstalledSoftware("a", "Alpha", "", "", "", 2, "Fixture", false, true, "hash");
+        var apps = new[] { app, app with { Name = "Beta", EstimatedBytes = 0 }, app with { Name = "Gamma", EstimatedBytes = 8 } };
+        Assert.Equal(["Gamma", "Alpha", "Beta"], CleanupViewModel.SortSoftware(apps, true, true).Select(x => x.Name));
+        Assert.Equal(["Alpha", "Gamma", "Beta"], CleanupViewModel.SortSoftware(apps, true, false).Select(x => x.Name));
+        Assert.Equal(["Gamma", "Beta", "Alpha"], CleanupViewModel.SortSoftware(apps, false, true).Select(x => x.Name));
+    }
+
+    [Fact]
+    public async Task FailedResiduesCheckOnlyFailedFileOwnersAndUseTypedProgress()
+    {
+        var app = new InstalledSoftware("fixture", "Fixture", "", "", "", 5, "Fixture", false, true, "hash");
+        var file = new CleanupResidue("file", ResidueKind.File, @"D:\locked.txt", null, 5, "fixture", "hash", app.Id);
+        var key = file with { Id = "reg", Path = @"HKEY_CURRENT_USER\Fixture", Kind = ResidueKind.RegistryKey };
+        var owner = new CleanupLock(12, 10, "fixture", "", true);
+        var service = new FakeService { Handle = (request, _) => Task.FromResult(request.Operation switch
+        {
+            CleanupOperation.ScanResidue => new CleanupResponse { Residues = [file, key] },
+            CleanupOperation.RemoveResidue => new CleanupResponse { Results =
+                [new(file.Path, CleanupStatus.Failed, "locked", [], file.Id), new(key.Path, CleanupStatus.Failed, "denied", [], key.Id)] },
+            CleanupOperation.FindLocks => new CleanupResponse { Locks = [owner] },
+            _ => new CleanupResponse()
+        }) };
+        var vm = new CleanupViewModel(service, new());
+        var states = new HashSet<UninstallStep>();
+        vm.Changed += (_, _) => states.Add(vm.CurrentUninstallStep);
+        vm.SelectSoftware(app);
+        await vm.ScanResidueAsync();
+        Assert.Contains(UninstallStep.Residue, states);
+        Assert.Equal(UninstallStep.Completed, vm.CurrentUninstallStep);
+        await vm.RemoveResidueAsync([file, key]);
+        Assert.Equal(CleanupOperation.FindLocks, service.Calls[^1].Operation);
+        Assert.Equal(file.Path, Assert.Single(service.Calls[^1].Paths));
+        Assert.Equal(owner, Assert.Single(vm.Locks));
+        Assert.Equal(2, vm.Residues.Length);
+    }
+
+    [Fact]
     public void OversizeDropStopsAfterTheFirstExcessUniqueTargetAndPreservesTheList()
     {
         var model = new CleanupViewModel(new FakeService(), new());
@@ -59,7 +98,7 @@ public sealed class CleanupWorkflowTests
         Assert.Same(software, model.SelectedSoftware);
 
         model.SetMode(false);
-        Assert.Contains(isProtected ? "受保护" : "其他卸载方式", model.Message);
+        Assert.Contains(isProtected ? "受保护" : "官方卸载方式", model.Message);
         Assert.Equal(2, model.Paths.Length);
     }
 

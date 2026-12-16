@@ -44,6 +44,8 @@ public sealed partial class SettingsDialog
             var reason = App.CurrentFocusPause;
             status.Text = reason switch
             {
+                FocusPauseReason.Manual when settings.Duration == PauseDuration.OneHour && settings.ResumeAt is { } end =>
+                    T($"已暂停 · 预计 {end.ToLocalTime():HH:mm} 恢复", $"Paused · Resumes at {end.ToLocalTime():HH:mm}"),
                 FocusPauseReason.Manual => T("已手动暂停", "Manually paused"),
                 FocusPauseReason.Fullscreen => T("全屏场景已暂停热键", "Paused for full screen"),
                 FocusPauseReason.ExcludedProcess => T("已为当前应用暂停", "Paused for the foreground app"),
@@ -97,21 +99,101 @@ public sealed partial class SettingsDialog
 
         string exclusions = T("指定应用自动暂停", "Pause for selected apps");
         var list = new StackPanel { Spacing = 8 };
-        var pick = new Button { Content = T("+ 从运行中程序添加", "+ Add a running app"), Style = LocalStyle("SettingButton") };
+        var pick = new Button { Content = T("+ 添加应用", "+ Add app"), Style = LocalStyle("SettingButton") };
         AutomationProperties.SetAutomationId(pick, "Settings.Focus.AddProcess");
         var picker = new ListView { MinWidth = 200, MaxWidth = 360, MaxHeight = 250, IsItemClickEnabled = true, SelectionMode = ListViewSelectionMode.None };
         NameControl(picker, T("运行中程序", "Running apps"));
-        var flyout = new Flyout { Content = picker };
-        pick.Flyout = flyout;
-        flyout.Opening += (_, _) => picker.ItemsSource = RunningApps().Except(App.Preferences.Current.ShortcutFocus.ExcludedProcesses,
-            StringComparer.OrdinalIgnoreCase).Select(n => n + ".exe").ToArray();
-        picker.ItemClick += async (_, args) =>
+        var input = new TextBox
         {
-            if (args.ClickedItem is not string name) return;
+            PlaceholderText = T("搜索或输入进程名，例如 game.exe", "Search or type a name, e.g. game.exe"),
+            MaxLength = 255, MinWidth = 225
+        };
+        NameControl(input, input.PlaceholderText, "Settings.Focus.ProcessSearch");
+        var errorLabel = Label("", "SettingWarning");
+        errorLabel.Visibility = Visibility.Collapsed;
+        var panel = new StackPanel { Spacing = 8, MaxWidth = 340 };
+        panel.Children.Add(input);
+        string[] choices = [];
+        var flyout = new Flyout { Content = panel };
+        pick.Flyout = flyout;
+        async Task AddProcess(string value)
+        {
+            var name = SettingsInteraction.ProcessName(value);
+            if (name == null)
+            {
+                errorLabel.Text = T("请输入应用进程名，或浏览 .exe 文件。", "Enter an app process name or browse for an .exe file.");
+                errorLabel.Visibility = Visibility.Visible;
+                return;
+            }
+            if (App.Preferences.Current.ShortcutFocus.ExcludedProcesses.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                errorLabel.Text = T("此应用已在名单中。", "This app is already listed.");
+                errorLabel.Visibility = Visibility.Visible;
+                return;
+            }
             flyout.Hide();
-            name = ShortcutFocusSettings.CanonicalProcessName(name);
             await Save(s => s with { ShortcutFocus = s.ShortcutFocus with { ExcludedProcesses = s.ShortcutFocus.ExcludedProcesses
                 .Append(name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() } });
+        }
+        var addName = ActionButton(T("按名称添加", "Add by name"), () => AddProcess(input.Text));
+        var browse = ActionButton(T("浏览 .exe…", "Browse .exe…"), async () =>
+        {
+            try
+            {
+                var files = new Windows.Storage.Pickers.FileOpenPicker();
+                files.FileTypeFilter.Add(".exe");
+                WinRT.Interop.InitializeWithWindow.Initialize(files, App.WindowHandle);
+                if (await files.PickSingleFileAsync() is { } file && opened)
+                {
+                    if (!flyout.IsOpen) flyout.ShowAt(pick);
+                    await AddProcess(file.Name);
+                }
+            }
+            catch (Exception ex) { Notify(T("无法选择应用", "Cannot choose app"), ex.Message, InfoBarSeverity.Warning); }
+        });
+        panel.Children.Add(Flow(6, addName, browse));
+        panel.Children.Add(errorLabel);
+        panel.Children.Add(picker);
+        void Filter()
+        {
+            var query = input.Text.Trim();
+            picker.ItemsSource = choices.Where(n => n.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        }
+        input.TextChanged += (_, _) => { errorLabel.Visibility = Visibility.Collapsed; Filter(); };
+        input.KeyDown += async (_, args) =>
+        {
+            if (args.Key != Windows.System.VirtualKey.Enter) return;
+            args.Handled = true;
+            await AddProcess(input.Text);
+        };
+        int revision = 0;
+        flyout.Opening += async (_, _) =>
+        {
+            var current = ++revision;
+            input.Text = "";
+            errorLabel.Visibility = Visibility.Collapsed;
+            choices = [];
+            Filter();
+            var excluded = App.Preferences.Current.ShortcutFocus.ExcludedProcesses;
+            try
+            {
+                var running = await Task.Run(() => SettingsInteraction.ProcessChoices(RunningApps(), excluded));
+                if (!opened || current != revision) return;
+                choices = running;
+                Filter();
+            }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                if (!opened || current != revision) return;
+                errorLabel.Text = T("无法列出进程，可输入名称或浏览应用。", "Unable to list processes. Type a name or browse for an app.");
+                errorLabel.Visibility = Visibility.Visible;
+            }
+        };
+        flyout.Opened += (_, _) => input.Focus(FocusState.Keyboard);
+        flyout.Closed += (_, _) => revision++;
+        picker.ItemClick += async (_, args) =>
+        {
+            if (args.ClickedItem is string name) await AddProcess(name);
         };
         list.Children.Add(pick);
         var chips = Flow(6);
@@ -168,20 +250,20 @@ public sealed partial class SettingsDialog
         });
     }
 
-    private static List<string> RunningApps()
+    private static List<(string Name, bool Visible)> RunningApps()
     {
-        var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new List<(string Name, bool Visible)>();
         foreach (var process in Process.GetProcesses())
         {
             using (process)
             {
                 try
                 {
-                    if (process.Id > 4 && process.Id != Environment.ProcessId) names.Add(process.ProcessName);
+                    if (process.Id > 4 && process.Id != Environment.ProcessId) names.Add((process.ProcessName, process.MainWindowHandle != 0));
                 }
                 catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { }
             }
         }
-        return [.. names];
+        return names;
     }
 }

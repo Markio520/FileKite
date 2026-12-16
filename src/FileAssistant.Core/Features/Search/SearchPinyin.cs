@@ -18,7 +18,11 @@ public static class SearchPinyin
 
     public static void ClearCache()
     {
-        lock (Sync) HanRuns.Clear();
+        lock (Sync)
+        {
+            HanRuns.Clear();
+            HanRuns.TrimExcess();
+        }
     }
 
     /// <summary>Builds the full, keyboard and initial strings used by ASCII filename searches.
@@ -84,41 +88,58 @@ public static class SearchPinyin
         return letter;
     }
 
-    public static bool Matches(string name, string query)
+    public static bool Matches(string name, string query) => Matches(name.AsSpan(), query);
+
+    public static bool Matches(ReadOnlySpan<char> name, string query)
     {
         if (!IsQuery(query)) return false;
         bool keyboard = query.AsSpan().IndexOfAny("vVüÜ") >= 0;
         if (keyboard) query = query.Replace("ü", "v", StringComparison.OrdinalIgnoreCase);
-        StringBuilder? full = null, initials = null;
-        int unchanged = 0;
+        // Mixed names (e.g. 第2版) need full spelling across Han/ASCII boundaries.
+        // Most fit in these buffers; only unusually long names grow them.
+        Span<char> full = stackalloc char[192], initials = stackalloc char[96];
+        int unchanged = 0, fullLength = 0, initialLength = 0;
         for (var i = 0; i < name.Length;)
         {
-            if (!Rune.TryGetRuneAt(name, i, out var rune) || !IsHan(rune)) { i++; continue; }
+            if (name[i] < '\u3400' || Rune.DecodeFromUtf16(name[i..], out var rune, out _) != System.Buffers.OperationStatus.Done || !IsHan(rune)) { i++; continue; }
             int start = i;
             do { i += rune.Utf16SequenceLength; }
-            while (i < name.Length && Rune.TryGetRuneAt(name, i, out rune) && IsHan(rune));
-            var forms = Romanize(name.AsSpan(start, i - start));
+            while (i < name.Length && Rune.DecodeFromUtf16(name[i..], out rune, out _) == System.Buffers.OperationStatus.Done && IsHan(rune));
+            var forms = Romanize(name[start..i]);
             if (forms == null) return false;
             // Most numbered filenames share a Han run. It can match without reconstructing either full filename.
             var spelling = keyboard ? forms.Value.Keyboard : forms.Value.Full;
             if (spelling.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 forms.Value.Initials.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
-            if (full == null && (start == 0 || !char.IsAsciiLetterOrDigit(name[start - 1])) &&
+            if (fullLength == 0 && (start == 0 || !char.IsAsciiLetterOrDigit(name[start - 1])) &&
                 (i == name.Length || !char.IsAsciiLetterOrDigit(name[i])))
             {
                 unchanged = i;
                 continue;
             }
-            full ??= new StringBuilder(name.Length * 2);
-            initials ??= new StringBuilder(name.Length);
-            full.Append(name, unchanged, start - unchanged).Append(spelling);
-            initials.Append(name, unchanged, start - unchanged).Append(forms.Value.Initials);
+            Append(ref full, ref fullLength, name[unchanged..start], spelling);
+            Append(ref initials, ref initialLength, name[unchanged..start], forms.Value.Initials);
             unchanged = i;
         }
-        if (full == null || initials == null) return unchanged > 0 && name.Contains(query, StringComparison.OrdinalIgnoreCase);
-        full.Append(name, unchanged, name.Length - unchanged);
-        initials.Append(name, unchanged, name.Length - unchanged);
-        return full.ToString().Contains(query, StringComparison.OrdinalIgnoreCase) || initials.ToString().Contains(query, StringComparison.OrdinalIgnoreCase);
+        if (fullLength == 0) return unchanged > 0 && name.Contains(query, StringComparison.OrdinalIgnoreCase);
+        Append(ref full, ref fullLength, name[unchanged..], "");
+        Append(ref initials, ref initialLength, name[unchanged..], "");
+        return full[..fullLength].Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            initials[..initialLength].Contains(query, StringComparison.OrdinalIgnoreCase);
+
+        static void Append(ref Span<char> buffer, ref int used, scoped ReadOnlySpan<char> literal, string spelling)
+        {
+            int required = checked(used + literal.Length + spelling.Length);
+            if (buffer.Length < required)
+            {
+                var larger = new char[Math.Max(required, buffer.Length * 2)];
+                buffer[..used].CopyTo(larger);
+                buffer = larger;
+            }
+            literal.CopyTo(buffer[used..]);
+            spelling.CopyTo(buffer[(used + literal.Length)..]);
+            used = required;
+        }
     }
 
     private static Forms? Romanize(ReadOnlySpan<char> run)

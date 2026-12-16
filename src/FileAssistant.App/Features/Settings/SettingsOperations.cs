@@ -81,8 +81,8 @@ internal static class SettingsOperations
     {
         await App.CopyService.PruneRecoveryAsync(before, App.Stopping);
         await App.NamingService.PruneRecoveryAsync(before, App.Stopping);
-        await App.Copy.RefreshRecoveriesCommand.ExecuteAsync(null);
-        await App.Naming.RefreshRecoveriesCommand.ExecuteAsync(null);
+        if (App.LoadedCopy is { } copy) await copy.RefreshRecoveriesCommand.ExecuteAsync(null);
+        if (App.LoadedNaming is { } naming) await naming.RefreshRecoveriesCommand.ExecuteAsync(null);
     }
     internal static async Task ResetPaneWidthsAsync()
     {

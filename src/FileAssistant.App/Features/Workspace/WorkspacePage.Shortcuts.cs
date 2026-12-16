@@ -1,3 +1,4 @@
+using FileAssistant.App.Controls;
 using FileAssistant.App.Features.FileInput;
 using FileAssistant.App.Features.Settings;
 using FileAssistant.Core.Features.Search;
@@ -19,7 +20,7 @@ public sealed partial class WorkspacePage
     {
         KeyboardAccelerators.Clear();
         var shortcuts = App.Preferences.Current.Shortcuts;
-        foreach (var action in Enum.GetValues<ShortcutAction>().Except([ShortcutAction.ToggleWindow, ShortcutAction.GlobalSearch]))
+        foreach (var action in Enum.GetValues<ShortcutAction>().Except(ShortcutBindings.GlobalActions))
         {
             if (!ShortcutChord.TryParse(shortcuts.Get(action), out var chord)) continue;
             var mods = VirtualKeyModifiers.None;
@@ -60,10 +61,12 @@ public sealed partial class WorkspacePage
 
     internal string[] SelectedWheelPaths()
     {
+        if (currentPage == "search") return SearchPanel?.SelectedSearchFiles().Select(file => file.FullPath).ToArray() ?? [];
+        if (currentPage == "outputs") return App.Outputs.SelectedFiles.Select(file => file.FullPath).ToArray();
         var input = currentPage switch
         {
             "workspace" => App.Workspace, "organize" => App.CopyInput, "convert" => App.Conversion.Input,
-            "naming" => App.Naming.Input, _ => null
+            "naming" when App.Naming.IsRename => App.Naming.Input, _ => null
         };
         return input?.SelectedEntries.Select(f => f.FullPath).ToArray() ?? [];
     }
@@ -149,7 +152,31 @@ public sealed partial class WorkspacePage
 
     private void External_DragOver(object sender, DragEventArgs e)
     {
-        if (!e.Handled && e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = DataPackageOperation.Copy;
+        if (e.Handled || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        var target = currentPage == "duplicates" || currentPage == "cleanup" && App.Cleanup.FilesMode ||
+            App.Preferences.Current.DropTarget == DropDestination.CurrentModule ? currentPage : "workspace";
+        if (target == "cleanup" && RejectBusyCleanup(e)) return;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.IsCaptionVisible = true;
+        e.DragUIOverride.Caption = target switch
+        {
+            "duplicates" => InterfaceText.Get("设为查重范围", "Set as scan scope"),
+            "cleanup" => InterfaceText.Get("加入清理清单", "Add to cleanup list"),
+            "convert" => InterfaceText.Get("加入格式转换", "Add to Convert"),
+            "organize" => InterfaceText.Get("加入复制与整理", "Add to Copy & organize"),
+            "naming" => InterfaceText.Get("加入批量改名", "Add to Rename"),
+            _ => InterfaceText.Get("加入暂存区", "Add to Staging")
+        };
+    }
+
+    private static bool RejectBusyCleanup(DragEventArgs e)
+    {
+        if (!App.Cleanup.IsBusy) return false;
+        e.AcceptedOperation = DataPackageOperation.None;
+        e.DragUIOverride.Caption = InterfaceText.Get("清理正在进行，请完成后再添加", "Cleanup is busy. Add files when it finishes.");
+        e.DragUIOverride.IsCaptionVisible = true;
+        e.Handled = true;
+        return true;
     }
 
     private async void External_Drop(object sender, DragEventArgs e)
@@ -167,6 +194,7 @@ public sealed partial class WorkspacePage
         if (currentPage == "cleanup" && App.Cleanup.FilesMode && cleanupPanel is not null)
         {
             if (!App.Cleanup.IsBusy) await cleanupPanel.ImportDropAsync(data);
+            else WorkspaceToast.Show(XamlRoot, ActualTheme, InterfaceText.Get("清理正在进行，请完成后再添加", "Wait for cleanup to finish."));
             return;
         }
         if (currentPage == "duplicates" && duplicatePanel is not null)
@@ -212,11 +240,16 @@ public sealed partial class WorkspacePage
             else { NavigateTo("duplicates"); if (duplicatePanel is not null) await duplicatePanel.OpenScopeAsync(directory, null, start: false); }
             return;
         }
-        string module = request.Action switch { ExplorerAction.Rename => "naming", ExplorerAction.Convert => "convert", ExplorerAction.Organize => "organize", _ => "workspace" };
-        if (request.Action == ExplorerAction.Rename && !App.Naming.IsBusy) App.Naming.ModeValue = (int)Core.Features.CreateOrRename.NamingMode.Rename;
+        await ImportIntoModuleAsync(request.Action, request.Paths);
+    }
+
+    internal async Task<Core.Features.FileInput.FileImportReport> ImportIntoModuleAsync(ExplorerAction action, IReadOnlyList<string> paths)
+    {
+        string module = action switch { ExplorerAction.Rename => "naming", ExplorerAction.Convert => "convert", ExplorerAction.Organize => "organize", _ => "workspace" };
+        if (action == ExplorerAction.Rename && !App.Naming.IsBusy) App.Naming.ModeValue = (int)Core.Features.CreateOrRename.NamingMode.Rename;
         NavigateTo(module);
         var input = module switch { "naming" => App.Naming.Input, "convert" => App.Conversion.Input, "organize" => App.CopyInput, _ => App.Workspace };
-        await input.QueueImportPathsAsync(request.Paths, App.InputStopping);
+        return await input.QueueImportPathsAsync(paths, App.InputStopping);
     }
 
     internal async Task ImportExternalAsync(IReadOnlyList<string> paths, DropDestination dest)
@@ -227,7 +260,13 @@ public sealed partial class WorkspacePage
         if (page == "cleanup") { App.Cleanup.AddPaths(paths, navigate: true); return; }
         var input = page switch { "convert" => App.Conversion.Input, "organize" => App.CopyInput, "naming" => App.Naming.Input, _ => App.Workspace };
         var token = App.InputStopping;
-        try { await input.QueueImportPathsAsync(paths, token); }
+        try
+        {
+            var result = await input.QueueImportPathsAsync(paths, token);
+            if (dest == DropDestination.SilentStaging)
+                WorkspaceToast.Show(XamlRoot, ActualTheme, InterfaceText.Get("暂存区", "Staging"),
+                    WorkspaceLocalization.Translate(result.Summary), result.HasIssues ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
+        }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 }

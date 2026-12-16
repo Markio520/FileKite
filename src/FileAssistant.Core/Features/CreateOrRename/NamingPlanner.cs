@@ -82,7 +82,7 @@ public static partial class NamingPlanner
                         catch (Exception e) when (e is ArgumentException or IOException) { item = item with { Action = NamingAction.Invalid, Message = e.Message }; changed = true; }
                     }
                     else { item = item with { Action = policy == NamingConflict.Skip ? NamingAction.Skipped : NamingAction.Invalid, Message = "目标名称已存在或本批次重名。" }; changed = true; }
-                    items[i] = item;
+                    items[i] = item with { HasConflict = true };
                 }
                 if (item.CanRun) reserved.Add(item.Target);
             }
@@ -116,7 +116,7 @@ public static partial class NamingPlanner
                     else action = request.Conflict == NamingConflict.Skip ? NamingAction.Skipped : NamingAction.Invalid;
                 }
                 var item = new NamingPlanItem(Guid.NewGuid(), null, target, directory, action,
-                    action is NamingAction.Skipped or NamingAction.Invalid ? "目标名称已存在或清单重名。" : null);
+                    action is NamingAction.Skipped or NamingAction.Invalid ? "目标名称已存在或清单重名。" : null) { HasConflict = action != NamingAction.Ready };
                 var childTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (directory && item.CanRun)
                     foreach (var child in children)

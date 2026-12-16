@@ -30,6 +30,24 @@ public sealed class LocalProcessingTests : IDisposable
         return path;
     }
 
+    [Fact]
+    public async Task RapidRepeatedPreviewsHaveOneCacheEntryAndDoNotReuseReplacedFiles()
+    {
+        var path = Image("same.png");
+        var original = await File.ReadAllBytesAsync(path);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.PreviewAsync(path, 300, stop.Token));
+        var previews = await Task.WhenAll(Enumerable.Range(0, 24).Select(_ => service.PreviewAsync(path, 300, default)));
+        Assert.Single(Directory.GetFiles(Path.Join(root, "cache"), "*.png"));
+        Assert.All(previews, result => Assert.Equal(previews[0].Png, result.Png));
+        Assert.Equal(original, await File.ReadAllBytesAsync(path));
+        Image("same.png", MagickColors.Blue);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(-10));
+        var next = await service.PreviewAsync(path, 300, default);
+        Assert.NotEqual(previews[0].Png, next.Png);
+    }
+
     private string MacMetadata(string name)
     {
         var path = Path.Combine(root, name);

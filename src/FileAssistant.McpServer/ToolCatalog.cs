@@ -9,14 +9,14 @@ internal static class ToolCatalog
 
     public static readonly object[] All =
     [
-        Tool("open_filekite_sidebar", "Open or navigate the FileKite workbench. Auto embeds in an MCP Apps host, otherwise opens the companion window and returns the user's instruction and evidence. All arguments are optional.",
+        Tool("open_filekite_sidebar", "Open or navigate the FileKite workbench. Auto embeds in an MCP Apps host, otherwise opens the companion window and immediately returns its location and volume state. Set waitForSelection=true to wait for a submitted instruction. All arguments are optional.",
             new { path = Text, tab = Text, query = Text, module = new { type = "string", @enum = WorkbenchLocation.Modules },
-                mode = new { type = "string", @enum = new[] { "auto", "embedded", "window" }, @default = "auto" } }),
+                waitForSelection = new { type = "boolean", @default = false }, mode = new { type = "string", @enum = new[] { "auto", "embedded", "window" }, @default = "auto" } }),
         Tool("filekite_list_volumes", "List local volumes, OS capacity and available FileKite indexes.", new { }),
         Tool("filekite_space_browse", "Browse immediate children by disk usage, or rank the largest files under a path. Sizes can be unknown.",
             new { path = Text, large = new { type = "boolean", @default = false }, offset = Offset, limit = Limit,
                 kind = new { type = "string", @enum = new[] { "all", "folders", "media", "documents", "files", "other" } } }, "path"),
-        Tool("filekite_search", "Search shared indexes by name, pinyin, ext:, size:, dm: or type. Omit path to search all indexed locations.",
+        Tool("filekite_search", "Search shared indexes by name, pinyin, ext:, size:, dm:, content: (Office/PDF/text snippets) or type. Omit path to search all indexed locations.",
             new { query = new { type = "string" }, path = Text, type = new { type = "string", description = "all, images, documents, archives, video, audio, folders, files, executables, applications or media" }, offset = Offset, limit = Limit }, "query"),
         Tool("filekite_inspect_path", "Read local metadata and protection evidence for up to ten paths. Request ownership, locks, directory totals and samples, or full details as needed.",
             new { paths = Paths, detail = new { type = "string", @enum = new[] { "basic", "ownership", "locks", "directory", "full" }, @default = "basic" } }, "paths"),

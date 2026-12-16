@@ -19,6 +19,9 @@ public sealed partial class SettingsDialog
 {
     public static Func<string, string, McpClientIntegrator>? McpIntegratorFactory { get; set; }
 
+    private Func<Task>? initialClientRefresh;
+    private int clientScanRevision;
+
     private void BuildAiPlugin()
     {
         var executable = Path.Combine(AppContext.BaseDirectory, "FileKite.McpServer.exe");
@@ -220,8 +223,20 @@ public sealed partial class SettingsDialog
 
         async Task RefreshClientsAsync()
         {
-            var snapshot = await Task.Run(integrator.InspectAll);
-            RenderClientLists(snapshot);
+            int revision = ++clientScanRevision;
+            try
+            {
+                var snapshot = await Task.Run(integrator.InspectAll);
+                if (opened && revision == clientScanRevision) RenderClientLists(snapshot);
+            }
+            catch (Exception error)
+            {
+                if (!opened || revision != clientScanRevision) return;
+                App.LogWarning("Settings.AiClients", error);
+                if (clientSummaryMetric is not null) clientSummaryMetric.Text = T("检测失败", "Scan failed");
+                if (SectionVisible("ai"))
+                    Notify(T("未能检测客户端，请重新检测", "Could not scan clients. Try Rescan."), error.Message, InfoBarSeverity.Error);
+            }
         }
 
         async Task OpenClientConfigFolderAsync(string configPath)
@@ -640,8 +655,6 @@ public sealed partial class SettingsDialog
             return warnContainer;
         }
 
-        var initialSnapshot = integrator.InspectAll();
-
         // Section 1: Auto-detected clients in a single refined BentoGroup
         AddSection("本机已检测到的 AI 客户端", "Detected local AI clients",
             "一键接入 重新同步 一键修复 立即更新 已接入 未接入 待修复 待更新 自动检测 DSH DeepSeek Harness Antigravity Codex CLI Claude Code Trae WorkBuddy Gemini CLI Cursor Windsurf VS Code Claude Desktop",
@@ -770,6 +783,12 @@ public sealed partial class SettingsDialog
                 ("filekite_batch_status", T("读取当前方案与撤销状态", "Read the current plan and undo status")),
                 ("filekite_cleanup_scan", T("查重、核对软件残留或查看占用进程", "Scan duplicates, application residue, or lock owners")),
                 ("filekite_unlock", T("核对进程并确认请求关闭", "Review processes and confirm a close request")),
+                ("filekite_quicklook", T("读取选中文件的快速预览", "Preview a selected file")),
+                ("filekite_space_growth", T("查看空间增长与历史基线", "Review space growth and historical baselines")),
+                ("filekite_folder_migrate", T("预检、确认或迁回文件夹", "Review, approve, or restore a folder migration")),
+                ("filekite_clean_residue", T("核对并清理已确认的软件残留", "Review and clean confirmed application residue")),
+                ("filekite_shred_paths", T("预检并确认不可逆的文件粉碎", "Preview and confirm irreversible file shredding")),
+                ("filekite_cancel_review", T("取消当前连接的待确认操作", "Cancel a pending review for this connection")),
                 ("filekite_recycle_paths", T("经用户确认后仅移入回收站，并遵守系统路径保护", "Move confirmed paths to the Recycle Bin with safety checks"))
             })
             {
@@ -786,10 +805,10 @@ public sealed partial class SettingsDialog
             }
             guideBody.Children.Add(toolsList);
 
-            var guideTitle = T("内置工作台工具清单（14 项）", "Built-in workbench tools (14)");
+            var guideTitle = T($"内置工作台工具清单（{toolsList.Children.Count} 项）", $"Built-in workbench tools ({toolsList.Children.Count})");
             var toolsExpander = Disclosure(guideTitle, Texts(guideTitle,
                 T("查看空间、搜索、暂存、批处理、诊断与安全清理 MCP 工具说明",
-                  "Inspect all 14 MCP tools for space, search, staging, batch, diagnostics, and cleanup"), "\uE90F"),
+                  "Inspect the MCP tools for space, search, staging, batch, diagnostics, and cleanup"), "\uE90F"),
                 guideBody, expanded: false, inline: true);
 
             cards.Children.Add(BentoGroup(g =>
@@ -813,7 +832,7 @@ public sealed partial class SettingsDialog
                     glyph: "\uE72E");
             }));
 
-            RenderClientLists(initialSnapshot);
+            initialClientRefresh = RefreshClientsAsync;
         });
     }
 

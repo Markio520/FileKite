@@ -40,7 +40,16 @@ public partial class SearchViewModel : ObservableObject
     private bool needsSearch = true;
     private SearchRequest? completedRequest;
     private IReadOnlyList<SearchFile>? completedBatch;
-    private int fetched;
+    // Absolute bounds of the resident page window. Explicit selections beyond the
+    // window stay actionable and are merged back when their page is revisited.
+    internal const int WindowSize = 1000;
+    private int windowStart, fetched, pinnedBefore;
+    // While inserting a previous page, anchor the first ordinary row. A selected
+    // file pinned above it does not move and would leave the scrollbar at zero.
+    internal int? PreviousPageAnchor { get; private set; }
+    internal Func<IReadOnlyList<SearchResultItem>>? ReadSelection { get; set; }
+    public bool CanLoadPrevious => !IsBusy && CanUseResults && windowStart > 0;
+    private bool retryPrevious;
     private string? resultGeneration;
     private string? resultSource;
     private CancellationTokenSource? indexRefresh;
@@ -65,6 +74,7 @@ public partial class SearchViewModel : ObservableObject
 
     public void FilePathsChanged(IReadOnlyList<PathChange>? changes = null, IReadOnlyList<string>? removed = null)
     {
+        CancelIndexRefresh();
         var paths = (changes ?? []).SelectMany(change => new[] { change.Before, change.After }).Concat(removed ?? [])
             .Distinct(StringComparer.Ordinal).ToArray();
         if (paths.Length == 0) search.InvalidateFolder(); else search.InvalidatePaths(paths);
@@ -97,12 +107,24 @@ public partial class SearchViewModel : ObservableObject
         var moves = Results.Select(row => (Row: row, Path: map(row.FullPath)))
             .Where(item => item.Path != item.Row.FullPath).ToDictionary(item => item.Row, item => item.Path);
         var destinations = moves.Values.ToHashSet(comparer);
+        var deleted = removed.Select(Path.TrimEndingDirectorySeparator).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var folder = IsFolderScope ? map(Folder) : null;
         var excluded = new SearchDirectoryFilter(appliedPreferences?.ExcludedDirectories ?? []);
         var rule = completedRequest == null ? null : SearchRules.Compile(completedRequest with { PinyinSearch = appliedPreferences?.PinyinSearch == true });
         // Content stays with the file on a rename. The live query verifies compound content rules and metadata.
         bool hasContent = rule?.Groups.SelectMany(group => group).Any(term => term.Condition.Field is SearchField.Content or SearchField.NameOrContent) == true;
         int count = Results.Count;
+        void RemoveAt(int position)
+        {
+            if (position < pinnedBefore)
+            {
+                pinnedBefore--;
+                windowStart = Math.Max(0, windowStart - 1);
+                fetched = Math.Max(0, fetched - 1);
+            }
+            else if (position - pinnedBefore < fetched - windowStart) fetched--;
+            Results.RemoveAt(position);
+        }
         IndexRowsChanging?.Invoke();
         try
         {
@@ -111,21 +133,20 @@ public partial class SearchViewModel : ObservableObject
                 var row = Results[i];
                 bool moved = moves.TryGetValue(row, out var destination);
                 var path = destination ?? row.FullPath;
-                if (removed.Any(item => IsInFolder(path, item)) || !moved && destinations.Contains(path))
+                if (Core.Features.FileCollections.FileCollection.IsRemoved(path, deleted) || !moved && destinations.Contains(path))
                 {
-                    Results.RemoveAt(i);
+                    RemoveAt(i);
                     continue;
                 }
                 if (!moved) continue;
                 var file = row.File with { FullPath = path };
                 if (folder != null && (!IsInFolder(path, folder) || !IncludeSubfolders && !comparer.Equals(file.Directory, folder)) ||
                     excluded.Excludes(file.IsFolder ? path : file.Directory) || !hasContent && rule != null && !rule.Matches(file))
-                    Results.RemoveAt(i);
+                    RemoveAt(i);
                 else if (row.Update(file) && ReferenceEquals(row, SelectedItem)) NotifySelectedDetails();
             }
         }
         finally { IndexRowsChanged?.Invoke(); }
-        fetched = Math.Max(0, fetched - (count - Results.Count));
         Total = Math.Max(0, Total - (count - Results.Count));
         if (SelectedItem != null && !Results.Contains(SelectedItem))
         {
@@ -178,7 +199,7 @@ public partial class SearchViewModel : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(NameSortGlyph), nameof(PathSortGlyph), nameof(SizeSortGlyph), nameof(ModifiedSortGlyph),
         nameof(NameSortDescription), nameof(PathSortDescription), nameof(SizeSortDescription), nameof(ModifiedSortDescription))] public partial int SortIndex { get; set; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowEmpty), nameof(ShowSearchError), nameof(ShowInlineError), nameof(ResultCountLabel))] public partial ObservableCollection<SearchResultItem> Results { get; set; } = [];
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanLoadMore), nameof(CanAdd), nameof(CanUseResults), nameof(ShowEmpty), nameof(ResultCountLabel))] public partial bool IsBusy { get; set; }
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanLoadPrevious), nameof(CanLoadMore), nameof(CanAdd), nameof(CanUseResults), nameof(ShowEmpty), nameof(ResultCountLabel))] public partial bool IsBusy { get; set; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanUseResults), nameof(CanAdd))] public partial bool IsLoadingMore { get; set; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowEmpty), nameof(CanLoadMore), nameof(CanAdd), nameof(CanUseResults), nameof(ShowSearchError), nameof(ShowInlineError))] public partial bool HasError { get; set; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowInlineError), nameof(InlineErrorTitle), nameof(LoadMoreLabel))] public partial bool HasPageError { get; set; }
@@ -192,7 +213,7 @@ public partial class SearchViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(EmptyTitle), nameof(EmptyDescription))] public partial bool IsCancelled { get; set; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanLoadMore), nameof(ResultCountLabel))] public partial long Total { get; set; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanAdd), nameof(ResultCountLabel), nameof(IslandSummary))] public partial int SelectionCount { get; set; }
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowSelectionHint), nameof(DetailName), nameof(DetailPath), nameof(DetailType), nameof(DetailSize), nameof(DetailModified), nameof(DetailGlyph))]
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasSelection), nameof(ShowSelectionDetails), nameof(ShowSelectionHint), nameof(DetailName), nameof(DetailPath), nameof(DetailType), nameof(DetailSize), nameof(DetailModified), nameof(DetailGlyph))]
     public partial SearchResultItem? SelectedItem { get; set; }
 
     public bool IsFolderScope => ScopeIndex == 1;
@@ -211,6 +232,7 @@ public partial class SearchViewModel : ObservableObject
     public bool ShowEmpty => HasSearchSource && !IsBusy && !HasError && !HasFilterError && Results.Count == 0;
     public bool HasSelection => SelectedItem is not null;
     public bool ShowSelectionHint => !HasSelection;
+    public bool ShowSelectionDetails => HasSelection && ShowDetails;
     public string IslandSummary => $"已选 {SelectionCount:N0} 项";
     public string EmptyTitle => IsCancelled ? "搜索已取消" : IsPartialIndex ? "已索引的文件中暂无匹配" : "没有匹配结果";
     public string EmptyDescription => IsCancelled ? "已停止本次查找，可修改条件或刷新重新搜索。" : IsPartialIndex
@@ -248,8 +270,14 @@ public partial class SearchViewModel : ObservableObject
         CancelIndexRefresh();
         if (pending is null) return;
         // Resume an interrupted replacement on return; a cancelled next page can be requested again.
-        needsSearch = !IsLoadingMore;
+        bool paging = IsLoadingMore;
+        needsSearch = !paging;
         Cancel();
+        if (paging)
+        {
+            IsCancelled = false;
+            indexDirty = true;
+        }
     }
 
     public bool ReleaseCachedResults()
@@ -257,7 +285,7 @@ public partial class SearchViewModel : ObservableObject
         if (IsBusy || Results.Count == 0 && SelectedItem is null && completedBatch is null) return false;
         CancelIndexRefresh();
         Results = [];
-        fetched = 0;
+        windowStart = pinnedBefore = fetched = 0;
         Total = 0;
         SelectedItem = null;
         SelectionCount = 0;
@@ -292,7 +320,8 @@ public partial class SearchViewModel : ObservableObject
         await RunAsync(false, false);
     }
     [RelayCommand] private Task LoadMoreAsync() => CanLoadMore ? RunAsync(true, false) : Task.CompletedTask;
-    [RelayCommand] private Task RetryAsync() => HasError ? RefreshAsync() : LoadMoreAsync();
+    [RelayCommand] private Task LoadPreviousAsync() => CanLoadPrevious ? RunAsync(true, false, backwards: true) : Task.CompletedTask;
+    [RelayCommand] private Task RetryAsync() => HasError ? RefreshAsync() : retryPrevious ? LoadPreviousAsync() : LoadMoreAsync();
     [RelayCommand] private void Cancel()
     {
         CancelIndexRefresh();
@@ -316,9 +345,17 @@ public partial class SearchViewModel : ObservableObject
         Schedule();
     }
 
+    internal bool IsCurrentSelection(IReadOnlyList<SearchResultItem> selection)
+    {
+        if (!CanUseResults || selection.Count == 0) return false;
+        if (selection.Count <= 4) return selection.All(Results.Contains);
+        var rows = Results.ToHashSet();
+        return selection.All(rows.Contains);
+    }
+
     public async Task AddSelectionAsync(IReadOnlyList<SearchResultItem> selection)
     {
-        if (!CanAdd || selection.Count == 0 || selection.Any(item => !Results.Contains(item))) return;
+        if (!CanAdd || !IsCurrentSelection(selection)) return;
         IsAddingToStaging = true;
         Feedback = "正在检查文件并加入暂存区…";
         try
@@ -334,7 +371,7 @@ public partial class SearchViewModel : ObservableObject
     public void OpenLocation(SearchResultItem item) { if (CanUseResults && Results.Contains(item)) Interact(() => interaction!.Reveal(item.File)); }
     public void CopySelection(IReadOnlyList<SearchResultItem> selection, bool namesOnly)
     {
-        if (!CanUseResults || selection.Count == 0 || selection.Any(item => !Results.Contains(item))) return;
+        if (!IsCurrentSelection(selection)) return;
         Interact(() =>
         {
             interaction!.CopyText(string.Join(Environment.NewLine, selection.Select(item => namesOnly ? item.File.Name : item.FullPath)));
@@ -364,7 +401,7 @@ public partial class SearchViewModel : ObservableObject
         };
     }
 
-    private async Task RunAsync(bool append, bool debounce)
+    private async Task RunAsync(bool append, bool debounce, bool backwards = false)
     {
         using var cancellation = new CancellationTokenSource();
         var previous = pending;
@@ -376,7 +413,11 @@ public partial class SearchViewModel : ObservableObject
         previous?.Cancel();
         if (version != generation) return;
         var token = cancellation.Token;
-        var request = append && completedRequest is not null ? completedRequest with { Offset = fetched } : Request();
+        var request = append && completedRequest is not null ? completedRequest with
+        {
+            Offset = backwards ? Math.Max(0, windowStart - completedRequest.PageSize) : fetched
+        } : Request();
+        retryPrevious = backwards;
         needsSearch = false;
         HasError = false; HasPageError = false; IsCancelled = false; Message = string.Empty; Feedback = string.Empty;
         IsLoadingMore = append; IsBusy = true;
@@ -389,7 +430,7 @@ public partial class SearchViewModel : ObservableObject
         }
         if (!HasSearchSource)
         {
-            Results = []; fetched = 0; Total = 0; SelectedItem = null; SelectionCount = 0; completedRequest = null; completedBatch = null;
+            Results = []; windowStart = pinnedBefore = fetched = 0; Total = 0; SelectedItem = null; SelectionCount = 0; completedRequest = null; completedBatch = null;
             PreviewContent = null;
             pending = null; IsBusy = false; Status = "选择文件夹以查看内容";
             OnPropertyChanged(nameof(ShowEmpty));
@@ -443,24 +484,30 @@ public partial class SearchViewModel : ObservableObject
             var batchFiles = request.Scope == SearchScope.Batch ? batch().ToArray() : Array.Empty<SearchFile>();
             var page = await search.SearchAsync(request, batchFiles, progress, token);
             if (version != generation || token.IsCancellationRequested) return;
-            if (append && page.IndexGeneration is not null && resultGeneration != page.IndexGeneration)
+            if (append)
             {
-                page = await search.SearchAsync(request with { Offset = 0, PageSize = checked(fetched + request.PageSize) },
-                    batchFiles, null, token);
-                if (version != generation || token.IsCancellationRequested) return;
-                ReconcileRows(page.Items, PathComparer(request.Scope));
-                fetched = page.Items.Count;
-            }
-            else if (append)
-            {
-                var paths = Results.Select(i => i.FullPath).ToHashSet(PathComparer(request.Scope));
-                foreach (var file in page.Items)
-                    if (paths.Add(file.FullPath)) Results.Add(new(file, ColumnWidths));
-                fetched += page.Items.Count;
+                var start = backwards ? request.Offset : Math.Max(windowStart, fetched + page.Items.Count - WindowSize);
+                if (page.IndexGeneration is not null && resultGeneration != page.IndexGeneration)
+                {
+                    // Never concatenate pages from different committed snapshots.
+                    var size = Math.Min(WindowSize, fetched - windowStart + request.PageSize);
+                    start = ClampStart(start, size, page.Total);
+                    page = await search.SearchAsync(request with { Offset = start, PageSize = size }, batchFiles, null, token);
+                    if (version != generation || token.IsCancellationRequested) return;
+                    ApplyWindow(start, page.Items, request.Scope, page.Total);
+                }
+                else
+                {
+                    var resident = Results.Skip(pinnedBefore).Take(fetched - windowStart).Select(row => row.File);
+                    var files = backwards ? page.Items.Take(windowStart - request.Offset).Concat(resident).Take(WindowSize)
+                        : resident.Concat(page.Items).Skip(start - windowStart);
+                    ApplyWindow(start, files.ToArray(), request.Scope, page.Total);
+                }
             }
             else
             {
-                if (showingContentPreview) ReconcileRows(page.Items, PathComparer(request.Scope));
+                if (showingContentPreview || request == completedRequest && windowStart == 0 && fetched <= request.PageSize && pinnedBefore == 0)
+                    ReconcileRows(page.Items, PathComparer(request.Scope));
                 else
                 {
                     SelectedItem = null;
@@ -468,6 +515,7 @@ public partial class SearchViewModel : ObservableObject
                     PreviewContent = previewContent;
                     Results = new(page.Items.DistinctBy(file => file.FullPath, PathComparer(request.Scope)).Select(file => new SearchResultItem(file, ColumnWidths)));
                 }
+                windowStart = pinnedBefore = 0;
                 fetched = page.Items.Count;
             }
             resultGeneration = page.IndexGeneration;
@@ -478,7 +526,7 @@ public partial class SearchViewModel : ObservableObject
             completedRequest = request with { Offset = 0 };
             completedBatch = request.Scope == SearchScope.Batch ? batchFiles : null;
             Status = $"{resultSource} · {stopwatch.ElapsedMilliseconds:N0} ms";
-            if (page.Items.Count == 0 && fetched < Total) { fetched = (int)Math.Min(Total, int.MaxValue); Feedback = "索引在查询期间发生变化，请刷新获取最新结果。"; }
+            if (!backwards && page.Items.Count == 0 && fetched < Total) { fetched = (int)Math.Min(Total, int.MaxValue); Feedback = "索引在查询期间发生变化，请刷新获取最新结果。"; }
         }
         catch (OperationCanceledException) { if (version == generation) { IsCancelled = true; Status = "已取消搜索 · 可修改条件或刷新"; } }
         catch (Exception e)
@@ -534,13 +582,19 @@ public partial class SearchViewModel : ObservableObject
                 indexDirty = false;
                 var request = completedRequest;
                 if (request is null || request != Request()) return;
-                var page = await search.SearchAsync(request with { PageSize = Math.Max(request.PageSize, fetched) },
-                    [], null, token);
+                var size = Math.Max(request.PageSize, fetched - windowStart);
+                var start = windowStart;
+                var page = await search.SearchAsync(request with { Offset = start, PageSize = size }, [], null, token);
+                token.ThrowIfCancellationRequested();
+                if (start > 0 && start >= page.Total)
+                {
+                    start = ClampStart(start, size, page.Total);
+                    page = await search.SearchAsync(request with { Offset = start, PageSize = size }, [], null, token);
+                }
                 if (token.IsCancellationRequested || !active || completedRequest != request) return;
                 var source = SourceLabel(page);
-                bool changed = ReconcileRows(page.Items, PathComparer(request.Scope)) || Total != page.Total || resultSource != source;
+                bool changed = ApplyWindow(start, page.Items, request.Scope, page.Total) || Total != page.Total || resultSource != source;
                 refreshDelayMs = changed ? NormalRefreshMs : Math.Min(6000, 2 * refreshDelayMs);
-                fetched = page.Items.Count;
                 Total = page.Total;
                 resultGeneration = page.IndexGeneration;
                 IsPartialIndex = page.IsPartialIndex;
@@ -577,6 +631,43 @@ public partial class SearchViewModel : ObservableObject
                 }
             }
         }
+    }
+
+    private static int ClampStart(int start, int size, long total) =>
+        (int)Math.Min(start, Math.Max(0, total - size));
+
+    private bool ApplyWindow(int start, IReadOnlyList<SearchFile> files, SearchScope scope, long total)
+    {
+        var comparer = PathComparer(scope);
+        var prior = pinnedBefore;
+        pinnedBefore = 0;
+        var end = start + files.Count;
+        var rows = files;
+        if (SelectionCount > 0)
+        {
+            var keep = ReadSelection?.Invoke().ToHashSet() ?? [];
+            if (SelectedItem is { } detail) keep.Add(detail);
+            var before = new List<SearchFile>();
+            var after = new List<SearchFile>();
+            var paths = files.Select(x => x.FullPath).ToHashSet(comparer);
+            // A selection outside the resident interval is the only extra data
+            // held across page turns. Rows removed inside a refreshed page expire.
+            for (int i = 0; i < Results.Count; i++)
+            {
+                var item = Results[i];
+                if (!keep.Contains(item) || paths.Contains(item.FullPath)) continue;
+                var oldRank = windowStart + i - prior;
+                if (start > 0 && (i < prior || oldRank < start)) before.Add(item.File);
+                else if ((oldRank >= fetched || start < windowStart && oldRank >= end && end < fetched) && end < total) after.Add(item.File);
+            }
+            pinnedBefore = before.Count;
+            rows = [.. before, .. files, .. after];
+        }
+        PreviousPageAnchor = start < windowStart ? prior : null;
+        windowStart = start;
+        fetched = end;
+        try { return ReconcileRows(rows, comparer); }
+        finally { PreviousPageAnchor = null; }
     }
 
     // Keep the ItemsSource and surviving row objects so a background change
@@ -629,6 +720,7 @@ public partial class SearchViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanUseResults));
         OnPropertyChanged(nameof(CanLoadMore));
+        OnPropertyChanged(nameof(CanLoadPrevious));
         OnPropertyChanged(nameof(CanAdd));
         OnPropertyChanged(nameof(ResultCountLabel));
     }

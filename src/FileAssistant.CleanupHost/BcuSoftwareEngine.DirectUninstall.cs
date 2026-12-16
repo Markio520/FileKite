@@ -21,20 +21,27 @@ internal sealed partial class BcuSoftwareEngine
         // Direct directory and Steam plans have already checked every other registered location.
         var exclusivePath = !plan.UseWindowsInstaller || plan.InstallPath.Length > 0 &&
             !otherLocations.Any(location => Overlaps(location, plan.InstallPath));
-        return scan with
+        var eligible = new List<CleanupResidue>();
+        var unconfirmed = new List<CleanupResidue>();
+        foreach (var candidate in scan.Residues)
         {
-            DirectPlan = plan,
-            Residues = scan.Residues.Select(candidate => candidate with
-            {
-                AutoCleanRegistry = IsOwnedRegistryResidue(candidate, selected, exclusivePath ? plan.InstallPath : "", uniqueName)
-            }).Where(candidate => (candidate.Confidence >= 5 || candidate.AutoCleanRegistry) &&
-                (candidate.Kind is ResidueKind.File or ResidueKind.Directory
-                    ? !plan.UseWindowsInstaller && selected.InstallerType != nameof(UninstallerType.Steam) &&
-                        !Overlaps(candidate.Path, plan.InstallPath) && !Overlaps(candidate.Path, OwnProfileDirectory) &&
-                        !otherLocations.Any(location => Overlaps(candidate.Path, location))
-                    : !Overlaps(candidate.Path, plan.Registration.Path) &&
-                        !others.Any(other => !string.IsNullOrEmpty(other.RegistryPath) && Overlaps(candidate.Path, other.RegistryPath)))).ToArray()
-        };
+            var file = candidate.Kind is ResidueKind.File or ResidueKind.Directory;
+            // The install tree and the registration already have distinct, mandatory reviews.
+            if (file && plan.InstallPath.Length > 0 && CleanupPathPolicy.Within(candidate.Path, plan.InstallPath) ||
+                !file && CleanupPathPolicy.Within(candidate.Path, plan.Registration.Path)) continue;
+            var ownedRegistry = IsOwnedRegistryResidue(candidate, selected, exclusivePath ? plan.InstallPath : "", uniqueName);
+            var isolated = file
+                ? !plan.UseWindowsInstaller && selected.InstallerType != nameof(UninstallerType.Steam) &&
+                    !Overlaps(candidate.Path, plan.InstallPath) && !Overlaps(candidate.Path, OwnProfileDirectory) &&
+                    !otherLocations.Any(location => Overlaps(candidate.Path, location))
+                : !Overlaps(candidate.Path, plan.Registration.Path) &&
+                    !others.Any(other => !string.IsNullOrEmpty(other.RegistryPath) && Overlaps(candidate.Path, other.RegistryPath));
+            if (isolated && (candidate.Confidence >= 5 || ownedRegistry))
+                eligible.Add(candidate with { AutoCleanRegistry = ownedRegistry });
+            else
+                unconfirmed.Add(candidate);
+        }
+        return scan with { DirectPlan = plan, Residues = eligible.ToArray(), UnconfirmedResidues = unconfirmed.ToArray() };
     }
 
     private static bool IsOwnedRegistryResidue(CleanupResidue item, InstalledSoftware software, string directory, bool uniqueName)
@@ -149,7 +156,7 @@ internal sealed partial class BcuSoftwareEngine
 
         CleanupResidue Create(ResidueKind kind, string path, string reason) => new(
             RegistryCleanup.Hash(new { kind, path }), kind, path, null, 5, reason,
-            RegistryCleanup.Fingerprint(kind, path, null, token), fresh.Id);
+            RegistryCleanup.Fingerprint(kind, path, null, token, out var bytes), fresh.Id) { LogicalBytes = bytes };
     }
 
     private static string? DirectDirectory(ApplicationUninstallerEntry entry)

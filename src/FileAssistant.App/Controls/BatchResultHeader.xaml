@@ -22,6 +22,8 @@
                 <ColumnDefinition Width="34" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
+            <FontIcon x:Name="WarningBadge" Visibility="Collapsed" Glyph="&#xE7BA;" FontSize="20"
+                      Foreground="{ThemeResource SystemFillColorCautionBrush}" />
             <Border x:Name="CheckBadge" Width="34" Height="34" CornerRadius="17" BorderThickness="1.2"
                     Background="{ThemeResource WorkspaceDiffAddedBackgroundBrush}" BorderBrush="{ThemeResource WorkspaceSuccessBrush}"
                     HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">

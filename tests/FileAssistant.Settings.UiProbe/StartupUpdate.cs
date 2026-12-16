@@ -73,7 +73,8 @@ internal sealed partial class Probe
             var installable = Popup()!;
             await Until(() => Elements(installable).OfType<Button>().Any(b => Equals(b.Content, InterfaceText.Get("立即更新", "Update now"))),
                 "Missing localized install button for a compatible release.");
-            Require(Elements(installable).OfType<HyperlinkButton>().Any(b => b.NavigateUri == future.Page),
+            Require(Elements(installable).OfType<StackPanel>().SelectMany(panel => panel.Children)
+                .OfType<HyperlinkButton>().Any(b => b.NavigateUri == future.Page),
                 "A compatible release must retain its manual link.");
             installable.Hide();
             await prompt;
@@ -84,23 +85,34 @@ internal sealed partial class Probe
         try
         {
             await Preferences.UpdateAsync(s => s with { Language = InterfaceLanguage.SimplifiedChinese, AllowInAppUpdates = true, AutoDownloadUpdates = true });
-            bool backgroundStaged = false;
+            int downloads = 0;
+            var staged = new TaskCompletionSource<DownloadedRelease>(TaskCreationOptions.RunContinuationsAsynchronously);
             var silentPrompt = (Task)runCore.Invoke(this,
                 [root, "1.1.0", (Func<bool>)(() => true),
                 (Func<Task<PublishedRelease?>>)(() => Task.FromResult<PublishedRelease?>(future)),
                 (Func<Uri, Task>)(page => { visited = page; return Task.CompletedTask; }),
                 (Func<PublishedRelease, CancellationToken, Task<DownloadedRelease>>)((_, _) =>
                 {
-                    backgroundStaged = true;
-                    return Task.FromResult(new DownloadedRelease(stagedFile, new string('a', 64)));
+                    downloads++;
+                    return staged.Task;
                 })])!;
             await Until(() => Popup() is not null, "Silent pre-download did not open the ready-to-install prompt.");
             var readyDialog = Popup()!;
-            Require(backgroundStaged, "Silent background download delegate was not invoked.");
+            await Until(() => downloads == 1 && Elements(readyDialog).OfType<ProgressBar>().Any(p => p.Visibility == Visibility.Visible),
+                "The announcement and progress must be visible before the download completes.");
+            Require(Elements(readyDialog).OfType<Button>().Any(b => Equals(b.Content, "取消下载") && b.Visibility == Visibility.Visible),
+                "Automatic downloads must have an explicit cancel button.");
+            InvokeButton(Elements(readyDialog).OfType<Button>().Single(b => Equals(b.Content, "后台继续")));
+            await silentPrompt;
+            var reopened = Check(true, future);
+            await Until(() => Popup() is not null, "Failed to reopen announcement during pre-download.");
+            readyDialog = Popup()!;
+            staged.SetResult(new DownloadedRelease(stagedFile, new string('a', 64)));
             await Until(() => Elements(readyDialog).OfType<Button>().Any(b => Equals(b.Content, "安装并重启")),
                 "Pre-staged silent update dialog did not display the one-click install button.");
+            Require(downloads == 1, "Reopening the announcement started a second transfer.");
             readyDialog.Hide();
-            await silentPrompt;
+            await reopened;
         }
         finally { File.Delete(stagedFile); }
         await Preferences.UpdateAsync(s => s with { Language = InterfaceLanguage.English, AllowInAppUpdates = false });
@@ -121,9 +133,23 @@ internal sealed partial class Probe
             Require(!await blocked && Copy.IsRunning, "An update interrupted a running copy task.");
         }
         finally { Copy.IsRunning = false; }
+        var due = typeof(MainApp).GetMethod("TryBeginScheduledCheck", InstancePrivate)!;
+        var now = DateTimeOffset.UtcNow;
+        bool Due(TimeSpan delay) => (bool)due.Invoke(this, [now + delay])!;
+        Require(Due(TimeSpan.Zero) && !Due(TimeSpan.FromMinutes(1)) && Due(TimeSpan.FromHours(12)),
+            "Activation and timer callbacks must share a twelve-hour throttle.");
+        typeof(MainApp).GetMethod("StartUpdateChecks", InstancePrivate)!.Invoke(this, null);
+        Window.AppWindow.Hide();
+        await Check(true, future);
+        Require(Popup() is null, "A hidden tray window opened a release announcement.");
+        typeof(MainApp).GetMethod("RestoreMain", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(null, null);
+        await Until(() => Popup() != null, "A release detected in the tray did not appear on activation.");
+        Popup()!.Hide();
         evidence.Add(new { queries, offlineSilent = true, networkFailureSilent = true, laterRetainsPrompt = true,
             skippedVersion = Preferences.Current.SkippedUpdateVersion, visited = visited!.AbsoluteUri, futureReleaseShown = true,
-            localizedInstallActions = 3, manualFallback = true, busyUpdateBlocked = true });
+            localizedInstallActions = 3, manualFallback = true, busyUpdateBlocked = true,
+            sharedDownload = true, announcementBeforeCompletion = true, trayActivation = true, checkIntervalHours = 12 });
     }
 
     private static async Task VerifyAndCaptureAnnouncement(ContentDialog dialog, string name)

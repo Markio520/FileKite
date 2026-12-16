@@ -50,6 +50,7 @@ public sealed class StagingImportButton : UserControl
     private readonly Button chevronButton;
     private readonly Flyout quickFlyout;
     private readonly StackPanel menuStack;
+    private readonly ScrollViewer scroll;
 
     public event RoutedEventHandler? PickerRequested;
     public event EventHandler<StagingQuickImportEventArgs>? QuickImportRequested;
@@ -79,13 +80,37 @@ public sealed class StagingImportButton : UserControl
         presenterStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 296d));
         presenterStyle.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 320d));
 
+        scroll = new ScrollViewer
+        {
+            Content = menuStack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        scroll.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key is not (Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down or Windows.System.VirtualKey.Home or Windows.System.VirtualKey.End)) return;
+            var items = menuStack.Children.OfType<Button>().Where(b => b.IsEnabled).ToArray();
+            if (items.Length == 0) return;
+            int current = Array.FindIndex(items, b => b.FocusState != FocusState.Unfocused);
+            var next = args.Key switch
+            {
+                Windows.System.VirtualKey.Home => 0,
+                Windows.System.VirtualKey.End => items.Length - 1,
+                Windows.System.VirtualKey.Up => Math.Max(0, current - 1),
+                _ => Math.Min(items.Length - 1, current + 1)
+            };
+            items[next].Focus(FocusState.Keyboard);
+            items[next].StartBringIntoView();
+            args.Handled = true;
+        };
+        ActualThemeChanged += (_, _) => scroll.RequestedTheme = ActualTheme;
         quickFlyout = new Flyout
         {
             Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
             FlyoutPresenterStyle = presenterStyle,
-            Content = menuStack
+            Content = scroll
         };
         quickFlyout.Opening += QuickFlyout_Opening;
+        quickFlyout.Opened += (_, _) => menuStack.Children.OfType<Button>().FirstOrDefault(b => b.IsEnabled)?.Focus(FocusState.Programmatic);
 
         chevronButton = new Button
         {
@@ -134,6 +159,9 @@ public sealed class StagingImportButton : UserControl
 
     private void QuickFlyout_Opening(object? sender, object e)
     {
+        scroll.MaxHeight = Math.Clamp((XamlRoot?.Size.Height ?? 700) - 130, 120, 440);
+        scroll.RequestedTheme = ActualTheme;
+        scroll.ChangeView(null, 0, null, true);
         menuStack.Children.Clear();
         var captionStyle = (Style)Application.Current.Resources["WorkspaceCaptionStyle"];
         var itemStyle = (Style)Application.Current.Resources["WorkspaceQuickMenuItemStyle"];

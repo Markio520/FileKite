@@ -18,17 +18,17 @@ public sealed partial class PathEvidence
     private static Inventory? CachedInventory;
     private static DateTimeOffset CachedInventoryAt;
 
-    private static Inventory ReadInventory()
+    private static Inventory ReadInventory(bool refresh = false)
     {
         lock (InventoryGate)
         {
-            if (CachedInventory is not null && DateTimeOffset.UtcNow - CachedInventoryAt < TimeSpan.FromSeconds(60))
+            if (!refresh && CachedInventory is not null && DateTimeOffset.UtcNow - CachedInventoryAt < TimeSpan.FromSeconds(60))
                 return CachedInventory;
         }
         Inventory fresh;
         try
         {
-            var entries = InstalledAppsSnapshot.ReadCached();
+            var entries = refresh ? InstalledAppsSnapshot.ReadFresh() : InstalledAppsSnapshot.ReadCached();
             fresh = new(entries
                 .Select(item => new Installation(
                     item.DisplayName,

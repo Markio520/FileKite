@@ -32,6 +32,14 @@ public static class PngImageSizing
         return true;
     }
 
+    // Bucket by physical pixels so small layout changes share the same disk entry.
+    public static int DisplayEdge(double width, double height, double scale, int fallback)
+    {
+        var edge = Math.Max(width, height) * scale;
+        if (!double.IsFinite(edge) || edge <= 0) return fallback;
+        return (int)Math.Clamp(Math.Ceiling(edge / 64) * 64, 128, 2048);
+    }
+
     public static DecodeTarget ComputeDecodeTarget(ReadOnlySpan<byte> png, int maxEdge)
     {
         if (maxEdge <= 0 || !TryReadDimensions(png, out int w, out int h))
@@ -46,32 +54,57 @@ public static class PngImageSizing
     }
 
 #if WINDOWS
+    // Only small, already decoded tiles stay warm on the UI thread. Content keys
+    // prevent a path reused by a different file from returning a stale bitmap.
+    private static readonly Dictionary<(string Digest, int Edge), (BitmapImage Bitmap, int Cost)> tiles = [];
+    private static int tileBytes;
+    private const int TileBudget = 4 * 1024 * 1024;
+    internal static void ReleaseIdleCache()
+    {
+        tiles.Clear();
+        tileBytes = 0;
+    }
+
     /// <summary>
-    /// Decodes an in-memory PNG byte buffer into a WinUI <see cref="BitmapImage"/> with HiDPI-aware
-    /// <see cref="DecodePixelType.Logical"/> sizing (never upscaling small images).
+    /// Decodes an in-memory PNG byte buffer into a WinUI <see cref="BitmapImage"/> with physical pixel sizing (never upscaling small images).
     /// </summary>
     public static async Task<(BitmapImage Bitmap, DecodeTarget Target)> DecodeBitmapAsync(
         byte[] png,
-        int maxLogicalEdge,
+        int maxPhysicalEdge,
         CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
+        var target = ComputeDecodeTarget(png, maxPhysicalEdge);
+        var small = target.Width is > 0 and <= 512 && target.Height is > 0 and <= 512 && png.Length <= 512 * 1024;
+        var key = small ? (System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png)), maxPhysicalEdge) : default;
+        if (small && tiles.TryGetValue(key, out var hit)) return (hit.Bitmap, target);
         using var input = new MemoryStream(png, writable: false);
         using var stream = input.AsRandomAccessStream();
-        var target = ComputeDecodeTarget(png, maxLogicalEdge);
         var bitmap = new BitmapImage();
         if (target.DecodeWidth is { } dw)
         {
             bitmap.DecodePixelWidth = dw;
-            bitmap.DecodePixelType = DecodePixelType.Logical;
+            bitmap.DecodePixelType = DecodePixelType.Physical;
         }
         else if (target.DecodeHeight is { } dh)
         {
             bitmap.DecodePixelHeight = dh;
-            bitmap.DecodePixelType = DecodePixelType.Logical;
+            bitmap.DecodePixelType = DecodePixelType.Physical;
         }
-        await bitmap.SetSourceAsync(stream);
+        await bitmap.SetSourceAsync(stream).AsTask(token);
         token.ThrowIfCancellationRequested();
+        if (small && !tiles.ContainsKey(key))
+        {
+            var cost = target.Width * target.Height * 4;
+            while (tiles.Count >= 48 || tileBytes + cost > TileBudget)
+            {
+                var first = tiles.First();
+                tiles.Remove(first.Key);
+                tileBytes -= first.Value.Cost;
+            }
+            tiles.Add(key, (bitmap, cost));
+            tileBytes += cost;
+        }
         return (bitmap, target);
     }
 #endif

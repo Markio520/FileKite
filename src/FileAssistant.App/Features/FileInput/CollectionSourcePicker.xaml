@@ -18,6 +18,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- Band 1: Modal Header ("从暂存区导入" + Target Badge Pill + Close Icon) -->
@@ -96,7 +97,7 @@
                 Grid.Column="2"
                 ItemClicked="Breadcrumb_Click"
                 VerticalAlignment="Center"
-                AutomationProperties.Name="暂存区当前目录路径">
+                controls:WorkspaceLocalization.Name="暂存区当前目录路径">
                 <BreadcrumbBar.ItemTemplate>
                     <DataTemplate x:DataType="workspace:FolderBreadcrumb">
                         <controls:BreadcrumbLabel>
@@ -113,13 +114,14 @@
             <controls:SelectionDropDown
                 x:Name="TypeFilter"
                 Grid.Column="3"
-                Width="104"
+                controls:WorkspaceLocalization.Options="True"
+                MinWidth="104"
                 MinHeight="30"
                 Style="{StaticResource WorkspaceToolbarSelectorStyle}"
                 VerticalAlignment="Center"
                 ItemsSource="{x:Bind workspace:WorkspaceSelectionOptions.Types}"
                 SelectionCommitted="TypeFilter_SelectionCommitted"
-                AutomationProperties.Name="按文件类型筛选" />
+                controls:WorkspaceLocalization.Name="按文件类型筛选" />
             <Grid Grid.Column="4" VerticalAlignment="Center">
                 <TextBox
                     x:Name="SearchBox"
@@ -174,7 +176,7 @@
                         CanReorderItems="False"
                         SelectionChanged="FolderTree_SelectionChanged"
                         ItemContainerStyle="{StaticResource WorkspaceFolderTreeItemStyle}"
-                        AutomationProperties.Name="暂存区分组目录树">
+                        controls:WorkspaceLocalization.Name="暂存区分组目录树">
                         <TreeView.ItemTemplate>
                             <DataTemplate x:DataType="TreeViewNode">
                                 <Grid ColumnSpacing="6" ToolTipService.ToolTip="{x:Bind ((local:StagingTreeNodeItem)Content).Name, Mode=OneWay}">
@@ -274,7 +276,7 @@
                     ItemContainerStyle="{StaticResource WorkspaceListItemStyle}"
                     SelectionChanged="Files_SelectionChanged"
                     KeyDown="Files_KeyDown"
-                    AutomationProperties.Name="暂存区文件夹和文件列表">
+                    controls:WorkspaceLocalization.Name="暂存区文件夹和文件列表">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="workspace:WorkspaceFile">
                             <Grid
@@ -297,20 +299,20 @@
                                     HorizontalAlignment="Center" />
                                 <TextBlock
                                     Grid.Column="1"
-                                    Text="{x:Bind Name}"
+                                    Text="{x:Bind DisplayName, Mode=OneWay}"
                                     FontSize="12.5"
                                     TextTrimming="CharacterEllipsis"
                                     VerticalAlignment="Center" />
                                 <TextBlock
                                     Grid.Column="2"
-                                    Text="{x:Bind PickerTypeLabel}"
+                                    controls:WorkspaceLocalization.Text="{x:Bind PickerTypeLabel}"
                                     FontSize="11.5"
                                     Foreground="{ThemeResource WorkspaceSecondaryBrush}"
                                     TextTrimming="CharacterEllipsis"
                                     VerticalAlignment="Center" />
                                 <TextBlock
                                     Grid.Column="3"
-                                    Text="{x:Bind PickerSizeOrCountLabel}"
+                                    controls:WorkspaceLocalization.Text="{x:Bind PickerSizeOrCountLabel}"
                                     FontSize="11.5"
                                     Foreground="{ThemeResource WorkspaceSecondaryBrush}"
                                     HorizontalAlignment="Right"
@@ -337,9 +339,12 @@
             </Grid>
         </Grid>
 
+        <TextBlock x:Name="IncludedHint" Grid.Row="3" Padding="16,5" TextWrapping="Wrap"
+                   Foreground="{ThemeResource WorkspaceAccentBrush}" Visibility="Collapsed" />
+
         <!-- Band 4: Unified Single-Row / Stacked-Left Footer -->
         <Border
-            Grid.Row="3"
+            Grid.Row="4"
             Padding="16,10"
             CornerRadius="0,0,11,11"
             Background="{ThemeResource WorkspacePaneBrush}"
@@ -351,9 +356,10 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                 <!-- Bottom-left destination pill + preserve structure checkbox -->
                 <StackPanel
-                    x:Name="DestinationRegion"
+                    x:Name="DestinationRegion" Grid.ColumnSpan="2"
                     Spacing="5"
                     VerticalAlignment="Center"
                     HorizontalAlignment="Left">
@@ -409,7 +415,7 @@
 
                 <!-- Fallback left hint when destination picker is hidden (e.g. Cleanup flat list) -->
                 <TextBlock
-                    x:Name="FlatModeHint"
+                    x:Name="FlatModeHint" Grid.ColumnSpan="2" TextWrapping="Wrap"
                     controls:WorkspaceLocalization.Text="原文件位置不变，重复项自动跳过"
                     Style="{StaticResource WorkspaceCaptionStyle}"
                     VerticalAlignment="Center"
@@ -417,7 +423,7 @@
 
                 <!-- Bottom-right live dedup count + Clear + Cancel + Primary Import -->
                 <StackPanel
-                    Grid.Column="1"
+                    Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Right" Margin="0,6,0,0"
                     Orientation="Horizontal"
                     Spacing="8"
                     VerticalAlignment="Center">

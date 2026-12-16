@@ -160,7 +160,7 @@ public sealed partial class FileInputView : IDropTargetHandler
         var menu = new MenuFlyout { MenuFlyoutPresenterStyle = (Style)resources["ActionDropDownPresenterStyle"] };
         void Add(string label, Func<Task> action)
         {
-            var item = new MenuFlyoutItem { Text = label, Style = (Style)resources["ActionDropDownItemStyle"], IsEnabled = model.CanReceiveFiles && InputEnabled };
+            var item = new MenuFlyoutItem { Text = WorkspaceLocalization.Translate(label), Style = (Style)resources["ActionDropDownItemStyle"], IsEnabled = model.CanReceiveFiles && InputEnabled };
             item.Click += async (_, _) =>
             {
                 if (ReferenceEquals(model, ViewModel) && InputEnabled && model.CanReceiveFiles && model.HasFolder(folder)) await action();

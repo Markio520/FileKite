@@ -14,7 +14,6 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
     private FileSystemWatcher? watcher;
     private bool overflow, journalDisabled, initialized, stopped;
     private JournalCursor? cursor;
-    private long lastCheckpoint = Environment.TickCount64;
     private long nextStorageCheck, nextWalCheck;
     private JournalCursor? savedCursor;
     private SpaceIdentity identity;
@@ -24,6 +23,22 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
     public IndexInfo? Current => Volatile.Read(ref current);
     public bool IsWriting => writer.CurrentCount == 0;
     public bool IsInitialized => Volatile.Read(ref initialized);
+    // Only a durable journal can absorb a longer gap. Watchers still need their
+    // regular drain to avoid overflowing the bounded notification queue.
+    public bool CanDeferMonitor => IsInitialized && watcher == null && cursor.HasValue;
+    public bool HasJournalBacklog()
+    {
+        if (!writer.Wait(0)) return false;
+        try
+        {
+            if (stopped || !CanDeferMonitor || cursor is not { } from) return false;
+            var head = journal.Head(root);
+            return head is null || !head.Value.Contains(from) || head.Value.Next - from.Next >= 1024 * 1024;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return true; }
+        finally { writer.Release(); }
+    }
+
     private volatile bool searchNamesReady;
     public bool HasSearchNames => searchNamesReady;
 
@@ -118,8 +133,8 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
                 LiveIndexState? saved = null;
                 try
                 {
-                    saved = store.GetLiveState();
-                    if (saved is not null) store.PrepareLiveSearch(token);
+                    saved = store.GetLiveState(out bool extensionReady);
+                    if (saved is not null && !extensionReady) store.PrepareLiveSearch(token);
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested && IndexStore.IsRecoverableCorruption(ex))
                 {
@@ -160,7 +175,9 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             {
                 try
                 {
-                    CatchUp(token);
+                    // Only a rebuild can take an unbounded time between reading
+                    // the head and opening the pass. Do not query an idle volume twice.
+                    CatchUp(token, rebuild ? null : head);
                 }
                 catch (JournalUnavailableException)
                 {
@@ -301,7 +318,6 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             current = await RunBuildOnceAsync().ConfigureAwait(false);
         }
         cursor = savedCursor = start;
-        lastCheckpoint = Environment.TickCount64;
     }
 
     private static HashSet<string> FrequentDirectories(string root)
@@ -327,10 +343,14 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
     }
 
     private sealed class JournalUnavailableException(string message, Exception? cause = null) : IOException(message, cause);
-    private void CatchUp(CancellationToken token)
+    private void CatchUp(CancellationToken token, JournalHead? observed = null)
     {
+        if (observed is { } unchanged && cursor is { } saved && unchanged.Contains(saved) && unchanged.Next == saved.Next)
+        {
+            return;
+        }
         using var pass = journal.OpenPass(root);
-        var target = journal.Head(root) ?? throw new JournalUnavailableException("变更日志不可用。");
+        var target = observed ?? journal.Head(root) ?? throw new JournalUnavailableException("变更日志不可用。");
         if (cursor is not { } from || !target.Contains(from))
             throw new JournalUnavailableException("变更日志已替换或早期记录已过期。");
         while (from.Next < target.Next)
@@ -338,6 +358,7 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             // Reconciliation reads the current disk state. Repeated writes to the same name
             // need one lookup, while both parents/names of a move and all reason bits matter.
             var reasons = new Dictionary<JournalChange, uint>();
+            var limit = initialized ? 2048 : 8192;
             do
             {
                 token.ThrowIfCancellationRequested();
@@ -362,7 +383,7 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             }
             // The frozen head bounds the read. Repeated writes consume no additional retained
             // memory. Split only when distinct identities/names fill a bounded working set.
-            while (from.Next < target.Next && reasons.Count < 16384);
+            while (from.Next < target.Next && reasons.Count < limit);
             if (reasons.Count != 0 || !initialized)
             {
                 var changes = reasons.Select(pair => pair.Key with { Reason = pair.Value }).ToArray();
@@ -373,7 +394,10 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             cursor = from;
         }
 
-        if (Environment.TickCount64 - lastCheckpoint >= 60000)
+        // A cursor-only write creates another USN record for our own database.
+        // Keep a bounded tail of no-op records in memory; the next real patch or
+        // orderly shutdown flushes it. A crash simply replays from the older cursor.
+        if (savedCursor is { } durable && from.Next - durable.Next >= 1024 * 1024)
             SaveCursor();
     }
 
@@ -385,7 +409,6 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
             savedCursor = end;
         }
 
-        lastCheckpoint = Environment.TickCount64;
     }
 
     private void StartWatcher()
@@ -446,7 +469,7 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
         {
             if (overflow)
                 return;
-            if (queued.Count >= 8192)
+            if (queued.Count >= 8192 && !queued.Contains(path))
             {
                 overflow = true;
                 queued.Clear();
@@ -461,6 +484,7 @@ internal sealed class TrackedLocation(string root, IndexStore store, string excl
     {
         lock (queueLock)
         {
+            if (!overflow && queued.Count == 0) return ([], false);
             var result = (queued.ToArray(), overflow);
             queued.Clear();
             overflow = false;

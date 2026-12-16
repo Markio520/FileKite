@@ -34,11 +34,10 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock
-                    Text="{x:Bind DisplayName}"
-                    FontSize="12.5"
-                    TextTrimming="CharacterEllipsis"
-                    VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <FontIcon Visibility="{x:Bind IsWarning}" Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                    <TextBlock Text="{x:Bind DisplayName}" MaxWidth="220" TextTrimming="CharacterEllipsis" FontSize="12.5" VerticalAlignment="Center" />
+                </StackPanel>
                 <TextBlock
                     Grid.Column="1"
                     Text="{x:Bind SourceDetail}"
@@ -102,6 +101,7 @@
                                 Foreground="{ThemeResource WorkspaceCategoryFolderBrush}"
                                 VerticalAlignment="Center" />
                             <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
+                                <FontIcon HorizontalAlignment="Left" Visibility="{x:Bind IsWarningGroup}" Glyph="&#xE7BA;" FontSize="14" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
                                 <TextBlock
                                     Text="{x:Bind FolderDisplayPath}"
                                     FontSize="12.5"
@@ -149,8 +149,16 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid Padding="12,8,12,8">
-        <ListView
+    <Grid Padding="12,8,12,8" RowSpacing="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <StackPanel Orientation="Horizontal" Spacing="6" Visibility="{x:Bind ViewModel.HasTargetFolderGroups, Mode=OneWay}">
+            <Button Style="{StaticResource OpPillButtonStyle}" controls:WorkspaceLocalization.Content="全部展开" Tag="expand" Click="ExpandGroups_Click" />
+            <Button Style="{StaticResource OpPillButtonStyle}" controls:WorkspaceLocalization.Content="全部折叠" Tag="collapse" Click="ExpandGroups_Click" />
+        </StackPanel>
+        <ListView Grid.Row="1"
             ItemsSource="{x:Bind ViewModel.TargetFolderGroups, Mode=OneWay}"
             ItemTemplate="{StaticResource TargetGroupTemplate}"
             ItemContainerStyle="{StaticResource TargetGroupContainerStyle}"
@@ -159,7 +167,7 @@
             Padding="0,0,0,48"
             controls:WorkspaceLocalization.Name="按目标文件夹归档预览" />
 
-        <ContentControl
+        <ContentControl Grid.Row="1"
             Style="{StaticResource WorkspaceCenteredStateStyle}"
             Visibility="{x:Bind ViewModel.ShowEmptyTargetFoldersNotice, Mode=OneWay}">
             <Border

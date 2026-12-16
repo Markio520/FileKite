@@ -76,7 +76,7 @@ public sealed partial class SpaceAnalysisView
             folderBranches[id] = branch = new();
         if (branch.Loading) return;
         branch.Loading = true;
-        _ = ReadChildrenAsync(snapshot, id, folderNodes[id], branch, model.LogicalSize, folderLifetime.Token);
+        model.TrackFolderRead(ReadChildrenAsync(snapshot, id, folderNodes[id], branch, model.LogicalSize, folderLifetime.Token));
     }
 
     private async Task ReadChildrenAsync(SpaceSnapshot snapshot, int id, TreeViewNode node, FolderBranch branch,
@@ -97,13 +97,20 @@ public sealed partial class SpaceAnalysisView
                     node.Children.RemoveAt(node.Children.Count - 1);
                 foreach (var child in result.Items)
                 {
+                    if (branch.Loaded != 0 && branch.Loaded % 45 == 0)
+                    {
+                        changingTree = false;
+                        await Task.Yield();
+                        if (token.IsCancellationRequested || !ReferenceEquals(snapshot, shownSnapshot)) return;
+                        changingTree = true;
+                    }
                     if (!folderNodes.TryGetValue(child.Id, out var row)) row = CreateFolderNode(snapshot, child, result.ParentBytes);
                     else node.Children.Remove(row);
                     node.Children.Insert(branch.Loaded++, row);
                 }
                 if (branch.Loaded < result.Total)
                 {
-                    var label = $"显示更多目录（剩 {result.Total - branch.Loaded:N0}）";
+                    var label = T($"显示更多目录（剩 {result.Total - branch.Loaded:N0}）", $"More folders ({result.Total - branch.Loaded:N0} left)");
                     node.Children.Add(new() { Content = new SpaceFolderRow(id, label, "", 0, label, More: true) });
                 }
                 node.HasUnrealizedChildren = false;
@@ -117,7 +124,7 @@ public sealed partial class SpaceAnalysisView
             if (!token.IsCancellationRequested && ReferenceEquals(snapshot, shownSnapshot))
             {
                 if (branch.Loaded == 0) folderBranches.Remove(id);
-                model.ShowMessage("无法显示子目录。" + error.Message);
+                model.ShowMessage(T("无法显示子目录。", "Could not show subfolders. ") + error.Message);
             }
         }
         finally { branch.Loading = false; }

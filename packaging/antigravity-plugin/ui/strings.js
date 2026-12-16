@@ -76,3 +76,66 @@ export function setLocale(value) {
   document.documentElement.lang = ["zh-CN", "zh-TW", "en"][column];
 }
 export const t = key => labels[key][column];
+
+// Translate known service messages only. Preserve user file names and unknown diagnostics.
+const serviceLabels = {
+  Pending: ["待确认", "待確認", "Pending"],
+  Ready: ["就绪", "就緒", "Ready"],
+  Succeeded: ["成功", "成功", "Succeeded"],
+  Success: ["成功", "成功", "Success"],
+  Cancelled: ["已取消", "已取消", "Cancelled"],
+  Failed: ["失败", "失敗", "Failed"],
+  Partial: ["部分完成", "部分完成", "Partially completed"],
+  Skipped: ["已跳过", "已略過", "Skipped"],
+  Protected: ["受保护", "受保護", "Protected"],
+  NeedsAttention: ["需要处理", "需要處理", "Needs attention"],
+  Healthy: ["正常", "正常", "Healthy"],
+  TargetMissing: ["目标缺失", "目標遺失", "Destination missing"],
+  SourceMissing: ["原位置缺失", "原位置遺失", "Source missing"],
+  LinkBroken: ["联接失效", "連接失效", "Junction broken"],
+  LinkReplaced: ["联接已替换", "連接已替換", "Junction replaced"],
+  Directory: ["文件夹", "資料夾", "Folder"],
+  File: ["文件", "檔案", "File"],
+  Image: ["图像", "影像", "Image"],
+  Text: ["文本", "文字", "Text"],
+  Unsupported: ["不支持", "不支援", "Unsupported"],
+  Unknown: ["未知", "未知", "Unknown"],
+  "PDF 首页": ["PDF 首页", "PDF 首頁", "First PDF page"],
+  "仅预览文件开头": ["仅预览文件开头", "僅預覽檔案開頭", "Showing the beginning of the file"],
+  "暂不支持此格式的内容预览。": ["暂不支持此格式的内容预览。", "目前不支援此格式的內容預覽。", "No preview for this format."],
+  "此位置仍有软件登记或缺少卸载残留证据。请在软件卸载后重新核对。": ["此位置仍有软件登记或缺少卸载残留证据。请在软件卸载后重新核对。", "此位置仍有軟體登錄或缺少解除安裝殘留證據。請解除安裝後重新核對。", "Software is still registered or remnant evidence is missing. Recheck after uninstalling."],
+};
+const serviceMessages = {
+  "Enter an existing destination folder.": ["请输入已有的目标目录。", "請輸入現有的目標資料夾。"],
+  "Supply 1–1000 creation entries.": ["请填写 1–1000 条创建项。", "請填寫 1–1000 個建立項目。"],
+  "FileKite tool failed.": ["纸鸢操作失败。", "紙鳶操作失敗。"],
+  "Expected an absolute local drive path.": ["请输入本地磁盘的绝对路径。", "請輸入本機磁碟的絕對路徑。"],
+  "Staging is busy.": ["暂存筐正忙，请稍后再试。", "暫存區忙碌中，請稍後再試。"],
+  "Preview would follow a link or hydrate a placeholder.": ["此预览需要跟随链接或下载云端内容，已跳过。", "此預覽需要跟隨連結或下載雲端內容，已略過。"],
+  "Capture or select a baseline for this location.": ["请先保存或选择此位置的基线。", "請先儲存或選取此位置的基準。"],
+  "Preview the exact paths and pass count again.": ["请重新预检路径与覆写次数。", "請重新預檢路徑與覆寫次數。"],
+  "The ledger junction is no longer healthy.": ["记录中的联接已异常。", "記錄中的連接已異常。"],
+  "The migration preview is missing or stale. Review again.": ["迁移预检不存在或已过期，请重新核对。", "遷移預檢不存在或已過期，請重新核對。"],
+  "A duplicate group changed. Scan again before recycling.": ["重复组发生变化，请重新扫描再回收。", "重複群組已變更，請重新掃描再回收。"],
+  "Refresh the lock scan first.": ["请先重新检测文件占用。", "請先重新檢測檔案佔用。"],
+  "The selection contains a protected process.": ["所选进程中包含受保护进程。", "所選程序包含受保護程序。"],
+  "Request normal close; unsaved work may require attention.": ["将请求正常关闭，请留意未保存的工作。", "將要求正常關閉，請留意未儲存的工作。"],
+  "Select input paths or add them to staging.": ["请选择输入路径或先加入暂存筐。", "請選取輸入路徑或先加入暫存區。"],
+  "Supply an existing destination and 1–1000 creation entries.": ["请选择已有目标目录并填写 1–1000 条创建项。", "請選取現有目標資料夾並填寫 1–1000 個建立項目。"],
+  "These inputs share no supported output format. Split them into compatible batches.": ["所选文件没有共同输出格式，请按类型分批转换。", "所選檔案沒有共同輸出格式，請依類型分批轉換。"],
+  "Resolve the diff conflicts before executing.": ["请先解决预览中的冲突。", "請先解決預覽中的衝突。"],
+  "The batch changed after preview. Review a new batch plan.": ["批次已变化，请重新预检。", "批次已變更，請重新預檢。"],
+  "The item changed after preview. Review the current target and confirm again.": ["项目在预检后已变化，请重新核对并确认。", "項目在預檢後已變更，請重新核對並確認。"],
+  "The target belongs to or contains a FileKite profile.": ["目标属于或包含纸鸢资料目录。", "目標屬於或包含紙鳶資料目錄。"],
+  "Windows manages this system location.": ["此系统位置由 Windows 管理。", "此系統位置由 Windows 管理。"],
+  "The target is a reparse point or a cloud placeholder.": ["目标是重解析点或云端占位文件。", "目標是重新分析點或雲端預留位置。"],
+  "The path is an alias or its physical location could not be verified.": ["路径为别名或无法核实实际位置。", "路徑為別名或無法核實實際位置。"],
+  "Windows marks the target as a system item.": ["Windows 将目标标记为系统项。", "Windows 將目標標記為系統項目。"],
+};
+export function backendText(value) {
+  if (typeof value !== "string" || !value) return value;
+  const key = value[0].toUpperCase() + value.slice(1);
+  if (Object.hasOwn(serviceLabels, key)) return serviceLabels[key][column];
+  if (column !== 2 && Object.hasOwn(serviceMessages, value)) return serviceMessages[value][column];
+  return value;
+}

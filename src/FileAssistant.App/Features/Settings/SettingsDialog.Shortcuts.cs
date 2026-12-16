@@ -26,18 +26,24 @@ public sealed partial class SettingsDialog
     private void BuildShortcuts()
     {
         AddSection("快捷键总表", "Shortcuts overview",
-            "快捷键 键帽 录制 唤醒 呼出 快捷轮盘 轮盘 触发 触发键 侧键 X1 X2 中键 Alt+Q 空格 预览 QuickLook Space Alt+C Ctrl+F F5 Ctrl+, keyboard shortcut hotkey register wheel radial trigger mouse spacebar Alt+Space Ctrl+Shift+F",
+            "快捷键 Alt+B 悬浮文件筐 shelf 键帽 录制 唤醒 呼出 快捷轮盘 轮盘 触发 触发键 侧键 X1 X2 中键 Alt+Q 空格 预览 QuickLook Space Alt+C Ctrl+F F5 Ctrl+, keyboard shortcut hotkey register wheel radial trigger mouse spacebar Alt+Space Ctrl+Shift+F",
             cards =>
         {
             cards.Children.Add(BentoGroup(g =>
             {
-                g.AddSubheader(T("全局唤起（任意界面可用）", "Global shortcuts (available anywhere)"), T("4 项", "4 items"));
+                var globalHeader = g.AddSubheader(T("全局唤起（任意界面可用）", "Global shortcuts (available anywhere)"));
+                var globalTitle = (TextBlock)globalHeader.Child;
+                Bind(s => globalTitle.Text = T("全局唤起（任意界面可用）", "Global shortcuts (available anywhere)") +
+                    (s.Wheel.Enabled ? T(" · 5 项", " · 5 items") : T(" · 4 项", " · 4 items")));
                 ShortcutRow(g, ShortcutAction.ToggleWindow, T("呼出 / 隐藏主窗口", "Show or hide the main window"),
                     T("驻留系统托盘时，在任意界面快速唤起或收起工作区", "Bring the workspace forward or hide it from anywhere while it is in the tray."),
                     "\uE737", badgeBrushKey: "WorkspaceCategoryDocumentBrush");
                 ShortcutRow(g, ShortcutAction.GlobalSearch, T("全局悬浮搜索", "Open floating search"),
                     T("在任意界面毫秒级检索并打开文件、目录或应用", "Search and open files, folders, or apps from anywhere."),
                     "\uE721", badgeBrushKey: "WorkspaceCategoryImageBrush");
+                ShortcutRow(g, ShortcutAction.FloatingShelf, T("悬浮文件筐", "Floating File Shelf"),
+                    T("收进桌面、资源管理器或主工作台选中项。无选择时展开或收起文件筐。", "Collect the Desktop, File Explorer or workspace selection. With no selection, toggle the shelf."),
+                    "\uE8B7", badgeBrushKey: "WorkspaceCategoryFolderBrush");
                 WheelTriggerRow(g);
 
                 var qlSwitch = Switch(T("全局空格快速预览 (QuickLook)", "Global Spacebar Quick Look"),
@@ -57,12 +63,20 @@ public sealed partial class SettingsDialog
         }, () => ActionButton(T("恢复默认", "Restore defaults"), async () =>
         {
             EndRecording();
-            SetShortcutResult(await App.ResetShortcutsAsync());
+            if (await ConfirmAsync(T("恢复默认快捷键？", "Restore default shortcuts?"),
+                T("将重置全局与工作区快捷键，并将轮盘触发键恢复为鼠标侧键 X1。轮盘动作保留。",
+                    "Reset global and workspace shortcuts and restore Mouse X1 for the wheel. Wheel actions are kept."),
+                T("恢复默认", "Restore defaults")))
+                SetShortcutResult(await App.ResetShortcutsAsync());
         }));
 
         AddSection("智能游戏守护与免打扰", "Game focus guard & do not disturb",
             "全屏 游戏 演示 排除名单 进程 免打扰 暂停 fullscreen game presentation exclusions pause",
             BuildShortcutFocus);
+
+        AddSection("桌面触点", "Desktop touchpoints",
+            "文件篮 收纳筐 浮窗 托盘 多屏 DPI 位置 误触 置顶 basket monitor pin tray strip 悬浮文件筐 固定停靠 显示方式 高度 数量 徽章 保留 引用 自动展开 延迟 fixed edge count remember hover 手边岛 按键瞬现 Alt Shift 右键 拖拽 停靠条 拖起即现 摇晃 屏幕边缘 自动关闭 自动销毁 闲置自动收起 拖出 暂存区 同步 floating file shelf drag shake edge dock auto close collapse staging sync",
+            BuildFloatingShelfSettings);
 
         AddSection("唤起与托盘偏好", "Launch & tray behavior",
             "双击 Ctrl 双击Ctrl 悬浮搜索 筛选 托盘 拖入 默认送入 double ctrl drop tray filter launcher",
@@ -98,6 +112,80 @@ public sealed partial class SettingsDialog
         });
     }
 
+    private void BuildFloatingShelfSettings(StackPanel cards)
+    {
+        cards.Children.Add(BentoGroup(g =>
+        {
+            g.SwitchRow(T("悬浮文件筐", "Floating File Shelf"), s => s.FloatingShelf.Enabled,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { Enabled = v } },
+                T("只保留引用，不改动原件。可从托盘临时隐藏或恢复文件筐。", "Stores references only. Hide or restore the shelf from the tray."), "\uE8B7");
+            void Show((Border Row, Border? Divider) row, Func<FloatingShelfSettings, bool>? when = null) =>
+                ShowRowWhen(row, s => s.FloatingShelf.Enabled && (when?.Invoke(s.FloatingShelf) ?? true));
+            void Group(string title)
+            {
+                var heading = g.AddSubheader(title);
+                Bind(s => heading.Visibility = Visible(s.FloatingShelf.Enabled));
+            }
+            Group(T("显示与停靠", "Display and docking"));
+            Show(g.ChoiceRow(T("显示方式", "Display mode"), s => s.FloatingShelf.FixedEdge,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { FixedEdge = v } },
+                [(false, T("按需唤起", "On demand")), (true, T("固定在屏幕边缘", "Dock at screen edge"))],
+                T("固定停靠后，纸鸢启动时恢复细条。拖动细条或面板标题可换边、调高度或移到另一屏。", "Docking restores the strip when FileKite starts. Drag the strip or panel title to change side, height or monitor.")));
+            Show(g.ChoiceRow(T("停靠侧", "Dock side"), s => s.FloatingShelf.DockSide,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { DockSide = v } },
+                [(FloatingShelfDockSide.Left, T("左", "Left")), (FloatingShelfDockSide.Right, T("右", "Right")),
+                 (FloatingShelfDockSide.LastUsed, T("上次使用", "Last used"))]));
+            Group(T("展开、收起与关闭", "Expand, collapse and close"));
+            Show(g.SwitchRow(T("鼠标悬停自动展开", "Expand on hover"), s => s.FloatingShelf.AutoExpand,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { AutoExpand = v } },
+                T("关闭时仍可点击拉手展开。拖入展开由「屏幕边缘唤起」控制。", "Click to open even when off. The screen edge setting controls expansion while dragging files.")), v => v.FixedEdge);
+            Show(g.SwitchRow(T("鼠标离开自动收起", "Collapse on pointer exit"), s => s.FloatingShelf.AutoCollapse,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { AutoCollapse = v } }), v => v.FixedEdge);
+            Show(g.ChoiceRow(T("收起延迟", "Collapse delay"), s => s.FloatingShelf.CollapseDelayMs,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { CollapseDelayMs = v } },
+                [(300, T("0.3 秒", "0.3 s")), (800, T("0.8 秒", "0.8 s")), (1500, T("1.5 秒", "1.5 s")), (3000, T("3 秒", "3 s"))]),
+                v => v.FixedEdge && v.AutoCollapse);
+            Show(g.SwitchRow(T("拉手显示文件数量", "Show item count on strip"), s => s.FloatingShelf.ShowCount,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { ShowCount = v } }));
+            Show(g.SwitchRow(T("自动关闭", "Close automatically"), s => s.FloatingShelf.AutoClose,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { AutoClose = v } }), v => !v.FixedEdge);
+            Show(g.ChoiceRow(T("空筐自动销毁", "Close an empty shelf"), s => s.FloatingShelf.EmptyCloseSeconds,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { EmptyCloseSeconds = v } },
+                [(3, T("3 秒", "3 seconds")), (8, T("8 秒", "8 seconds")), (20, T("20 秒", "20 seconds"))]), v => !v.FixedEdge && v.AutoClose);
+            Show(g.ChoiceRow(T("闲置自动收起", "Collapse an idle shelf"), s => s.FloatingShelf.IdleCollapseSeconds,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { IdleCollapseSeconds = v } },
+                [(30, T("30 秒", "30 seconds")), (60, T("60 秒", "60 seconds")), (180, T("180 秒", "180 seconds"))]), v => !v.FixedEdge && v.AutoClose);
+            Group(T("拖动与唤起手势", "Drag and activation gestures"));
+            Show(g.ChoiceRow(T("拖拽时按键瞬现", "Show drop island while dragging"), s => s.FloatingShelf.DragTrigger,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { DragTrigger = v } },
+                [(ShelfDragTrigger.Alt, "Alt"), (ShelfDragTrigger.Shift, "Shift"),
+                 (ShelfDragTrigger.RightButton, T("鼠标右键", "Right mouse button")), (ShelfDragTrigger.Off, T("关闭", "Off"))],
+                T("拖动文件时轻按一次（推荐 Alt），在手边岛松手即可加入引用。", "Tap once while dragging files (Alt recommended). Release over the island to add references.")));
+            Show(g.SwitchRow(T("拖起即现手边岛", "Show the drop island when dragging"), s => s.FloatingShelf.ShowOnDrag,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { ShowOnDrag = v } }));
+            Show(g.SwitchRow(T("摇晃唤起", "Show on pointer shake"), s => s.FloatingShelf.ShowOnShake,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { ShowOnShake = v } },
+                T("拖动文件时左右快速摇动鼠标，出现手边岛后松手放入。", "Shake the pointer sideways while dragging, then drop onto the island.")));
+            Show(g.SwitchRow(T("屏幕边缘唤起", "Show at the screen edge"), s => s.FloatingShelf.ShowAtEdge,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { ShowAtEdge = v } },
+                T("把文件拖到屏幕边缘，待文件筐展开后松手。", "Drag to the screen edge and release when the shelf opens.")));
+            Group(T("引用、同步与免打扰", "References, sync and focus"));
+            Show(g.SwitchRow(T("退出后保留引用", "Remember references on exit"), s => s.FloatingShelf.RememberReferences,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { RememberReferences = v } },
+                T("仅在本机保存路径，不复制文件。已同步的条目由主暂存区保管。", "Only paths are saved locally. Main staging keeps synced references.")));
+            Show(g.SwitchRow(T("拖出后保留条目", "Keep items after dragging out"), s => s.FloatingShelf.KeepAfterDrag,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { KeepAfterDrag = v } },
+                T("关闭此项后，拖出成功即移除引用。开启同步时也会移出主暂存区。", "When off, a successful drop removes references, including those synced to main staging.")));
+            Show(g.SwitchRow(T("全屏与游戏时自动暂停", "Pause during full-screen use and games"), s => s.FloatingShelf.PauseWhenGlobalInputPaused,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { PauseWhenGlobalInputPaused = v } },
+                T("遵循智能游戏守护与免打扰设置。", "Uses the Game Focus Guard and Do Not Disturb settings.")));
+            Show(g.ChoiceRow(T("与主暂存区关系", "Main staging area"), s => s.FloatingShelf.SyncWithStaging,
+                (s, v) => s with { FloatingShelf = s.FloatingShelf with { SyncWithStaging = v } },
+                [(false, T("独立文件筐", "Independent shelf")), (true, T("与主暂存区实时同步", "Sync with main staging"))],
+                T("实时同步会双向添加和移除引用。清筐也会移除主暂存区的对应引用，原件不变。", "Sync adds and removes references both ways. Clearing also removes matching staging references. Originals stay in place.")));
+        }));
+    }
+
     private Grid KeycapSwitchHost(string keycapLabel, ToggleSwitch toggle)
     {
         var capText = Label(keycapLabel);
@@ -128,7 +216,7 @@ public sealed partial class SettingsDialog
     private void WheelTriggerRow(BentoGroupBuilder group)
     {
         var title = T("呼出快捷轮盘", "Open quick wheel");
-        var description = T("在任意界面按住鼠标侧键、中键或组合键呼出快捷轮盘", "Hold a mouse button or shortcut anywhere to open the quick wheel.");
+        var description = T("按住鼠标侧键、中键或组合键呼出，指向动作后松手执行。", "Hold the mouse button or shortcut to open the wheel. Point to an action and release to run it.");
         var dropdown = new SelectionDropDown
         {
             Style = LocalStyle("SettingDropDownStyle"),
@@ -160,7 +248,7 @@ public sealed partial class SettingsDialog
         textStack.Children.Add(Label(title));
         textStack.Children.Add(Label(description, "SettingCaption"));
         textStack.Children.Add(warning);
-        group.AddCustom(Pair(Leading(TintedIconBadge("\uE7C1", "WorkspaceCategoryMediaBrush"), textStack), controlHost, 383), minHeight: 58);
+        ShowRowWhen(group.AddCustom(Pair(Leading(TintedIconBadge("\uE7C1", "WorkspaceCategoryMediaBrush"), textStack), controlHost, 383), minHeight: 58), s => s.Wheel.Enabled);
 
         void Refresh(AppSettings s)
         {
@@ -201,6 +289,13 @@ public sealed partial class SettingsDialog
                 return;
             }
             EndRecording();
+            if (trigger == WheelTrigger.AltQ && ShortcutChord.TryParse(RadialWheelSettings.DefaultKeyboardTrigger, out var key) &&
+                App.Preferences.Current.Shortcuts.UsesGlobalChord(key))
+            {
+                Refresh(App.Preferences.Current);
+                Notify(T("快捷键冲突", "Shortcut conflict"), T("此组合键已被全局热键使用。", "Already assigned to a global shortcut."), InfoBarSeverity.Warning);
+                return;
+            }
             if (trigger != App.Preferences.Current.Wheel.Trigger)
                 await Save(s => s with { Wheel = s.Wheel with { Trigger = trigger } });
             if (opened) Rebind();
@@ -301,9 +396,9 @@ public sealed partial class SettingsDialog
                 previous = chord;
                 NameControl(control, title + " · " + chord + " · " + T("点击录制快捷键", "Click to record shortcut"));
             }
-            bool occupied = App.ShortcutWarnings.TryGetValue(action, out var reason);
+            bool occupied = App.ShortcutWarnings.ContainsKey(action);
             warning.Visibility = Visible(occupied);
-            warning.Text = occupied ? T("此热键未注册", "This shortcut is unavailable") + " · " + reason : "";
+            warning.Text = occupied ? T("此热键未注册，Windows 或其他应用已占用", "Shortcut unavailable. Windows or another app is using it.") + " · " + chord : "";
         }
         Bind(_ => Refresh());
         control.Click += (_, _) =>
@@ -367,23 +462,42 @@ public sealed partial class SettingsDialog
         }
     }
 
-    private async void HandleShortcutKey(KeyRoutedEventArgs args)
+    private static List<string> HeldModifiers()
     {
-        if (!recordingWheelTrigger && recording is null) return;
-        args.Handled = true;
-        if (args.Key == VirtualKey.Escape) { EndRecording(); return; }
         var parts = new List<string>(5);
         if (Down(VirtualKey.Control)) parts.Add("Ctrl");
         if (Down(VirtualKey.Menu)) parts.Add("Alt");
         if (Down(VirtualKey.Shift)) parts.Add("Shift");
         if (Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows)) parts.Add("Win");
+        return parts;
+    }
+
+    private void Dialog_PreviewKeyUp(object sender, KeyRoutedEventArgs args)
+    {
+        if (!IsRecordingShortcut) return;
+        PreviewModifiers(HeldModifiers());
+    }
+
+    private void PreviewModifiers(List<string> parts)
+    {
+        if ((recordingWheelTrigger ? wheelTriggerRecordButton : recorder) is not { } target) return;
+        string prompt = parts.Count > 0 ? string.Join(" + ", parts) + " + …"
+            : recordingWheelTrigger ? T("按下按键或鼠标键… (Esc)", "Press keys or mouse… (Esc)")
+            : T("请按下新组合键…（Esc 取消）", "Press the new keys… (Esc cancels)");
+        target.Content = Label(prompt, "SettingCaption");
+        NameControl(target, prompt);
+    }
+
+    private async void HandleShortcutKey(KeyRoutedEventArgs args)
+    {
+        if (!recordingWheelTrigger && recording is null) return;
+        args.Handled = true;
+        if (args.Key == VirtualKey.Escape) { EndRecording(); return; }
+        var parts = HeldModifiers();
         if (args.Key is VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl or VirtualKey.Shift or VirtualKey.LeftShift
             or VirtualKey.RightShift or VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu or VirtualKey.LeftWindows or VirtualKey.RightWindows)
         {
-            if (recordingWheelTrigger && wheelTriggerRecordButton is not null)
-                wheelTriggerRecordButton.Content = parts.Count > 0
-                    ? string.Join(" + ", parts) + " + …"
-                    : T("按下按键或鼠标键… (Esc)", "Press keys or mouse… (Esc)");
+            PreviewModifiers(parts);
             return;
         }
         if (ShortcutChord.KeyName((uint)args.OriginalKey) is not { } key)
@@ -404,8 +518,7 @@ public sealed partial class SettingsDialog
             }
             var shortcuts = App.Preferences.Current.Shortcuts;
             if (ShortcutChord.TryParse(chord, out var parsed) &&
-                ((ShortcutChord.TryParse(shortcuts.ToggleWindow, out var toggle) && toggle == parsed) ||
-                 (ShortcutChord.TryParse(shortcuts.GlobalSearch, out var search) && search == parsed)))
+                shortcuts.UsesGlobalChord(parsed))
             {
                 Notify(T("快捷键冲突", "Shortcut conflict"),
                     T("此组合键已被全局热键使用，请换一个按键。", "This shortcut is already assigned to a global hotkey."), InfoBarSeverity.Warning);
@@ -413,31 +526,39 @@ public sealed partial class SettingsDialog
             }
             EndRecording();
             await Save(s => s with { Wheel = s.Wheel with { Trigger = WheelTrigger.Custom, CustomTrigger = chord } });
-            if (opened)
-            {
-                Rebind();
-                if (App.Preferences.Current.Wheel.Enabled && App.WheelRegistrationError != 0)
-                    Notify(T("触发键未注册", "Wheel trigger unavailable"),
-                        T("此按键已被系统或其他程序占用，请选择其他按键。", "This trigger is unavailable. Choose another."), InfoBarSeverity.Warning);
-            }
+            if (opened) Rebind();
             return;
         }
         if (recording is not { } action) return;
         EndRecording();
-        try { SetShortcutResult(await App.TrySetShortcutAsync(action, chord)); }
+        try { SetShortcutResult(await App.TrySetShortcutAsync(action, chord), action); }
         catch (Exception error) { Notify(T("未能保存快捷键", "Could not save the shortcut"), error.Message, InfoBarSeverity.Error); }
     }
     private static bool Down(VirtualKey key) => InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
-    private void SetShortcutResult(string? error)
+    private void WarnRegistration()
+    {
+        badgeTimer.Stop();
+        SaveBadgeHost.Visibility = Visibility.Collapsed;
+        MessageBar.Title = T("快捷键未注册", "Shortcut unavailable");
+        MessageBar.Message = T("设置已写入，但触发键注册失败。请更换按键或解除占用。",
+            "The setting was written, but registration failed. Choose another key or free the shortcut.");
+        MessageBar.Severity = InfoBarSeverity.Warning;
+        MessageBar.IsOpen = true;
+    }
+
+    private void SetShortcutResult(string? error, ShortcutAction? action = null)
     {
         if (opened)
         {
             Rebind();
             if (error is not null)
             {
-                SaveBadge.Visibility = Visibility.Collapsed;
+                SaveBadgeHost.Visibility = Visibility.Collapsed;
                 Notify(T("快捷键未更改", "Shortcuts were not changed"), error, InfoBarSeverity.Warning);
             }
+            else if (action.HasValue ? App.ShortcutWarnings.ContainsKey(action.Value)
+                : App.ShortcutWarnings.Count > 0 || App.Preferences.Current.Wheel.Enabled && App.WheelRegistrationError != 0)
+                WarnRegistration();
             else { MessageBar.IsOpen = false; ShowSaved(); }
         }
     }

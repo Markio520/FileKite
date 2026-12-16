@@ -6,7 +6,7 @@ using Windows.Graphics;
 
 namespace FileAssistant.Infrastructure.Windows;
 
-public enum TrayCommand { Open = 1, Index, Settings, Exit, Launcher, Staging }
+public enum TrayCommand { Open = 1, Index, Settings, Exit, Launcher, Staging, ShowShelf, HideShelf, ShelfSettings }
 
 /// <summary>Owns this window's notification icon, hotkeys and native callback for the UI thread.</summary>
 public sealed class DesktopShell : IDisposable
@@ -27,7 +27,19 @@ public sealed class DesktopShell : IDisposable
     public FocusPauseReason FocusPause { get; private set; }
     public bool HotkeysSuspended => recordingSuspended || FocusPause != FocusPauseReason.None;
     public event Action? HotkeySuspensionChanged;
-    private static readonly ShortcutAction[] GlobalActions = [ShortcutAction.ToggleWindow, ShortcutAction.GlobalSearch];
+    private static IReadOnlyList<ShortcutAction> GlobalActions => ShortcutBindings.GlobalActions;
+    private bool shelfEnabled;
+
+    public void SetShelfEnabled(bool enabled)
+    {
+        if (enabled == shelfEnabled) return;
+        shelfEnabled = enabled;
+        const ShortcutAction action = ShortcutAction.FloatingShelf;
+        warnings.Remove(action);
+        if (!enabled) Release(action);
+        else if (!HotkeysSuspended && ShortcutChord.TryParse(bindings.FloatingShelf, out var chord) && !TryRegister(action, chord))
+            warnings[action] = bindings.FloatingShelf + " · Windows 已占用此组合键";
+    }
     public bool TrayAvailable { get; private set; }
     public IReadOnlyDictionary<ShortcutAction, string> Warnings => warnings;
     public event Action<TrayCommand>? Command;
@@ -35,10 +47,11 @@ public sealed class DesktopShell : IDisposable
     public event Action<ShortcutAction>? Hotkey;
     public Func<TrayCommand, string> MenuLabel { get; set; } = command => command.ToString();
 
-    public DesktopShell(nint window, ShortcutBindings initial, string title, string? initialIconPath = null, ShortcutFocusSettings? focus = null)
+    public DesktopShell(nint window, ShortcutBindings initial, string title, string? initialIconPath = null, ShortcutFocusSettings? focus = null, bool shelfEnabled = true)
     {
         this.window = window;
         bindings = initial;
+        this.shelfEnabled = shelfEnabled;
         procedure = HandleMessage;
         taskbarCreated = RegisterWindowMessage("TaskbarCreated");
         if (!SetWindowSubclass(window, procedure, 61, 0)) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -113,7 +126,8 @@ public sealed class DesktopShell : IDisposable
         else if (msg == taskbarCreated && taskbarCreated != 0) AddIcon();
         else if (msg == 0x0312 && GlobalActions.Contains((ShortcutAction)((int)wParam - 101)))
         {
-            if (!HotkeysSuspended) Hotkey?.Invoke((ShortcutAction)((int)wParam - 101));
+            var action = (ShortcutAction)((int)wParam - 101);
+            if (!HotkeysSuspended && registered.ContainsKey(action)) Hotkey?.Invoke(action);
             return 0;
         }
         else if (msg == CallbackMessage)
@@ -225,6 +239,7 @@ public sealed class DesktopShell : IDisposable
 
     private bool TryRegister(ShortcutAction action, ShortcutChord chord)
     {
+        if (action == ShortcutAction.FloatingShelf && !shelfEnabled) return true;
         if (registered.TryGetValue(action, out var existing)) return existing == chord;
         if (!RegisterHotKey(window, (int)action + 101, chord.Modifiers | ModNoRepeat, chord.Key)) return false;
         registered[action] = chord;

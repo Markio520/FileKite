@@ -247,7 +247,7 @@ public sealed partial class SettingsDialog
         button.Click += async (_, _) =>
         {
             button.IsChecked = true;
-            await Save(s => s with { Mode = preset.Light ? AppearanceMode.Light : AppearanceMode.Dark, Palette = preset.Id });
+            await Save(s => s with { Mode = SettingsInteraction.PaletteMode(s.Mode, SystemUsesLight(), preset.Light), Palette = preset.Id });
         };
         return button;
     }

@@ -23,8 +23,31 @@ public sealed class V140WorkflowTests
         }
     }
 
+    [Theory]
+    [InlineData(CleanupMethod.Recycle)]
+    [InlineData(CleanupMethod.ShredStandard)]
+    public async Task NewTargetsAreCheckedWithoutRestoringUncheckedTargetsOrChangingMethod(CleanupMethod method)
+    {
+        var service = new FakeCleanupService();
+        var vm = new CleanupViewModel(service, new ProcessingJobsViewModel());
+        vm.AddPaths(["first"]);
+        vm.SetOptions(method, false);
+        Assert.True(vm.IsChecked("first"));
+        vm.SetChecked("first", false);
+        await vm.PlanAsync(vm.Paths.Where(vm.IsChecked).ToArray());
+        Assert.Empty(service.Calls);
+        Assert.False(vm.CanRunFiles);
+        vm.AddPaths(["second"]);
+        Assert.False(vm.IsChecked("first"));
+        Assert.True(vm.IsChecked("second"));
+        vm.RemovePaths(vm.Paths);
+        vm.AddPaths(["first"]);
+        Assert.True(vm.IsChecked("first"));
+        Assert.Equal(method, vm.Method);
+    }
+
     [Fact]
-    public async Task FileShredderDefaultsToShredQuickWhileResiduesStayOnRecycle()
+    public async Task FileCleanupDefaultsToRecycleAndShreddingRequiresExplicitSelection()
     {
         var service = new FakeCleanupService
         {
@@ -42,8 +65,9 @@ public sealed class V140WorkflowTests
         // Software/residue mode stays on Recycle.
         Assert.Equal(CleanupMethod.Recycle, vm.Method);
 
-        // Switching to FilesMode defaults to ShredQuick (Option 1).
         vm.SetMode(true);
+        Assert.Equal(CleanupMethod.Recycle, vm.Method);
+        vm.SetOptions(CleanupMethod.ShredQuick, false);
         Assert.Equal(CleanupMethod.ShredQuick, vm.Method);
         Assert.True(vm.TakeOwnership);
 

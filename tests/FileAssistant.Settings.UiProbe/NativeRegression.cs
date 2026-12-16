@@ -85,12 +85,13 @@ internal sealed partial class Probe
         await index.SynchronizeAsync();
         var indexed = await index.SearchAsync(LauncherCatalog.Request(LauncherFilter.Applications, ":doc kiteprobe"), [], null, CancellationToken.None);
         Log($"Launcher fixture index: {string.Join(", ", indexed.Items.Select(item => item.Name))}");
-        await Preferences.UpdateAsync(s => s with { PrewarmIndex = false, CheckUpdatesAtStartup = false });
+        await Preferences.UpdateAsync(s => s with { PrewarmIndex = false, CheckUpdatesAtStartup = false,
+            Shortcuts = s.Shortcuts with { GlobalSearch = "Ctrl+Alt+F10" } });
         typeof(MainApp).GetMethod("InstallDesktopShell", InstancePrivate)!.Invoke(this, null);
         Window.AppWindow.Hide();
         var launcherField = typeof(MainApp).GetField("launcher", InstancePrivate)!;
         SendWaveMessage(WindowHandle, 0x0312, (int)ShortcutAction.GlobalSearch + 101, 0);
-        await Until(() => launcherField.GetValue(this) is LauncherWindow { AppWindow.IsVisible: true }, "Alt+Space command did not open the launcher.");
+        await Until(() => launcherField.GetValue(this) is LauncherWindow { AppWindow.IsVisible: true }, "Global search did not open the launcher.");
         var launcher = (LauncherWindow)launcherField.GetValue(this)!;
         var surface = (FrameworkElement)launcher.Content;
         var query = (TextBox)surface.FindName("Query");

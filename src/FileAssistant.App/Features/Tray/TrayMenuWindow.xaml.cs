@@ -5,7 +5,6 @@ using FileAssistant.App.Resources;
 using FileAssistant.Core.Settings;
 using FileAssistant.Infrastructure.Windows;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -21,10 +20,9 @@ public sealed partial class TrayMenuWindow : Window
 {
     private readonly Action<TrayCommand> execute;
     private readonly DispatcherQueueTimer statusTimer;
-    private readonly InputLightDismissAction? lightDismiss;
     private CancellationTokenSource? retireCts;
-    private bool shown, readingStatus, released;
-    private int generation;
+    private bool shown, readingStatus, released, indexDirty;
+    private int generation, dismissVersion;
     private (long Items, int Ready, int Selected, bool Updating) indexState;
 
     internal bool IsShown => shown;
@@ -35,23 +33,57 @@ public sealed partial class TrayMenuWindow : Window
         this.execute = execute;
         InitializeComponent();
         ConfigureFrame();
-        lightDismiss = InputLightDismissAction.GetForWindowId(AppWindow.Id);
+        // Deactivation and Escape dismiss this HWND. InputLightDismissAction can fail
+        // during native teardown when a non-activating shelf remains on screen.
         var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
         escape.Invoked += (_, args) => { args.Handled = true; HideMenu(); };
         Surface.KeyboardAccelerators.Add(escape);
         Activated += (_, args) =>
         {
-            if (args.WindowActivationState == WindowActivationState.Deactivated) HideMenu();
+            if (args.WindowActivationState == WindowActivationState.Deactivated) QueueDismiss();
+            else dismissVersion++;
+        };
+        AppWindow.Closing += (_, args) =>
+        {
+            // A system close must not destroy the HWND that App will reuse on the next right click.
+            if (released) return;
+            args.Cancel = true;
+            QueueDismiss();
         };
         statusTimer = DispatcherQueue.CreateTimer();
         statusTimer.Interval = TimeSpan.FromSeconds(1);
-        statusTimer.Tick += (_, _) => _ = RefreshIndexAsync();
-        Closed += (_, _) => StopWatching();
+        statusTimer.Tick += (_, _) =>
+        {
+            // IsUpdating only checks in-memory flags. Read published volume metadata on a transition.
+            bool updating = App.Index?.IsUpdating == true;
+            if (updating && !indexState.Updating) { indexState.Updating = true; RenderIndex(); }
+            else if (!updating && (indexDirty || indexState.Updating)) _ = RefreshIndexAsync();
+        };
+        Closed += (_, _) =>
+        {
+            StopWatching();
+            if (released) return;
+            released = true;
+            retireCts?.Cancel();
+            Released?.Invoke();
+        };
+    }
+
+    private void QueueDismiss()
+    {
+        if (!shown || released) return;
+        // Finish WinUI's activation/close callback before hiding the native input window.
+        int request = ++dismissVersion;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (request == dismissVersion && shown && !released) HideMenu();
+        });
     }
 
     internal void ShowAt(PointInt32 anchor)
     {
         if (released) return;
+        dismissVersion++;
         retireCts?.Cancel();
         if (!shown)
         {
@@ -60,13 +92,12 @@ public sealed partial class TrayMenuWindow : Window
             App.GlobalInputPauseChanged += RenderIndex;
             ((FrameworkElement)App.Window.Content).ActualThemeChanged += MainThemeChanged;
             App.Workspace.PropertyChanged += StagingChanged;
-            if (lightDismiss != null) lightDismiss.Dismissed += OnLightDismiss;
             statusTimer.Start();
         }
         RefreshAppearance();
         RefreshStaging();
         PositionAt(anchor);
-        AppWindow.Show();
+        if (!AppWindow.IsVisible) AppWindow.Show();
         Activate();
         NativeWindowChrome.SetForeground(Hwnd);
         _ = RefreshIndexAsync();
@@ -93,6 +124,8 @@ public sealed partial class TrayMenuWindow : Window
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(3), cts.Token);
+            // A reopen or shutdown can cancel an already queued continuation.
+            if (retireCts != cts || cts.IsCancellationRequested) return;
             // Closing the hidden tray during an active settings input session
             // can fail inside WinUI's native window teardown.
             if (!shown && !released && !SettingsDialog.IsOpen) Release();
@@ -130,10 +163,7 @@ public sealed partial class TrayMenuWindow : Window
         App.GlobalInputPauseChanged -= RenderIndex;
         ((FrameworkElement)App.Window.Content).ActualThemeChanged -= MainThemeChanged;
         App.Workspace.PropertyChanged -= StagingChanged;
-        if (lightDismiss != null) lightDismiss.Dismissed -= OnLightDismiss;
     }
-
-    private void OnLightDismiss(InputLightDismissAction sender, InputLightDismissEventArgs args) => HideMenu();
 
     private void Action_Click(object sender, RoutedEventArgs args)
     {
@@ -201,9 +231,13 @@ public sealed partial class TrayMenuWindow : Window
         CountBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    internal void InvalidateIndex() => indexDirty = shown;
+
     private async Task RefreshIndexAsync()
     {
-        if (readingStatus || !shown) return;
+        if (!shown) return;
+        if (readingStatus) { indexDirty = true; return; }
+        indexDirty = false;
         readingStatus = true;
         int opening = generation;
         try
@@ -221,6 +255,26 @@ public sealed partial class TrayMenuWindow : Window
 
     private void RenderIndex()
     {
+        var shelf = App.Preferences.Current.FloatingShelf;
+        var configure = !shelf.Enabled || shelf.PauseWhenGlobalInputPaused && App.GlobalInputPaused;
+        var command = configure ? TrayCommand.ShelfSettings : App.IsTrayPaused || !App.ShelfVisible ? TrayCommand.ShowShelf : TrayCommand.HideShelf;
+        ShelfSettingsAction.Visibility = configure ? Visibility.Collapsed : Visibility.Visible;
+        var settingsLabel = Get("文件筐设置", "File shelf settings");
+        AutomationProperties.SetName(ShelfSettingsAction, settingsLabel);
+        ToolTipService.SetToolTip(ShelfSettingsAction, settingsLabel);
+        ShelfAction.Tag = command.ToString();
+        ShelfAction.Content = command switch
+        {
+            TrayCommand.HideShelf => Get("暂停文件筐唤起", "Pause shelf gestures"),
+            TrayCommand.ShowShelf when App.IsTrayPaused => Get("恢复文件筐唤起", "Resume shelf gestures"),
+            TrayCommand.ShowShelf => Get("显示文件筐", "Show file shelf"),
+            _ => Get("文件筐设置", "File shelf settings")
+        };
+        ToolTipService.SetToolTip(ShelfAction, !shelf.Enabled ? Get("文件筐已关闭，前往设置开启", "The shelf is off. Open settings to enable it.") :
+            configure ? Get("免打扰期间已暂停，前往设置调整", "Paused during Do Not Disturb. Open shelf settings.") :
+            App.IsTrayPaused ? Get("唤起已暂停。点击恢复并展开文件筐。", "Gestures paused. Click to resume and open the shelf.") :
+            command == TrayCommand.HideShelf ? Get("本次运行中暂停唤起，保留所有引用。可从托盘恢复。", "Pause shelf gestures for this session and keep all references. Restore from the tray.") :
+            Get("文件筐正在待机，仍可用快捷键或手势唤起。", "The shelf is idle. Shortcuts and gestures are still available."));
         if (App.CurrentFocusPause != FocusPauseReason.None)
         {
             IndexStatus.Text = Get("免打扰", "Paused");

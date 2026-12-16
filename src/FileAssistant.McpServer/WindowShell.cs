@@ -13,10 +13,26 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
     private readonly CancellationTokenSource lifetime = new();
     private readonly object dataGate = new();
     private JsonElement latest;
+    private WorkbenchLocation? location;
+    public WorkbenchLocation? Location { get { lock (dataGate) return location; } }
+
+    private void SetInitial(JsonElement data)
+    {
+        lock (dataGate)
+        {
+            latest = data;
+            location = new(data.GetProperty("module").GetString()!, data.GetProperty("tab").GetString()!,
+                data.GetProperty("path").GetString(), data.GetProperty("query").GetString()!, "window");
+        }
+    }
     private bool connected;
     private nint hwnd;
     private WindowEndpoint? endpoint;
     private CoreWebView2Controller? controller;
+    private CoreWebView2Environment? environment;
+    private CancellationTokenSource? hidden;
+    private JsonElement? idleView;
+    private TaskCompletionSource pageReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly Lazy<bool> Loader = new(() =>
     {
         CoreWebView2Environment.SetLoaderDllFolderPath(Path.Combine(AppContext.BaseDirectory, "Workbench"));
@@ -26,19 +42,31 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
 
     public void Start(JsonElement data)
     {
-        lock (dataGate) latest = data;
+        SetInitial(data);
         var thread = new Thread(Run) { IsBackground = true, Name = "FileKite workbench" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
     }
 
-    public void Refresh(JsonElement data)
+    private bool publishOnRestore;
+    private bool restoringRenderer;
+
+    public void Refresh(JsonElement data, bool activate)
     {
-        lock (dataGate) latest = data;
+        SetInitial(data);
         Post(() =>
         {
+            idleView = null;
+            if (!activate && Native.IsIconic(hwnd))
+            {
+                // Keep the review on this view without waking the suspended WebView or taking focus.
+                publishOnRestore = true;
+                return;
+            }
+            publishOnRestore = false;
+            if (activate) BringToFront();
+            if (controller == null && initialized && !closing) Initialize();
             if (connected) Publish();
-            BringToFront();
         });
     }
 
@@ -56,7 +84,9 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
             ApplyWindowVisuals();
         }
         PublishShell();
-        controller?.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "open", initial }, McpSession.Json));
+        var resume = idleView is { } snapshot && CanResume(initial, snapshot) ? idleView : null;
+        controller?.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "open", initial, resume }, McpSession.Json));
+        idleView = null;
     }
 
     private void PublishShell()
@@ -77,6 +107,19 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
             clientName = linkedClient,
             profile = fullProfile
         }, McpSession.Json));
+    }
+
+    public void EndWait(string viewId, bool delivered)
+    {
+        lock (dataGate)
+        {
+            if (latest.GetProperty("viewId").GetString() != viewId) return;
+            var model = System.Text.Json.Nodes.JsonNode.Parse(latest.GetRawText())!.AsObject();
+            model["waitForSelection"] = false;
+            model["replyStatus"] = delivered ? "delivered" : "saved";
+            latest = JsonSerializer.SerializeToElement(model);
+        }
+        Post(() => controller?.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "waitEnded", viewId })));
     }
 
     public void Close() => Post(() => Native.PostMessageW(hwnd, Native.Close, 0, 0));
@@ -114,7 +157,8 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
             ready.TrySetException(new IOException("The workbench window closed before it was ready."));
             lifetime.Cancel();
             endpoint?.Dispose();
-            controller?.Close();
+            CloseRenderer();
+            environment = null;
             if (hwnd != 0) Native.DestroyWindow(hwnd);
             ReleaseWindow();
             SynchronizationContext.SetSynchronizationContext(null);
@@ -124,16 +168,19 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
 
     private async void Initialize()
     {
+        initialized = false;
+        pageReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             _ = Loader.Value;
-            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(profile, "WorkbenchWebView"));
+            environment ??= await CoreWebView2Environment.CreateAsync(null, Path.Combine(profile, "WorkbenchWebView"));
             if (closing) return;
             var options = environment.CreateCoreWebView2ControllerOptions();
             options.IsInPrivateModeEnabled = true;
             controller = await environment.CreateCoreWebView2ControllerAsync(hwnd, options);
             if (closing) return;
             controller.AllowExternalDrop = false;
+            controller.IsVisible = !restoringRenderer && !Native.IsIconic(hwnd);
             try { controller.DefaultBackgroundColor = ActivePalette.ShellBg; } catch { }
             Resize();
             var web = controller.CoreWebView2;
@@ -153,7 +200,7 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
             web.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
             web.ProcessFailed += (_, e) =>
             {
-                if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)
+                if (controller?.CoreWebView2 == web && e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)
                     Fail(new IOException("The WebView2 process exited."));
             };
             var html = Encoding.UTF8.GetBytes(AppResource.Html());
@@ -181,9 +228,9 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
                     403, "Forbidden", "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n");
             };
             web.WebMessageReceived += OnMessage;
-            web.NavigationCompleted += (_, e) => { if (!e.IsSuccess && !connected) Fail(new IOException($"WebView2 navigation failed ({e.WebErrorStatus}).")); };
+            web.NavigationCompleted += (_, e) => { if (controller?.CoreWebView2 == web && !e.IsSuccess && !connected) Fail(new IOException($"WebView2 navigation failed ({e.WebErrorStatus}).")); };
             web.Navigate(WindowEndpoint.Document);
-            await ready.Task.WaitAsync(TimeSpan.FromSeconds(25), lifetime.Token);
+            await pageReady.Task.WaitAsync(TimeSpan.FromSeconds(25), lifetime.Token);
         }
         catch (Exception e) { Fail(e); }
         finally
@@ -201,7 +248,7 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
 
     private async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (args.Source != WindowEndpoint.Document || controller?.CoreWebView2.Source != WindowEndpoint.Document) return;
+        if (controller == null || sender != controller.CoreWebView2 || args.Source != WindowEndpoint.Document || controller.CoreWebView2.Source != WindowEndpoint.Document) return;
         string? id = null;
         try
         {
@@ -214,8 +261,20 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
             {
                 connected = true;
                 Publish();
-                BringToFront();
+                restoringRenderer = publishOnRestore = false;
+                if (Native.IsIconic(hwnd)) SetMinimized(true);
+                else controller.IsVisible = true;
+                pageReady.TrySetResult();
                 ready.TrySetResult();
+                return;
+            }
+            if (kind == "location")
+            {
+                lock (dataGate)
+                {
+                    if (msg.GetProperty("viewId").GetString() == latest.GetProperty("viewId").GetString())
+                        location = WorkbenchLocation.Parse(msg.GetProperty("location"), false);
+                }
                 return;
             }
             if (kind == "theme")

@@ -38,12 +38,16 @@ public sealed partial class SpaceAnalysisView : UserControl
     private int displayRevision = -1;
     private int page;
     private int? inspecting;
+    private sealed record BrowseState(string Folder, SpaceView View, int Page, double Offset,
+        HashSet<(string Path, SpaceIdentity Identity)> Selected, string? InspectedPath);
+    private BrowseState? suspendedBrowse;
 
     public event EventHandler<string>? NavigateRequested;
 
     public SpaceAnalysisView()
     {
         InitializeComponent();
+        Treemap.TileContextRequested += Treemap_ContextRequested;
         Center.EffectiveViewportChanged += (_, e) =>
         {
             if (centerViewportHeight == e.EffectiveViewport.Height) return;
@@ -58,11 +62,18 @@ public sealed partial class SpaceAnalysisView : UserControl
     }
 
     private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
-    private void OnLanguageChanged(object? sender, EventArgs e) { shownTypes = null; shownGrowthReport = null; shownBaselines = null; Render(); }
+    private void OnLanguageChanged(object? sender, EventArgs e) { shownTypes = null; shownGrowthReport = null; shownBaselines = null; Treemap.RefreshDisplay(); Render(); }
 
     public void SetActive(bool value)
     {
         if (active == value) return;
+        if (!value && shownSnapshot is { } snapshot && shownResult is not null)
+        {
+            suspendedBrowse = new(snapshot.PathOf(model.Folder), model.View, page,
+                MarqueeSelection.FindScroller(Rows)?.VerticalOffset ?? 0,
+                Rows.SelectedItems.OfType<SpaceRow>().Select(row => (row.Path, row.Identity)).ToHashSet(),
+                pageRows.FirstOrDefault(row => row.Id == inspecting)?.Path);
+        }
         active = value;
         model.SetIndexViewActive(value);
         if (value)
@@ -77,7 +88,11 @@ public sealed partial class SpaceAnalysisView : UserControl
             catch (Exception error) { model.ShowMessage(T("无法列出磁盘。", "Unable to list drives. ") + error.Message); }
             Render();
         }
-        else FilePreview.File = null;
+        else
+        {
+            UpdateRadarAnimation(false);
+            FilePreview.File = null;
+        }
     }
 
     public void FocusScope()
@@ -90,6 +105,7 @@ public sealed partial class SpaceAnalysisView : UserControl
     {
         FilePreview.File = null;
         if (model.Snapshot is not null) return;
+        suspendedBrowse = null;
         Treemap.SetData(null, null);
         RebuildTree(null);
         shownSnapshot = null;
@@ -124,8 +140,8 @@ public sealed partial class SpaceAnalysisView : UserControl
             inspecting = null;
             pageRows = [];
             Rows.ItemsSource = Types.ItemsSource = GrowthRows.ItemsSource = Crumbs.ItemsSource = null;
-        shownGrowthReport = null;
-        shownBaselines = null;
+            shownGrowthReport = null;
+            shownBaselines = null;
             RenderDistributionBar(null, []);
         }
         Render();
@@ -167,7 +183,7 @@ public sealed partial class SpaceAnalysisView : UserControl
                 !ReferenceEquals(shownSnapshot, snapshot);
             if (!ReferenceEquals(snapshot, shownSnapshot) || displayChanged)
             {
-                var expanded = (indexUpdate || displayChanged) && shownSnapshot != null ? folderNodes.Where(pair => pair.Key != 0 && pair.Value.IsExpanded)
+                var expanded = (indexUpdate || displayChanged) && snapshot != null && shownSnapshot != null ? folderNodes.Where(pair => pair.Key != 0 && pair.Value.IsExpanded)
                     .Select(pair => shownSnapshot!.PathOf(pair.Key)).ToArray() : [];
                 shownSnapshot = snapshot;
                 shownFolder = -1;
@@ -214,12 +230,28 @@ public sealed partial class SpaceAnalysisView : UserControl
             ListHeader.Visibility = Show(!showTypes && !showGrowth);
             RenderGrowth(snapshot, showGrowth, busy);
             var highlight = model.Result is not null && !busy ? model.TakeHighlight() : null;
-            if (!ReferenceEquals(shownResult, model.Result) || displayChanged)
+            if (model.Result is not null && groupedTarget is { } targetGroup)
+            {
+                groupedTarget = null;
+                if (ReferenceEquals(targetGroup.Snapshot, snapshot) && targetGroup.Folder == model.Folder)
+                    highlight = model.FirstGroupedRow(targetGroup.Individual);
+            }
+            var restore = suspendedBrowse;
+            if (snapshot is not null && model.Result is not null)
+            {
+                suspendedBrowse = null;
+                if (restore is not null && (highlight.HasValue || restore.View != model.View ||
+                    !string.Equals(restore.Folder, snapshot.PathOf(model.Folder), StringComparison.OrdinalIgnoreCase)))
+                    restore = null;
+            }
+            else restore = null;
+            if (!ReferenceEquals(shownResult, model.Result) || displayChanged || restore is not null)
             {
                 shownResult = model.Result;
-                page = indexUpdate || displayChanged ? Math.Min(page, Math.Max(0, ((shownResult?.Indices.Length ?? 0) - 1) / PageSize)) : 0;
+                page = indexUpdate || displayChanged || restore is not null
+                    ? Math.Min(restore?.Page ?? page, Math.Max(0, ((shownResult?.Indices.Length ?? 0) - 1) / PageSize)) : 0;
                 if (highlight is { } id) SeekPage(id);
-                FillPage(indexUpdate || displayChanged, displayChanged);
+                FillPage(indexUpdate || displayChanged || restore is not null, displayChanged, restore);
             }
             if (highlight is { } target)
             {
@@ -312,7 +344,7 @@ public sealed partial class SpaceAnalysisView : UserControl
                 var cache = savedDisk.IndexCacheBytes > 0 ? T($" · 本机索引缓存 {SpaceLabels.Size(savedDisk.IndexCacheBytes)}", $" · Index cache {SpaceLabels.Size(savedDisk.IndexCacheBytes)}") : "";
                 var attributes = savedDisk.NtfsAttributeBytes > 0 ? T($" · NTFS 索引及附加流 {SpaceLabels.Size(savedDisk.NtfsAttributeBytes)}", $" · NTFS metadata {SpaceLabels.Size(savedDisk.NtfsAttributeBytes)}") : "";
                 var remainder = difference == 0 ? T("已核对全部已用空间", "All used space accounted") : difference > 0 ? T($"尚未归属 {SpaceLabels.Size(difference)}", $"Unattributed {SpaceLabels.Size(difference)}") : T($"快照比当前磁盘已用多 {SpaceLabels.Size(-difference)}", $"Snapshot exceeds current usage by {SpaceLabels.Size(-difference)}");
-                VolumeSummary.Text = T($"已归属文件 {SpaceLabels.Size(attributed)}{reserved}{attributes}{cache} · {remainder} · {state} · {stats}", $"Files {SpaceLabels.Size(attributed)}{reserved}{attributes}{cache} · {remainder} · {state} · {stats}");
+                VolumeSummary.Text = T($"已归属文件 {SpaceLabels.Size(attributed)} · {remainder}{reserved}{attributes}{cache} · {state} · {stats}", $"Files {SpaceLabels.Size(attributed)} · {remainder}{reserved}{attributes}{cache} · {state} · {stats}");
                 if (model.LogicalSize) VolumeSummary.Text = T($"文件逻辑大小 {totalSize} · ", $"Logical size {totalSize} · ") + VolumeSummary.Text;
             }
             else if (snapshot.Volume is { } containing) VolumeSummary.Text = stats + "   |   " + Capacity(containing);
@@ -403,10 +435,18 @@ public sealed partial class SpaceAnalysisView : UserControl
         catch (Exception) { }
     }
 
+    private bool presentationPaused;
+    internal void PausePresentation(bool paused)
+    {
+        presentationPaused = paused;
+        UpdateRadarAnimation(active && model.IsBusy);
+    }
+
     private bool radarSpinning;
     private void UpdateRadarAnimation(bool active)
     {
         if (SpaceRadarBadge is null) return;
+        active &= !presentationPaused;
         SpaceRadarBadge.Visibility = Show(active);
         if (radarSpinning == active) return;
         radarSpinning = active;
@@ -424,7 +464,7 @@ public sealed partial class SpaceAnalysisView : UserControl
 
     private void SelectSegment(SpaceKind kind)
     {
-        if (!model.IsBusy) model.SetFilter(new(kind));
+        if (!model.IsBusy) model.ToggleSegment(kind);
     }
 
     private void RenderListState(SpaceSnapshot? snapshot, bool showTypes, bool showGrowth)
@@ -456,6 +496,7 @@ public sealed partial class SpaceAnalysisView : UserControl
         var growthLoading = showGrowth && model.IsComputingGrowth && model.GrowthReport is null;
         var growthEmpty = showGrowth && !model.IsComputingGrowth && (model.GrowthReport is null || model.GrowthReport.Items.Count == 0);
         Empty.Visibility = Show((showGrowth ? growthLoading || growthEmpty : model.IsLoadingView) || snapshot is null || (showTypes ? model.TypeTotals.Count == 0 : !showGrowth && count == 0));
+        ClearEmptyFilter.Visibility = Show(snapshot is not null && !busy && !model.IsLoadingView && count == 0 && model.View == SpaceView.LargeFiles && model.Filter != new SpaceFilter());
         EmptyActions.Visibility = Show(snapshot is null && !busy);
         EmptyScanButton.IsEnabled = !busy && ReadScope().Length > 0;
         if (model.Scanning)
@@ -514,15 +555,15 @@ public sealed partial class SpaceAnalysisView : UserControl
 
     private string SortLabel(string title, SpaceSort sort) => title + (model.Sort != sort ? "" : model.Descending ? " ↓" : " ↑");
 
-    private void FillPage(bool preservePosition = false, bool forceDisplay = false)
+    private void FillPage(bool preservePosition = false, bool forceDisplay = false, BrowseState? restore = null)
     {
         SpaceRow[] next = shownSnapshot is { } snapshot && shownResult is { } result
             ? result.Indices.Skip(page * PageSize).Take(PageSize)
                 .Select(id => new SpaceRow(snapshot, id, showFolder: model.View == SpaceView.LargeFiles, logicalSize: model.LogicalSize)).ToArray() : [];
         if (preservePosition && !forceDisplay && next.Length == pageRows.Length && next.Zip(pageRows).All(pair => pair.First.SameDisplay(pair.Second))) return;
-        var selected = preservePosition ? Rows.SelectedItems.OfType<SpaceRow>().Select(row => (row.Path, row.Identity)).ToHashSet() : null;
+        var selected = restore?.Selected ?? (preservePosition ? Rows.SelectedItems.OfType<SpaceRow>().Select(row => (row.Path, row.Identity)).ToHashSet() : null);
         var scroll = preservePosition ? MarqueeSelection.FindScroller(Rows) : null;
-        var offset = scroll?.VerticalOffset ?? 0;
+        var offset = restore?.Offset ?? scroll?.VerticalOffset ?? 0;
         pageRows = next;
         inspecting = null;
         Rows.ItemsSource = pageRows;
@@ -531,6 +572,8 @@ public sealed partial class SpaceAnalysisView : UserControl
             if (selected?.Count > 0)
                 foreach (var row in pageRows)
                     if (selected.Contains((row.Path, row.Identity))) Rows.SelectedItems.Add(row);
+            if (restore?.InspectedPath is { } path)
+                inspecting = pageRows.FirstOrDefault(row => row.Path == path)?.Id;
             if (scroll is not null) { Rows.UpdateLayout(); scroll.ChangeView(null, offset, null, true); }
         }
         else if (pageRows.Length > 0) Rows.ScrollIntoView(pageRows[0]);
@@ -556,10 +599,12 @@ public sealed partial class SpaceAnalysisView : UserControl
         var map = model.Map;
         var shown = snapshot is not null && model.View != SpaceView.Growth && map?.Folder == model.Folder;
         MapRegion.Visibility = Show(shown);
+        var folder = shown ? snapshot!.Entries[model.Folder].Name : "";
+        if (shown && string.IsNullOrEmpty(folder)) folder = snapshot!.Root;
         MapSummary.Text = map is { Bytes: > 0 }
-            ? T($"本层 · {SpaceLabels.Size(map.Bytes)}", $"Current level · {SpaceLabels.Size(map.Bytes)}")
-            : T("本层没有可绘制的已统计占用", "No measured usage to display here");
-        ToolTipService.SetToolTip(MapSummary, T("面积表示占用空间，颜色表示类型。单击定位，双击文件夹进入。", "Area shows allocated space; color shows type. Click to locate, double-click folders to open."));
+            ? $"{folder} · {SpaceLabels.Size(map.Bytes)}"
+            : T($"{folder} · 没有可绘制的已统计占用", $"{folder} · No measured usage");
+        ToolTipService.SetToolTip(MapSummary, MapSummary.Text + Environment.NewLine + T("面积表示占用空间，颜色表示类型。单击定位，双击文件夹进入。", "Area shows allocated space; color shows type. Click to locate, double-click folders to open."));
         UpdateMapHeight();
     }
 
@@ -600,7 +645,7 @@ public sealed partial class SpaceAnalysisView : UserControl
         CollapsedResultButton.Visibility = Show(!DetailsPane.IsPaneOpen && model.RecycleReport is not null);
         ResultButton.IsEnabled = CollapsedResultButton.IsEnabled = !model.Recycling;
         StageButton.IsEnabled = !model.IsBusy && selection.Any(model.CanQueue);
-        Feedback.Text = model.Message.Length > 0 ? model.Message :
+        Feedback.Text = model.Message.Length > 0 ? WorkspaceLocalization.Translate(model.Message) :
             model.RecycleReport is { } report ? ReportSummary(report) : "";
         Feedback.Visibility = Show(Feedback.Text.Length > 0);
         ToolTipService.SetToolTip(Feedback, Feedback.Text);
@@ -610,6 +655,27 @@ public sealed partial class SpaceAnalysisView : UserControl
     private void RenderInspector()
     {
         var selection = CurrentSelection();
+        var growth = model.View == SpaceView.Growth ? GrowthRows.SelectedItem as SpaceGrowthRow : null;
+        InspectorScope.Visibility = Show(selection.Length > 1);
+        if (selection.Length > 1) InspectorScope.Text = T($"已选 {selection.Length:N0} 项。详情与定位仅针对当前项，复制路径、使用到和加入待处理作用于全部所选可用项。打开仅限单选。",
+            $"{selection.Length:N0} selected. Details and Reveal refer to the current item. Copy paths, Send to and Add to pending use eligible selected items. Open requires a single selection.");
+        InspectorActions.Visibility = Show(selection.Length > 0);
+        if (growth != null && selection.Length == 0)
+        {
+            inspecting = null;
+            InspectorEmpty.Visibility = Visibility.Collapsed;
+            InspectorItem.Visibility = Visibility.Visible;
+            InspectorName.Text = growth.Name;
+            InspectorPath.Text = growth.FullPath;
+            ToolTipService.SetToolTip(InspectorPath, growth.FullPath);
+            InspectorStats.Text = growth.BeforeAfter + " · " + growth.DeltaText;
+            InspectorNote.Text = growth.IsRemoved ? T("已移除，仅显示历史信息", "Removed. Showing history only.") : T("当前快照中无法定位", "Unavailable in the current snapshot");
+            InspectorNote.Visibility = Visibility.Visible;
+            MigrateButton.Visibility = VerifyVolume.Visibility = FilePreview.Visibility = Visibility.Collapsed;
+            FilePreview.File = null;
+            Treemap.Select(null);
+            return;
+        }
         if (shownSnapshot is not { } snapshot || selection.Length == 0)
         {
             inspecting = null;
@@ -621,6 +687,7 @@ public sealed partial class SpaceAnalysisView : UserControl
         }
 
         var id = inspecting is { } value && selection.Contains(value) ? value : selection[^1];
+        inspecting = id;
         var row = new SpaceRow(snapshot, id, model.ProgramLabel(id));
         var entry = snapshot.Entries[id];
         InspectorEmpty.Visibility = Visibility.Collapsed;
@@ -628,7 +695,8 @@ public sealed partial class SpaceAnalysisView : UserControl
         InspectorItem.IsHitTestVisible = !model.IsBusy;
         InspectorName.Text = row.Name;
         InspectorPath.Text = row.Path;
-        InspectorStats.Text = T($"{row.Kind} · {row.DateAndTime}\n占用空间 {row.Allocated}\n文件大小 {row.Logical}", $"{WorkspaceLocalization.Translate(row.Kind)} · {row.DateAndTime}\nAllocated {row.Allocated}\nLogical {row.Logical}");
+        ToolTipService.SetToolTip(InspectorPath, row.Path);
+        InspectorStats.Text = (growth == null ? "" : growth.BeforeAfter + " · " + growth.DeltaText + Environment.NewLine) + T($"{row.Kind} · {row.DateAndTime}\n占用空间 {row.Allocated}\n文件大小 {row.Logical}", $"{WorkspaceLocalization.Translate(row.Kind)} · {row.DateAndTime}\nAllocated {row.Allocated}\nLogical {row.Logical}");
         InspectorNote.Text = row.Note;
         InspectorNote.Visibility = Show(row.Note.Length > 0);
         VerifyVolume.Visibility = Show(!snapshot.ScanMethod.Contains("NTFS", StringComparison.OrdinalIgnoreCase) && entry.IsDirectory && entry.IsPartial && !entry.IsCloud && !entry.Stamp.IsReparsePoint &&
@@ -645,7 +713,13 @@ public sealed partial class SpaceAnalysisView : UserControl
         Treemap.Select(id);
     }
 
-    private int[] CurrentSelection() => Rows.SelectedItems.OfType<SpaceRow>().Select(row => row.Id).ToArray();
+    private int[] CurrentSelection()
+    {
+        if (model.View == SpaceView.Growth)
+            return GrowthRows.SelectedItem is SpaceGrowthRow { IsRemoved: false } row && shownSnapshot?.Find(row.FullPath) is { } id ? [id] : [];
+        if (model.View == SpaceView.Types) return [];
+        return Rows.SelectedItems.OfType<SpaceRow>().Select(row => row.Id).ToArray();
+    }
     private string ReadScope()
     {
         var path = ScopeBox.Text.Trim().Trim('"');
@@ -746,7 +820,7 @@ public sealed partial class SpaceAnalysisView : UserControl
     private void Kind_SelectionCommitted(object? sender, EventArgs e) => model.SetFilter(model.Filter with { Kind = (SpaceKind)KindMenu.SelectedValue });
     private void Types_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is SpaceTypeRow row) model.SetFilter(new(row.Kind));
+        if (e.ClickedItem is SpaceTypeRow row) model.SetFilter(model.Filter with { Kind = row.Kind });
     }
     private void Filter_Opening(object sender, object e)
     {
@@ -786,6 +860,7 @@ public sealed partial class SpaceAnalysisView : UserControl
         result = (long)(mib * 1048576m);
         return true;
     }
+    private void ClearEmptyFilter_Click(object sender, RoutedEventArgs e) => model.SetFilter(new());
     private void ClearFilter_Click(object sender, RoutedEventArgs e) { model.SetFilter(new()); FilterFlyout.Hide(); }
     private void PrevPage_Click(object sender, RoutedEventArgs e) => MovePage(-1);
     private void NextPage_Click(object sender, RoutedEventArgs e) => MovePage(1);
@@ -815,8 +890,26 @@ public sealed partial class SpaceAnalysisView : UserControl
         UpdateMapHeight();
     }
     private void ToggleDetails_Click(object sender, RoutedEventArgs e) { DetailsPane.IsPaneOpen = !DetailsPane.IsPaneOpen; Render(); }
+    private (SpaceSnapshot Snapshot, int Folder, HashSet<int> Individual)? groupedTarget;
+    private void Treemap_ContextRequested(Button button, ContextRequestedEventArgs args, int id)
+    {
+        if (model.IsBusy || shownSnapshot is not { } snapshot) return;
+        if (id >= 0) ShowActions(button, args, snapshot, id, [id]);
+        else
+        {
+            var menu = new MenuFlyout();
+            var locate = new MenuFlyoutItem { RequestedTheme = ActualTheme, Text = T("定位到其他项目首行", "Show first grouped item") };
+            locate.Click += (_, _) => { if (ReferenceEquals(snapshot, shownSnapshot)) Treemap_TileInvoked(button, id); };
+            menu.Items.Add(locate);
+            menu.ShowAt(button);
+            args.Handled = true;
+        }
+    }
+
     private void Treemap_TileInvoked(object? sender, int id)
     {
+        if (model.IsBusy || shownSnapshot is not { } snapshot) return;
+        groupedTarget = id < 0 ? (snapshot, model.Folder, Treemap.IndividualTiles()) : null;
         model.Browse(model.Folder, id >= 0 ? id : null);
         if (id < 0) Rows.Focus(FocusState.Programmatic);
     }

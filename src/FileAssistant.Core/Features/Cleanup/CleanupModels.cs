@@ -20,6 +20,7 @@ public sealed record InstalledSoftware(string Id, string Name, string Publisher,
 public sealed record CleanupResidue(string Id, ResidueKind Kind, string Path, string? ValueName,
     int Confidence, string Reason, string Fingerprint, string SoftwareId)
 {
+    public long? LogicalBytes { get; init; }
     public bool AutoCleanRegistry { get; init; }
 }
 
@@ -60,6 +61,7 @@ public sealed record CleanupRequest(CleanupOperation Operation)
 public sealed record CleanupResponse
 {
     public InstalledSoftware[] Software { get; init; } = [];
+    public CleanupResidue[] UnconfirmedResidues { get; init; } = [];
     public CleanupResidue[] Residues { get; init; } = [];
     public CleanupPlan? Plan { get; init; }
     public DirectUninstallPlan? DirectPlan { get; init; }

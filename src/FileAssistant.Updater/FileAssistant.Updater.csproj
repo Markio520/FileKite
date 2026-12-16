@@ -12,8 +12,8 @@
     <RestoreProjectStyle>None</RestoreProjectStyle>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs;../FileAssistant.Infrastructure/Updates/UpdatePackage.cs;../FileAssistant.Infrastructure/Updates/PortableUpdate.cs" />
-    <FrameworkAssembly Include="$(FrameworkDir)/mscorlib.dll;$(FrameworkDir)/System.dll;$(FrameworkDir)/System.Core.dll;$(FrameworkDir)/System.IO.Compression.dll" />
+    <Compile Include="Program.cs;../FileAssistant.Infrastructure/Updates/UpdatePackage.cs;../FileAssistant.Infrastructure/Updates/PortableUpdate.cs;../FileAssistant.Infrastructure/Updates/PortableManifest.cs;../FileAssistant.Infrastructure/Updates/PortableOwnership.cs" />
+    <FrameworkAssembly Include="$(FrameworkDir)/mscorlib.dll;$(FrameworkDir)/System.dll;$(FrameworkDir)/System.Core.dll;$(FrameworkDir)/System.IO.Compression.dll;$(FrameworkDir)/System.Runtime.Serialization.dll;$(FrameworkDir)/System.Xml.dll" />
     <OutputFile Include="$(TargetPath)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" TargetPath="FileAssistant.Updater.exe" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)/NuGet.targets" />

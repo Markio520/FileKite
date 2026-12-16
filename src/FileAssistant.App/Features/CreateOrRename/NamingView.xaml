@@ -21,7 +21,5 @@
             </StackPanel>
         </input:FileInputView.AlternateHeaderActions>
         <input:FileInputView.OperationContent><local:NamingOptionsView FilesForConversionRequested="Input_FilesForConversionRequested" FilesForCopyRequested="Input_FilesForCopyRequested" /></input:FileInputView.OperationContent>
-        <input:FileInputView.AlternateContent><local:NamingCreationPreviewView/></input:FileInputView.AlternateContent>
-        <input:FileInputView.AlternateFolderContent><local:NamingDirectoryTreeView/></input:FileInputView.AlternateFolderContent>
     </input:FileInputView>
 </UserControl>

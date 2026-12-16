@@ -62,16 +62,16 @@ public partial class ConversionViewModel
             case "webp" when CanPresetWebP:
                 TargetFormatValue = (int)ConversionTarget.WebP;
                 Quality = 82;
-                MaximumEdge = 0;
+                if (!ShowProcessing) MaximumEdge = 0;
                 break;
             case "png" when CanPresetPng:
                 TargetFormatValue = (int)ConversionTarget.Png;
-                MaximumEdge = 0;
+                if (!ShowProcessing) MaximumEdge = 0;
                 break;
             case "jpg" when CanPresetJpg:
                 TargetFormatValue = (int)ConversionTarget.Jpeg;
                 Quality = 90;
-                MaximumEdge = 0;
+                if (!ShowProcessing) MaximumEdge = 0;
                 break;
             case "pdf" when CanPresetPdf:
                 TargetFormatValue = (int)ConversionTarget.Pdf;

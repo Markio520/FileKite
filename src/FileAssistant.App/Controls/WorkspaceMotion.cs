@@ -500,9 +500,7 @@ internal static class WorkspaceMotion
     private sealed class CopyButtonState
     {
         public object? OriginalContent;
-        public Microsoft.UI.Xaml.Media.Brush? OriginalBackground;
-        public Microsoft.UI.Xaml.Media.Brush? OriginalBorder;
-        public Microsoft.UI.Xaml.Media.Brush? OriginalForeground;
+        public object? Feedback;
         public DispatcherQueueTimer? Timer;
     }
 
@@ -556,24 +554,17 @@ internal static class WorkspaceMotion
     public static void FlashCopied(Button? button, string? copiedText = null)
     {
         if (button is null || button.DispatcherQueue is not { } queue) return;
-        if (!copyButtonStates.TryGetValue(button, out var state))
+        if (button.GetBindingExpression(ContentControl.ContentProperty) is not null)
         {
-            state = new CopyButtonState
-            {
-                OriginalContent = button.Content,
-                OriginalBackground = button.Background,
-                OriginalBorder = button.BorderBrush,
-                OriginalForeground = button.Foreground
-            };
-            copyButtonStates.Add(button, state);
+            PlayPopBounce(button, 1.1f);
+            return;
         }
+        var state = copyButtonStates.GetOrCreateValue(button);
+        if (state.Timer is null || !ReferenceEquals(button.Content, state.Feedback))
+            state.OriginalContent = button.Content;
         state.Timer?.Stop();
 
-        bool light = button.ActualTheme == ElementTheme.Light;
-        var okColor = light ? Windows.UI.Color.FromArgb(255, 0x28, 0x70, 0x46) : Windows.UI.Color.FromArgb(255, 0x8C, 0xE0, 0xAE);
-        var okSoft = Windows.UI.Color.FromArgb(light ? (byte)32 : (byte)38, okColor.R, okColor.G, okColor.B);
-        var okBorder = Windows.UI.Color.FromArgb(light ? (byte)78 : (byte)90, okColor.R, okColor.G, okColor.B);
-        var okBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(okColor);
+        var okBrush = Resources.WorkspaceMaterials.ThemeBrush(button.ActualTheme, "WorkspaceSuccessBrush");
 
         var checkPath = new Microsoft.UI.Xaml.Shapes.Path
         {
@@ -604,12 +595,10 @@ internal static class WorkspaceMotion
             HorizontalAlignment = HorizontalAlignment.Center
         };
         panel.Children.Add(checkPath);
-        panel.Children.Add(label);
+        if (state.OriginalContent is not (IconElement or Microsoft.UI.Xaml.Shapes.Path or Viewbox) &&
+            (button.ActualWidth == 0 || button.ActualWidth >= 64)) panel.Children.Add(label);
 
-        button.Content = panel;
-        button.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(okSoft);
-        button.BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(okBorder);
-        button.Foreground = okBrush;
+        state.Feedback = button.Content = panel;
         PlayPopBounce(checkPath, 1.22f);
 
         var timer = queue.CreateTimer();
@@ -618,10 +607,8 @@ internal static class WorkspaceMotion
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            button.Content = state.OriginalContent;
-            button.Background = state.OriginalBackground;
-            button.BorderBrush = state.OriginalBorder;
-            button.Foreground = state.OriginalForeground;
+            if (ReferenceEquals(button.Content, panel)) button.Content = state.OriginalContent;
+            copyButtonStates.Remove(button);
         };
         state.Timer = timer;
         timer.Start();

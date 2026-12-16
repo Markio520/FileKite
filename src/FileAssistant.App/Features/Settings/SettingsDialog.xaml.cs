@@ -1,6 +1,7 @@
 using System.Text;
 using FileAssistant.App.Controls;
 using FileAssistant.Core.Settings;
+using FileAssistant.Infrastructure.Persistence;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -22,8 +23,8 @@ public sealed partial class SettingsDialog : ContentDialog
             "Choose your language, startup and closing behavior, and file list actions.", "\uE7F4"),
         new("appearance", "外观", "Appearance", "自定义窗口色彩模式、精选主题方案、导航结构与视觉密度。",
             "Customize color mode, theme palettes, navigation layout, and visual density.", "\uE706"),
-        new("shortcuts", "快捷键", "Shortcuts", "管理全局唤起热键、快捷轮盘触发键、托盘拖入行为与工作区内部快捷键。",
-            "Manage system-wide shortcuts, the quick wheel trigger, tray drop behavior, and workspace shortcuts.", "\uE765"),
+        new("shortcuts", "快捷键", "Shortcuts", "管理快捷键、文件筐、托盘拖入和游戏免打扰。",
+            "Manage shortcuts, the file shelf, tray drops, and Do Not Disturb.", "\uE765"),
         new("wheel", "快捷轮盘", "Quick wheel", "编辑轮盘页面、样式与动作。", "Edit wheel pages, styles, and actions.", "\uE7C1"),
         new("batch", "批处理", "Batch Rules", "设置格式转换、创建改名、复制整理与清理任务的默认参数与并发策略。",
             "Set defaults for conversion, naming, copying, and cleanup, including concurrency and safeguards.", "\uE9E9"),
@@ -55,7 +56,21 @@ public sealed partial class SettingsDialog : ContentDialog
     private Page activePage;
     private Page buildingPage = Pages[0];
     private StringBuilder? sectionKeywords;
-    private bool compact;
+    private bool compact, openShelf;
+    private int scrollRevision;
+
+    private void RestoreScroll(double offset, bool shelf = false)
+    {
+        int revision = ++scrollRevision;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!opened || revision != scrollRevision || ShowingWheel) return;
+            PageScroll.UpdateLayout();
+            if (shelf && sections.FirstOrDefault(s => s.Page.Id == "shortcuts" && s.Title == T("桌面触点", "Desktop touchpoints")) is { } target)
+                offset = Math.Max(0, target.View.TransformToVisual(BodyInset).TransformPoint(new(0, 0)).Y - 10);
+            PageScroll.ChangeView(null, Math.Min(offset, PageScroll.ScrollableHeight), null, true);
+        });
+    }
     private bool applying;
     private bool changingSearch;
     private bool opened;
@@ -64,7 +79,8 @@ public sealed partial class SettingsDialog : ContentDialog
     private bool ShowingWheel => activePage.Id == "wheel" && query.Length == 0;
     private WheelEditorView? wheelEditor;
     private string query = "";
-    private int saveSequence;
+    private int saveSequence, saveFailure, pendingWrites;
+    private TaskCompletionSource? writesFinished;
     private TaskCompletionSource<bool>? confirmation;
     private Control? confirmationReturnFocus;
 
@@ -74,9 +90,11 @@ public sealed partial class SettingsDialog : ContentDialog
         XamlRoot = owner.XamlRoot;
         themeRoot = (FrameworkElement)App.Window.Content;
         RequestedTheme = themeRoot.ActualTheme;
+        openShelf = initialPage == "shelf";
+        if (openShelf) initialPage = "shortcuts";
         activePage = Pages.FirstOrDefault(p => p.Id == initialPage) ?? Pages.First(p => p.Id == (selectEngines ? "engines" : "appearance"));
         badgeTimer.Tick += (_, _) => { badgeTimer.Stop(); SaveBadgeHost.Visibility = Visibility.Collapsed; };
-        indexTimer.Tick += (_, _) => RefreshIndexStatus();
+        indexTimer.Tick += (_, _) => RefreshIndexStatus(periodic: true);
         DialogDismiss.Attach(this);
         ResizableDialogShell.Attach(
             this,
@@ -105,6 +123,7 @@ public sealed partial class SettingsDialog : ContentDialog
         ApplyPreferences();
         UpdateVisibleServices();
         nav.First(item => item.Page == activePage).Button.Focus(FocusState.Programmatic);
+        if (openShelf) { openShelf = false; RestoreScroll(0, shelf: true); }
         if (App.Preferences.LoadError is { Length: > 0 } failure)
             Notify(T("无法读取已保存的设置", "Could not read saved settings"), failure, InfoBarSeverity.Warning);
     }
@@ -114,10 +133,16 @@ public sealed partial class SettingsDialog : ContentDialog
         if (confirmation is not null) { args.Cancel = true; FinishConfirmation(false); }
         else if (wheelEditor?.IsRecording == true) { args.Cancel = true; wheelEditor.StopRecording(); }
         else if (IsRecordingShortcut) { args.Cancel = true; EndRecording(); }
-        else if (!pendingQualitySave.IsCompleted)
+        else if (!pendingQualitySave.IsCompleted || writesFinished is not null)
         {
             var deferral = args.GetDeferral();
-            try { await pendingQualitySave; }
+            int before = saveFailure;
+            try
+            {
+                await pendingQualitySave;
+                if (writesFinished is { } writes) await writes.Task;
+                if (saveFailure != before) args.Cancel = true;
+            }
             finally { deferral.Complete(); }
         }
     }
@@ -150,6 +175,7 @@ public sealed partial class SettingsDialog : ContentDialog
         RequestedTheme = themeRoot.ActualTheme;
         if (!opened) return;
         if (confirmation is not null || IsRecordingShortcut) { Rebind(); return; }
+        var offset = PageScroll.VerticalOffset;
         ClearPageReferences();
         sections.Clear();
         builtPages.Clear();
@@ -158,6 +184,7 @@ public sealed partial class SettingsDialog : ContentDialog
         LocalizeShell();
         Resize();
         ShowPage();
+        RestoreScroll(offset);
     }
     private void RootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => Resize();
     private void Close_Click(object sender, RoutedEventArgs e) => Hide();
@@ -263,7 +290,7 @@ public sealed partial class SettingsDialog : ContentDialog
 
     internal void SelectCategory(string id)
     {
-        if (!Pages.Any(page => page.Id == id)) return;
+        if (id != "shelf" && !Pages.Any(page => page.Id == id)) return;
         FinishConfirmation(false);
         Navigate(id);
     }
@@ -280,19 +307,21 @@ public sealed partial class SettingsDialog : ContentDialog
     private void Navigate(string id)
     {
         EndRecording();
-        activePage = Pages.First(p => p.Id == id);
+        bool shelf = id == "shelf";
+        activePage = Pages.First(p => p.Id == (shelf ? "shortcuts" : id));
         MessageBar.IsOpen = false;
         SetSearchText("");
         ShowPage();
         var target = nav.First(item => item.Page == activePage).Button;
         if (!ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), target))
             target.Focus(FocusState.Programmatic);
-        PageScroll.ChangeView(null, 0, null, true);
+        RestoreScroll(0, shelf);
     }
 
     private void SettingsSearch_Changed(object sender, TextChangedEventArgs args)
     {
-        if (changingSearch || SectionsHost is null) return;
+        if (changingSearch || SectionsHost is null || ((TextBox)sender).Text.Trim() == query) return;
+        scrollRevision++;
         EndRecording();
         SetSearchText(((TextBox)sender).Text);
         ShowPage();
@@ -325,16 +354,16 @@ public sealed partial class SettingsDialog : ContentDialog
         {
             if (wheelEditor == null)
             {
-                wheelEditor = new WheelEditorView(edit => Save(s => s with { Wheel = edit(s.Wheel) }), Hide);
+                wheelEditor = new WheelEditorView(edit => Save(s => s with { Wheel = edit(s.Wheel) }), Hide,
+                    () => QueueNavigation("shortcuts"),
+                    page => ConfirmAsync(T("清空当前页？", "Clear this page?"),
+                        T($"将清空第 {page + 1} 页的全部槽位，其他页面不变。", $"All slots on page {page + 1} will be cleared. Other pages are unchanged."),
+                        T("清空本页", "Clear page"), danger: true));
                 WheelHost.Child = wheelEditor;
             }
             wheelEditor.RefreshSettings();
         }
-        else if (wheelEditor != null)
-        {
-            wheelEditor.StopRecording();
-            WheelHost.Child = wheelEditor = null;
-        }
+        else wheelEditor?.StopRecording();
         foreach (var page in searching ? Pages : [activePage]) EnsurePage(page);
         var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         int count = 0;
@@ -445,8 +474,9 @@ public sealed partial class SettingsDialog : ContentDialog
         shown = App.Preferences.Current;
         if (previous.Language != shown.Language)
         {
+            var offset = PageScroll.VerticalOffset;
             wheelEditor?.StopRecording();
-            WheelHost.Child = wheelEditor = null;
+            wheelEditor?.LocalizeEditor();
             EndRecording();
             ClearPageReferences();
             sections.Clear();
@@ -457,6 +487,7 @@ public sealed partial class SettingsDialog : ContentDialog
             LocalizeShell();
             Resize();
             ShowPage();
+            RestoreScroll(offset);
         }
         else
         {
@@ -469,6 +500,7 @@ public sealed partial class SettingsDialog : ContentDialog
             enginesChecked = false;
             UpdateVisibleServices();
         }
+        if (previous.IndexedVolumes != shown.IndexedVolumes || previous.PrewarmIndex != shown.PrewarmIndex) indexMetadataDirty = true;
         if (previous.Units != shown.Units) { UpdateStorageFigures(); UpdateEngineCards(); RefreshIndexStatus(); }
     }
 
@@ -483,15 +515,27 @@ public sealed partial class SettingsDialog : ContentDialog
             if (!indexTimer.IsEnabled) { RefreshIndexStatus(); indexTimer.Start(); }
             LoadIndexDrives();
         }
-        else indexTimer.Stop();
+        else { indexTimer.Stop(); indexDotBreath?.Stop(); }
+        if (SectionVisible("ai") && initialClientRefresh is { } loadClients)
+        {
+            initialClientRefresh = null;
+            _ = loadClients();
+        }
         if (SectionVisible("engines")) LoadEngines();
         if (SectionVisible("storage", T("应用本地数据占用", "Local app storage"))) LoadStorage();
     }
 
     private void ClearPageReferences()
     {
-        indexTitle = indexDescription = null;
+        indexTimer.Stop();
+        indexDotBreath?.Stop();
+        indexDotBreath = null;
+        indexTitle = indexDescription = indexPillText = null;
+        indexPill = indexPillDot = null;
+        indexSync = indexRebuild = indexFast = null;
         volumeHost = null;
+        initialClientRefresh = null;
+        clientScanRevision++;
         engineRows.Clear();
         engineFeedback = null;
         engineRecheck = null;
@@ -502,7 +546,10 @@ public sealed partial class SettingsDialog : ContentDialog
 
     private async Task Save(Func<AppSettings, AppSettings> update)
     {
+        var previousWheel = App.Preferences.Current.Wheel;
         int sequence = ++saveSequence;
+        int previousFailure = saveFailure;
+        if (pendingWrites++ == 0) writesFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         badgeTimer.Stop();
         SaveBadge.Text = T("正在保存…", "Saving…");
         SaveBadgeCheck.Visibility = Visibility.Collapsed;
@@ -511,15 +558,46 @@ public sealed partial class SettingsDialog : ContentDialog
         {
             await App.Preferences.UpdateAsync(update);
             if (!opened || sequence != saveSequence) return;
-            MessageBar.IsOpen = false;
+            if (saveFailure == previousFailure) MessageBar.IsOpen = false;
+            var current = App.Preferences.Current.Wheel;
+            if (previousWheel != current && current.Enabled && App.WheelRegistrationError != 0)
+            {
+                WarnRegistration();
+                wheelEditor?.RefreshSettings();
+                return;
+            }
             ShowSaved();
+            if (ShowingWheel) wheelEditor?.ShowSaved();
         }
         catch (Exception error)
         {
+            saveFailure++;
+            App.ReportFailure(error);
             if (!opened) return;
             ApplyPreferences();
+            wheelEditor?.RefreshSettings();
             if (sequence == saveSequence) SaveBadgeHost.Visibility = Visibility.Collapsed;
-            Notify(T("未能保存设置", "Could not save this setting"), error.Message, InfoBarSeverity.Error);
+            MessageBar.Title = T("未能保存设置", "Could not save this setting");
+            MessageBar.Severity = InfoBarSeverity.Error;
+            MessageBar.Message = error switch
+            {
+                SettingsFileWriteDeniedException denied =>
+                    T("纸鸢当前无法写入下方文件。请确认文件及所在目录可写。如果从受限位置启动，请从托盘退出，再从正常安装目录打开。",
+                        "FileKite cannot write the file below. Check that the file and its folder are writable. If you launched from a restricted location, quit from the tray and reopen the app from its installation folder.")
+                    + Environment.NewLine + denied.FilePath,
+                UnauthorizedAccessException =>
+                    T("Windows 拒绝了本次设置操作。", "Windows denied this settings change.") + Environment.NewLine + error.Message,
+                _ => error.Message
+            };
+            MessageBar.IsOpen = true;
+        }
+        finally
+        {
+            if (--pendingWrites == 0)
+            {
+                writesFinished?.TrySetResult();
+                writesFinished = null;
+            }
         }
     }
 
@@ -588,8 +666,17 @@ public sealed partial class SettingsDialog : ContentDialog
         }
         if (wheelEditor?.IsRecording == true) { wheelEditor.RecordKey(args); return; }
         if (IsRecordingShortcut) { HandleShortcutKey(args); return; }
-        if (args.Key == VirtualKey.Escape && query.Length > 0 && (SettingsSearch.FocusState != FocusState.Unfocused || CompactSearch.FocusState != FocusState.Unfocused))
-        { args.Handled = true; SetSearchText(""); ShowPage(); }
+        if (args.Key == VirtualKey.F && Down(VirtualKey.Control))
+        {
+            args.Handled = true;
+            if (compact && ShowingWheel) Navigate("general");
+            var field = compact ? CompactSearch : SettingsSearch;
+            field.Focus(FocusState.Keyboard);
+            field.SelectAll();
+            return;
+        }
+        if (args.Key == VirtualKey.Escape && query.Length > 0)
+        { args.Handled = true; SetSearchText(""); ShowPage(); RestoreScroll(0); }
     }
 
     private static Visibility Visible(bool value) => value ? Visibility.Visible : Visibility.Collapsed;

@@ -71,15 +71,22 @@ public partial class NamingViewModel : ObservableObject
         };
     }
     [ObservableProperty] public partial int ModeValue { get; set; }
-    [ObservableProperty] public partial string RenamePattern { get; set; } = "{name}";
+    private string composedPattern = "{name}";
+    [ObservableProperty] public partial string HandwrittenPattern { get; set; } = "{name}";
+    public string RenamePattern
+    {
+        get => IsRenameAddTab ? composedPattern : HandwrittenPattern;
+        set => HandwrittenPattern = value;
+    }
+    partial void OnHandwrittenPatternChanged(string value) => OnPropertyChanged(nameof(RenamePattern));
     [ObservableProperty] public partial string CreatePattern { get; set; } = "{name}_{n}";
     [ObservableProperty] public partial string Prefix { get; set; } = "";
     [ObservableProperty] public partial string Suffix { get; set; } = "";
     [ObservableProperty] public partial string Find { get; set; } = "";
     [ObservableProperty] public partial string Replacement { get; set; } = "";
     [ObservableProperty] public partial string DeleteText { get; set; } = "";
-    [ObservableProperty] public partial string RemoveAt { get; set; } = "0";
-    [ObservableProperty] public partial string RemoveCount { get; set; } = "0";
+    [ObservableProperty] public partial string RemoveAt { get; set; } = "";
+    [ObservableProperty] public partial string RemoveCount { get; set; } = "";
     [ObservableProperty] public partial string Start { get; set; } = "1";
     [ObservableProperty] public partial string Step { get; set; } = "1";
     [ObservableProperty] public partial string Digits { get; set; } = "3";
@@ -150,6 +157,11 @@ public partial class NamingViewModel : ObservableObject
     {
         base.OnPropertyChanged(e);
         SyncRenameTabFromModelChange(e.PropertyName);
+        if (e.PropertyName is nameof(Prefix) or nameof(Suffix) or nameof(Find) or nameof(DeleteText)
+            or nameof(RemoveAt) or nameof(RemoveCount) or nameof(CaseValue)) OnPropertyChanged(nameof(CleaningSummary));
+        if (e.PropertyName is nameof(CreateStart) or nameof(CreateStep) or nameof(CreateDigits) or nameof(CreateNumberPosition)
+            or nameof(CreateSeparatorValue) or nameof(CreateBaseName) or nameof(FileExtension) or nameof(KindValue) or nameof(Count) or nameof(ModeValue))
+            OnPropertyChanged(nameof(CreateNumberExample));
         // Form changes configure the next addition; the queued structure stays immutable.
         if (IsCreate && e.PropertyName is nameof(CreatePattern) or nameof(Prefix) or nameof(Suffix) or nameof(Find) or nameof(Replacement)
             or nameof(DeleteText) or nameof(RemoveAt) or nameof(RemoveCount) or nameof(Start) or nameof(Step) or nameof(Digits)
@@ -165,13 +177,31 @@ public partial class NamingViewModel : ObservableObject
     private void Invalidate()
     {
         revision++; if (IsBusy && !IsExecuting) cancellation?.Cancel();
-        if (!IsExecuting) { Plan = null; Report = null; Feedback = ""; }
-        RefreshRows(); Notify(); if (!IsExecuting) PlanInvalidated?.Invoke(this, EventArgs.Empty);
+        if (IsExecuting) return;
+        var existing = Plan is not null || Report is not null;
+        Plan = null; Report = null; Feedback = "";
+        if (!existing) { RefreshRows(); Notify(); }
+        PlanInvalidated?.Invoke(this, EventArgs.Empty);
     }
     partial void OnPlanChanged(NamingPlan? value) { OnPropertyChanged(nameof(PlanItems)); SelectedItem = value?.Items.FirstOrDefault(); RefreshRows(); Notify(); }
     partial void OnSelectedItemChanged(NamingPlanItem? value) => OnPropertyChanged(nameof(SelectedDetails));
     partial void OnSelectedRecoveryChanged(NamingRecovery? value) { OnPropertyChanged(nameof(CanRestore)); RestoreCommand.NotifyCanExecuteChanged(); }
-    partial void OnReportChanged(NamingReport? value) { if (value is not null) EditingResults = false; OnPropertyChanged(nameof(Results)); RefreshRows(); Notify(); }
+    private NamingReport? lastReport;
+    public bool HasLastResult => !IsBusy && lastReport?.Plan.Request.Mode == (NamingMode)ModeValue && ShowMainSettings;
+    public bool HasResultFeedback => !string.IsNullOrWhiteSpace(Feedback) && Feedback != Summary;
+    [RelayCommand] private void ShowLastResult()
+    {
+        if (!HasLastResult) return;
+        Plan = null;
+        Report = lastReport;
+        EditingResults = false;
+        Feedback = Report!.Summary;
+    }
+    [RelayCommand] private void RevealOutput()
+    {
+        if (Report?.Outputs.FirstOrDefault() is { } file) outputs.RevealOutput(file);
+    }
+    partial void OnReportChanged(NamingReport? value) { if (value is not null) { lastReport = value; EditingResults = false; } OnPropertyChanged(nameof(Results)); RefreshRows(); Notify(); }
     partial void OnIsBusyChanged(bool value)
     {
         if (value) idle ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -205,21 +235,21 @@ public partial class NamingViewModel : ObservableObject
     {
         if (!CanRun || Plan is not { } plan) return;
         using var current = new CancellationTokenSource(); cancellation = current; IsExecuting = true; IsBusy = true;
-        var job = jobs.Start(current.Cancel, IsRename ? "批量改名" : "批量创建"); ActiveJob = job; Notify(); outputTask = job.Id;
+        var job = jobs.Start(current.Cancel, IsRename ? "批量改名" : "批量创建", page: "naming"); ActiveJob = job; Notify(); outputTask = job.Id;
         try
         {
             using var slot = await jobs.Slots.EnterAsync(current.Token);
-            var result = await service.ExecuteAsync(plan, new Progress<ProcessingProgress>(job.Update), current.Token);
+            var result = await service.ExecuteAsync(plan, job.CreateProgress(), current.Token);
             foreach (var item in result.Items.Where(x => x.Outcome == NamingOutcome.Success && x.Item.Source is not null)) customNames.Remove(item.Item.Source!.Path);
             Report = result; PromoteCreatedDirectories(result); PathsChanged?.Invoke(this, result.Changes); outputs.Add(job.Id, job.Name, result.Outputs);
             var succeeded = result.Items.Where(item => item.Outcome == NamingOutcome.Success);
             var folders = plan.Request.Mode == NamingMode.Create
                 ? succeeded.Take(1).Select(_ => plan.Request.Destination)
                 : succeeded.Select(item => Path.GetDirectoryName(item.ActualPath ?? item.Item.DisplayPath)!);
-            job.Complete(result.Summary, result.Items.Select(x => x.Description), result.Cancelled || result.Items.Any(x => x.Retryable), folders);
+            job.Complete(result.Summary, result.Items.Where(x => x.Retryable).Concat(result.Items.Where(x => !x.Retryable)).Select(x => x.Description), result.Cancelled || result.Items.Any(x => x.Retryable), folders, result.Cancelled);
             Feedback = result.Summary;
         }
-        catch (OperationCanceledException) { job.Fail("已取消。"); Feedback = "已取消执行。"; }
+        catch (OperationCanceledException) { job.Cancelled("已取消。"); Feedback = "已取消执行。"; }
         catch (Exception e) { job.Fail(e.Message); Feedback = "执行未完成：" + e.Message; }
         finally { Plan = null; cancellation = null; IsExecuting = false; IsBusy = false; await RefreshRecoveriesAsync(); }
     }
@@ -237,12 +267,17 @@ public partial class NamingViewModel : ObservableObject
     {
         if (!CanRestore || SelectedRecovery is not { } recovery) return;
         using var current = new CancellationTokenSource(); cancellation = current; ActiveJob = null; IsExecuting = true; IsBusy = true;
-        try { var result = await service.RestoreAsync(recovery.Id, current.Token); PathsChanged?.Invoke(this, result.Changes); FilesRemoved?.Invoke(this, result.Removed); ApplyRemovedDirectories(result.Removed); Plan = null; Report = null; Feedback = result.Message; }
+        try { var result = await service.RestoreAsync(recovery.Id, current.Token); PathsChanged?.Invoke(this, result.Changes); FilesRemoved?.Invoke(this, result.Removed); ApplyRemovedDirectories(result.Removed); lastReport = null; Plan = null; Report = null; Feedback = result.Message; }
         catch (Exception e) { Feedback = e.Message; }
         finally { cancellation = null; IsExecuting = false; IsBusy = false; await RefreshRecoveriesAsync(); }
     }
     [RelayCommand] private async Task RefreshRecoveriesAsync()
     { try { Recoveries = await service.RecoveriesAsync(CancellationToken.None); SelectedRecovery = Recoveries.FirstOrDefault(); NotifySimple(); } catch (Exception e) { Feedback = "恢复记录读取失败：" + e.Message; } }
-    [RelayCommand(CanExecute = nameof(IsBusy))] private void Cancel() => cancellation?.Cancel();
+    [RelayCommand(CanExecute = nameof(IsBusy))]
+    private void Cancel()
+    {
+        if (ActiveJob is { IsRunning: true } job) job.Cancel();
+        else cancellation?.Cancel();
+    }
     [RelayCommand] private void ShowOutputs() => OutputsRequested?.Invoke(this, outputTask);
 }

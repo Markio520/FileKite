@@ -18,6 +18,7 @@ internal sealed class TrayFileDrop : IDisposable
     private readonly DesktopShell shell;
     private readonly Func<IReadOnlyList<string>, Task> receive;
     private readonly DispatcherQueueTimer timer;
+    private RadialWheelController? pressSource;
     private Window? target;
     private Border? frameBorder;
     private FontIcon? dropIcon;
@@ -30,7 +31,30 @@ internal sealed class TrayFileDrop : IDisposable
         timer = App.DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(140);
         timer.Tick += Poll;
-        timer.Start();
+    }
+
+    public void SetPressSource(RadialWheelController? source)
+    {
+        if (pressSource != null) pressSource.PrimaryPressed -= StartPolling;
+        pressSource = source is { ObservesPrimaryPress: true } ? source : null;
+        // Reuse the existing low-level hook. Keep the original fallback for users who disable both gestures.
+        if (pressSource != null) pressSource.PrimaryPressed += StartPolling;
+        if (pressSource == null || previousDown || NativeWindowChrome.IsPrimaryMouseButtonDown()) timer.Start();
+        else timer.Stop();
+    }
+
+    private void StartPolling() => timer.Start();
+
+    public bool BlocksIdle => dropping || target?.AppWindow.IsVisible == true;
+
+    public void ReleaseHiddenTarget()
+    {
+        if (BlocksIdle || target == null) return;
+        target.Content = null;
+        target.Close();
+        target = null;
+        frameBorder = null;
+        dropIcon = null;
     }
 
     private void Poll(DispatcherQueueTimer sender, object args)
@@ -41,6 +65,8 @@ internal sealed class TrayFileDrop : IDisposable
         {
             if (previousDown && target?.AppWindow.IsVisible == true) target.AppWindow.Hide();
             previousDown = beganOutside = false;
+            if (pressSource != null) timer.Stop();
+            if (target != null) _ = RetireTargetAsync(target);
             return;
         }
         if (!NativeWindowChrome.TryGetCursorPoint(out var ptX, out var ptY) || !shell.TryGetIconRect(out var rect)) return;
@@ -57,6 +83,21 @@ internal sealed class TrayFileDrop : IDisposable
         ApplyChromeTheme(hovering: false);
         target.AppWindow.MoveAndResize(new(rect.Left, rect.Top, Math.Max(1, rect.Right - rect.Left), Math.Max(1, rect.Bottom - rect.Top)));
         target.AppWindow.Show(activateWindow: false);
+    }
+
+    private bool retiring;
+    private async Task RetireTargetAsync(Window candidate)
+    {
+        if (retiring) return;
+        retiring = true;
+        try
+        {
+            await Task.Delay(3000, App.Stopping);
+            if (target == candidate && !previousDown) ReleaseHiddenTarget();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { App.LogWarning("TrayDrop.Retire", error); }
+        finally { retiring = false; }
     }
 
     private void ApplyChromeTheme(bool hovering)
@@ -124,7 +165,6 @@ internal sealed class TrayFileDrop : IDisposable
             }
         };
         var window = new Window { Content = frameBorder };
-        window.AppWindow.IsShownInSwitchers = false;
         if (window.AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.SetBorderAndTitleBar(false, false);
@@ -140,5 +180,14 @@ internal sealed class TrayFileDrop : IDisposable
         return window;
     }
 
-    public void Dispose() { timer.Stop(); timer.Tick -= Poll; target?.Close(); target = null; frameBorder = null; dropIcon = null; }
+    public void Dispose()
+    {
+        if (pressSource != null) pressSource.PrimaryPressed -= StartPolling;
+        timer.Stop();
+        timer.Tick -= Poll;
+        target?.Close();
+        target = null;
+        frameBorder = null;
+        dropIcon = null;
+    }
 }

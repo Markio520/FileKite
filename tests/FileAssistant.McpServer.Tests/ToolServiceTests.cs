@@ -13,6 +13,28 @@ public sealed class ToolServiceTests
     }
 
     [Fact]
+    public async Task CancelledBatchCannotExecuteAcrossWindowAndMcpOrAnotherConnection()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            var profile = WorkbenchProfile.Resolve(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+            var owner = new ToolService(profile);
+            var other = new ToolService(profile);
+            async Task<JsonElement> Invoke(ToolService service, string tool, object args) =>
+                JsonSerializer.SerializeToElement(await service.CallLocalAsync("filekite_" + tool, JsonSerializer.SerializeToElement(args), default), McpSession.Json);
+            var result = await Invoke(owner, "batch_preview", new { kind = "rename", paths = new[] { file }, prefix = "new" });
+            var id = result.GetProperty("structuredContent").GetProperty("planId").GetString();
+            Assert.False((await Invoke(other, "cancel_review", new { id })).GetProperty("structuredContent").GetProperty("cancelled").GetBoolean());
+            Assert.True((await Invoke(owner, "cancel_review", new { id })).GetProperty("structuredContent").GetProperty("cancelled").GetBoolean());
+            var denied = await Invoke(owner, "batch_execute", new { planId = id, confirmed = true });
+            Assert.Equal("batch_preview_stale", denied.GetProperty("_meta").GetProperty("errorCode").GetString());
+            Assert.True(File.Exists(file));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public async Task SlowEvidenceDoesNotBlockVolumeSearchWindowOrBasicEvidence()
     {
         var profile = WorkbenchProfile.Resolve(Path.Combine(Path.GetTempPath(), "FileKite-test-" + Guid.NewGuid().ToString("N")));

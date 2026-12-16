@@ -15,16 +15,23 @@ public enum OutputLocation { Source, Subfolder, Fixed }
 public enum CompletionBehavior { InWindow, Tray, OpenFolder }
 public enum ConversionCollision { Number, Skip, Overwrite }
 public enum MediaPlayback { Play, Muted, Paused }
-public enum ShortcutAction { ToggleWindow, GlobalSearch, QuickLook, Compare, Filter, Refresh, Settings }
+public enum ShortcutAction { ToggleWindow, GlobalSearch, QuickLook, Compare, Filter, Refresh, Settings, FloatingShelf }
 
 public sealed record ShortcutBindings(
     string ToggleWindow = "Ctrl+Shift+F", string GlobalSearch = "Alt+Space",
     string QuickLook = "Space", string Compare = "Alt+C", string Filter = "Ctrl+F",
-    string Refresh = "F5", string Settings = "Ctrl+,")
+    string Refresh = "F5", string Settings = "Ctrl+,", string FloatingShelf = "Alt+B")
 {
+    public static IReadOnlyList<ShortcutAction> GlobalActions { get; } =
+        [ShortcutAction.ToggleWindow, ShortcutAction.GlobalSearch, ShortcutAction.FloatingShelf];
+
+    public bool UsesGlobalChord(ShortcutChord chord) =>
+        GlobalActions.Any(a => ShortcutChord.TryParse(Get(a), out var bound) && bound == chord);
+
     public string Get(ShortcutAction action) => action switch
     {
         ShortcutAction.ToggleWindow => ToggleWindow, ShortcutAction.GlobalSearch => GlobalSearch,
+        ShortcutAction.FloatingShelf => FloatingShelf,
         ShortcutAction.QuickLook => QuickLook, ShortcutAction.Compare => Compare,
         ShortcutAction.Filter => Filter, ShortcutAction.Refresh => Refresh,
         ShortcutAction.Settings => Settings, _ => throw new ArgumentOutOfRangeException(nameof(action))
@@ -34,6 +41,7 @@ public sealed record ShortcutBindings(
     {
         ShortcutAction.ToggleWindow => this with { ToggleWindow = chord },
         ShortcutAction.GlobalSearch => this with { GlobalSearch = chord },
+        ShortcutAction.FloatingShelf => this with { FloatingShelf = chord },
         ShortcutAction.QuickLook => this with { QuickLook = chord },
         ShortcutAction.Compare => this with { Compare = chord },
         ShortcutAction.Filter => this with { Filter = chord },
@@ -70,6 +78,7 @@ public sealed record AppSettings
     public ShortcutBindings Shortcuts { get; init; } = new();
     public ShortcutFocusSettings ShortcutFocus { get; init; } = new();
     public RadialWheelSettings Wheel { get; init => field = (value ?? new()).Normalize(); } = new();
+    public FloatingShelfSettings FloatingShelf { get; init => field = (value ?? new()).Normalize(); } = new();
     public bool GlobalQuickLook { get; init; } = true;
     public bool DoubleCtrlLauncher { get; init; }
     public DropDestination DropTarget { get; init; }

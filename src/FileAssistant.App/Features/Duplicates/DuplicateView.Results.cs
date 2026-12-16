@@ -15,6 +15,10 @@ public sealed partial class DuplicateView
     private static readonly string[] CategoryNames = ["视频", "图片", "压缩与安装包", "大文件", "文档", "其他"];
     private static readonly string[] CategoryGlyphs = ["\uE8B2", "\uEB9F", "\uE7B8", "\uEDA2", "\uE8A5", "\uE7C3"];
     private bool editingRule;
+    private int appliedRule;
+    private int filteredWholeGroups;
+    private CleanupGroup[] VisibleReview => DuplicateScope.Visible(review,
+        !scannedSmall || IncludeSmall.IsChecked == true || referenceFile != null);
     private int filteredCopyCount;
     private long filteredBytes;
 
@@ -71,6 +75,7 @@ public sealed partial class DuplicateView
     {
         if (operation is not null) return;
         referenceFile = null;
+        Mode.IsEnabled = true;
         scopePath = path;
         SearchFilterBox.Text = path;
         UpdateScopeDisplays();
@@ -81,7 +86,10 @@ public sealed partial class DuplicateView
     {
         if (HasResults) return;
         var hasScope = !string.IsNullOrWhiteSpace(scopePath);
-        CenterSummary.Text = hasScope ? T($"当前扫描范围：{scopePath}", $"Scope: {scopePath}") : T("选择或拖入目录，开始文件查重", "Select or drop folders to find duplicates");
+        SwitchToFolderButton.Visibility = referenceFile is null ? Visibility.Collapsed : Visibility.Visible;
+        CenterSummary.Text = referenceFile != null
+            ? T($"参考文件：{Path.GetFileName(referenceFile)}", $"Reference file: {Path.GetFileName(referenceFile)}")
+            : hasScope ? T($"当前扫描范围：{scopePath}", $"Scope: {scopePath}") : T("选择或拖入目录，开始文件查重", "Select or drop folders to find duplicates");
         ScopeSummaryText.Text = hasScope ? scopePath : T("尚未选择目录（可在左侧点击磁盘/常用位置，或拖入任意文件夹）", "No folder selected yet (pick a drive/folder on the left or drop one here)");
         EmptyScanButton.IsEnabled = hasScope && operation is null;
         UpdateFooterSummary();
@@ -96,6 +104,8 @@ public sealed partial class DuplicateView
             return;
         }
 
+        SwitchToFolderButton.Visibility = Visibility.Collapsed;
+        ChangeScopeButton.Content = referenceFile is null ? T("更改范围", "Change scope") : T("改扫目录", "Scan folder");
         EmptyStage.Visibility = ReceiptStage.Visibility = Expanded.Visibility = Visibility.Collapsed;
         SortBar.Visibility = Visibility.Visible;
         ChangeScopeButton.Visibility = Visibility.Visible;
@@ -120,15 +130,16 @@ public sealed partial class DuplicateView
         CategoryNavList.Children.Clear();
         LocationNavList.Children.Clear();
 
-        long allBytes = review.Sum(g => g.Bytes);
-        CategoryNavList.Children.Add(MakeLeftNavButton(T($"全部重复 ({review.Length:N0})", $"All duplicates ({review.Length:N0})"), "\uE8A9", FileDisplay.Size(allBytes), selectedCategory == 0, () =>
+        var visible = VisibleReview;
+        long allBytes = visible.Sum(g => g.Bytes);
+        CategoryNavList.Children.Add(MakeLeftNavButton(T($"全部重复 ({visible.Length:N0})", $"All duplicates ({visible.Length:N0})"), "\uE8A9", FileDisplay.Size(allBytes), selectedCategory == 0, () =>
         {
             selectedCategory = 0;
             RebuildLeftFilterNav();
             ApplyFiltersAndShowPage(0);
         }));
 
-        var byKind = review.ToLookup(g => (int)g.Kind);
+        var byKind = visible.ToLookup(g => (int)g.Kind);
         for (int i = 0; i < CategoryNames.Length; i++)
         {
             int idx = i + 1;
@@ -146,7 +157,7 @@ public sealed partial class DuplicateView
             CategoryNavList.Children.Add(category);
         }
 
-        var topFolders = review
+        var topFolders = visible
             .SelectMany(g => g.Group.Files.Select(f => TopFolderKey(f.Path)))
             .Where(k => k.Length > 0)
             .GroupBy(k => k, StringComparer.OrdinalIgnoreCase)
@@ -232,9 +243,9 @@ public sealed partial class DuplicateView
         return btn;
     }
 
-    private void ApplyFiltersAndShowPage(int page)
+    private void ApplyFiltersAndShowPage(int page, CleanupGroup? expandedGroup = null)
     {
-        IEnumerable<CleanupGroup> seq = review;
+        IEnumerable<CleanupGroup> seq = VisibleReview;
         if (selectedCategory > 0)
             seq = seq.Where(g => (int)g.Kind == selectedCategory - 1);
         if (selectedLocationRoot is not null)
@@ -251,23 +262,40 @@ public sealed partial class DuplicateView
         };
 
         filtered = seq.ToArray();
+        filteredWholeGroups = DuplicateScope.WholeGroupCount(filtered);
         filteredCopyCount = filtered.Sum(g => g.RemoveCount);
         filteredBytes = filtered.Sum(g => g.Bytes);
         UpdateColumnHeaders();
-        if (active) ShowPage(page);
+        if (!active) { groupPage = page; return; }
+        if (Expanded.Visibility == Visibility.Visible)
+        {
+            int target = DuplicateScope.PageOf(filtered, expandedGroup, PageSize);
+            if (target >= 0 && expandedGroup != null)
+            {
+                ShowPage(target, [expandedGroup], new(expandedGroup, [expandedGroup], [], -1, 0));
+                if (selectedGroup != null) GroupList.ScrollIntoView(selectedGroup);
+                RenderPair();
+                return;
+            }
+            Expanded.Visibility = Visibility.Collapsed;
+        }
+        ShowPage(page);
     }
 
     private ListViewBase GroupList => galleryMode ? GalleryStage : ResultList;
 
-    private void ShowPage(int page, HashSet<CleanupGroup>? preserveSelection = null)
+    private void ShowPage(int page, HashSet<CleanupGroup>? preserveSelection = null, ViewState? restore = null)
     {
+        int revision = ++pageRevision;
+        var selectedFiles = restore?.Copies ?? (preserveSelection is null ? null :
+            CopiesList.SelectedItems.OfType<DuplicateCopyRow>().Select(row => row.File).ToHashSet());
         ClearVisuals();
         int totalPages = Math.Max(1, (filtered.Length + PageSize - 1) / PageSize);
         groupPage = Math.Clamp(page, 0, totalPages - 1);
         int thumbnailEdge = galleryMode ? 224 : 68;
         var rows = filtered.Skip(groupPage * PageSize).Take(PageSize)
             .Select(g => new DuplicateGroupRow(g, path => LoadPhotoAsync(path, thumbnailEdge))).ToArray();
-        var previous = preserveSelection is not null ? selectedGroup?.Review : null;
+        var previous = restore?.Inspected ?? (preserveSelection is not null ? selectedGroup?.Review : null);
 
         syncingSelection = true;
         try
@@ -291,10 +319,37 @@ public sealed partial class DuplicateView
             : T("可尝试清空搜索词或切换左侧分类", "Try clearing your search or switching categories");
 
         UpdateInspector();
+        if (selectedFiles?.Count > 0 && previous == selectedGroup?.Review)
+        {
+            syncingSelection = true;
+            try
+            {
+                foreach (var copy in selectedCopies)
+                    if (selectedFiles.Contains(copy.File)) CopiesList.SelectedItems.Add(copy);
+            }
+            finally { syncingSelection = false; }
+            UpdateFooterSummary();
+        }
+        if (restore is not null && previous == selectedGroup?.Review)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (!active || pageRevision != revision || previous != selectedGroup?.Review) return;
+                UpdateLayout();
+                if (restore.GroupOffset >= 0)
+                    Controls.MarqueeSelection.FindScroller(GroupList)?.ChangeView(null, restore.GroupOffset, null, true);
+                Controls.MarqueeSelection.FindScroller(CopiesList)?.ChangeView(null, restore.CopyOffset, null, true);
+            });
+        }
     }
 
     private void UpdateResultSummary()
     {
+        if (referenceFile != null) ChangeScopeButton.Content = T("改扫目录", "Scan folder");
+        CurrentScanScope.Text = referenceFile is null ? T($"扫描范围：{scopePath}", $"Scope: {scopePath}")
+            : T($"参考文件：{Path.GetFileName(referenceFile)}", $"Reference file: {Path.GetFileName(referenceFile)}");
+        CurrentScanScope.Visibility = Visibility.Visible;
+        ToolTipService.SetToolTip(CurrentScanScope, scopePath);
         CenterSummary.Text = filtered.Length > 0
             ? T($"发现 {filtered.Length:N0} 组 · 可清理 {filteredCopyCount:N0} 份 · {FileDisplay.Size(filteredBytes)}", $"{filtered.Length:N0} groups · {filteredCopyCount:N0} removable · {FileDisplay.Size(filteredBytes)}")
             : T("当前筛选条件下没有重复文件", "No duplicates match the current filter");
@@ -317,6 +372,7 @@ public sealed partial class DuplicateView
         HeroImage.Visibility = Visibility.Collapsed;
         if (selectedGroup is not { } group) return;
         HeroName.Text = group.Name;
+        ToolTipService.SetToolTip(HeroName, group.Path);
         HeroMeta.Text = T($"单份 {group.SingleSizeText} · 共 {group.CopyCount} 份 · 可省 {group.ReclaimText}", $"{group.SingleSizeText} each · {group.CopyCount} copies · Save {group.ReclaimText}");
         HeroIcon.Glyph = group.Glyph;
         HeroIcon.Visibility = Visibility.Visible;
@@ -351,20 +407,39 @@ public sealed partial class DuplicateView
             var copies = CopiesList.SelectedItems.OfType<DuplicateCopyRow>().ToArray();
             var chosen = GroupList.SelectedItems.OfType<DuplicateGroupRow>().ToArray();
             bool wholeGroup = copies.Length > 0 && copies.Length == selectedGroup?.CopyCount;
-            bool blocked = !wholeGroup && copies.Any(row => row.IsKeeper);
+            bool blocked = DuplicateScope.BlocksSelection(copies.Length, selectedGroup?.CopyCount ?? 0, copies.Any(row => row.IsKeeper));
+            bool keeperOnly = blocked && copies.Length == 1;
+            ClearCopySelection.Visibility = copies.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             CopiesCaption.Text = copies.Length == 0 ? T("所有副本", "All copies") : T($"已选 {copies.Length:N0} 份", $"{copies.Length:N0} selected");
             CleanThisGroupBtn.Content = wholeGroup || copies.Length == 0 && selectedGroup?.Review.KeepsOriginal == false
-                ? T("回收整组…", "Recycle group…") : copies.Length == 0 ? T("清理本组", "Clean group") : T("清理所选", "Clean selected");
-            CleanThisGroupBtn.IsEnabled = selectedGroup is not null && !blocked;
+                ? T("回收整组…", "Recycle group…") : copies.Length == 0 || keeperOnly
+                    ? T("清理本组副本…", "Clean group copies…") : T($"清理所选 {copies.Length} 份…", $"Clean {copies.Length} selected…");
+            CleanThisGroupBtn.IsEnabled = selectedGroup is not null && (!blocked || keeperOnly);
 
             FooterSummary.Text = copies.Length > 0
                 ? blocked ? T("所选包含保留原件", "Selection includes kept original") : T($"{(wholeGroup ? "整组" : "所选")} {copies.Length:N0} 份 · {FileDisplay.Size(copies.Sum(row => Math.Max(0, row.File.Allocated)))}", $"{(wholeGroup ? "Whole group" : "Selected")} {copies.Length:N0} · {FileDisplay.Size(copies.Sum(row => Math.Max(0, row.File.Allocated)))}")
                 : chosen.Length > 0
-                    ? T($"所选 {chosen.Length:N0} 组 · 可清理 {chosen.Sum(row => row.RemoveCount):N0} 份", $"{chosen.Length:N0} groups · {chosen.Sum(row => row.RemoveCount):N0} removable")
+                    ? T($"所选 {chosen.Length:N0} 组 · {chosen.Sum(row => row.RemoveCount):N0} 份", $"{chosen.Length:N0} groups · {chosen.Sum(row => row.RemoveCount):N0} copies")
+                        + " · " + FileDisplay.Size(chosen.Sum(row => row.Review.Bytes))
                     : T($"筛选结果 · 可清理 {filteredCopyCount:N0} 份", $"Filtered · {filteredCopyCount:N0} removable");
-            PrimaryActionButton.Content = wholeGroup ? T("回收整组…", "Recycle group…") : T("移入回收站", "Move to Recycle Bin");
+            int count = chosen.Length > 0 ? chosen.Length : filtered.Length;
+            int whole = chosen.Length > 0 ? DuplicateScope.WholeGroupCount(chosen.Select(row => row.Review)) : filteredWholeGroups;
+            PrimaryActionButton.Content = copies.Length > 0
+                ? wholeGroup ? T("回收整组…", "Recycle whole group…")
+                    : blocked ? T("保留原件受保护", "Original protected")
+                    : T($"清理所选 {copies.Length:N0} 份…", $"Clean {copies.Length:N0} selected files…")
+                : whole > 0
+                    ? chosen.Length > 0
+                        ? T($"所选 {count:N0} 组含整组回收…", $"{count:N0} selected · Includes whole groups…")
+                        : T($"全部 {count:N0} 组含整组回收…", $"All {count:N0} · Includes whole groups…")
+                    : chosen.Length > 0
+                        ? T($"清理所选 {count:N0} 组…", $"Clean {count:N0} selected groups…")
+                        : T($"清理全部 {count:N0} 组副本…", $"Clean copies in all {count:N0} groups…");
+            if (copies.Length == 0 && whole > 0)
+                FooterSummary.Text = T($"含 {whole:N0} 组全部文件", $"Includes all files in {whole:N0} groups");
             PrimaryActionButton.IsEnabled = filtered.Length > 0 && !blocked;
-            ToolTipService.SetToolTip(PrimaryActionButton, FooterSummary.Text);
+            ToolTipService.SetToolTip(FooterSummary, FooterSummary.Text);
+            ToolTipService.SetToolTip(PrimaryActionButton, $"{PrimaryActionButton.Content} · {FooterSummary.Text}");
         }
         else
         {
@@ -372,6 +447,7 @@ public sealed partial class DuplicateView
             FooterSummary.Text = ready ? T("已就绪 · 点击开始查重", "Ready · Click to scan") : T("待选择扫描范围", "Select a scan scope");
             PrimaryActionButton.Content = T("开始查重", "Start scan");
             PrimaryActionButton.IsEnabled = ready;
+            ToolTipService.SetToolTip(FooterSummary, FooterSummary.Text);
             ToolTipService.SetToolTip(PrimaryActionButton, null);
         }
     }
@@ -441,7 +517,7 @@ public sealed partial class DuplicateView
 
     private void Copies_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (active) UpdateFooterSummary();
+        if (active && !syncingSelection) UpdateFooterSummary();
     }
 
     private void CopySelectedPath_Click(object sender, RoutedEventArgs e)
@@ -470,9 +546,12 @@ public sealed partial class DuplicateView
         if (copy.Owner != selectedGroup || operation is not null || confirmingRecycle) return;
         long previousBytes = copy.Owner.Review.Bytes;
         int previousCount = copy.Owner.RemoveCount;
+        manualKeepers.Remove(copy.Owner.Review.Original);
+        if (!copy.IsKeeper) manualKeepers.Add(copy.File);
         copy.Owner.ChooseKeeper(copy.IsKeeper ? null : copy.File);
         filteredBytes += copy.Owner.Review.Bytes - previousBytes;
         filteredCopyCount += copy.Owner.RemoveCount - previousCount;
+        filteredWholeGroups += copy.Owner.RemoveCount - previousCount;
         foreach (var item in selectedCopies) item.RefreshState();
         if (CopiesList.ContainerFromItem(copy) is UIElement cardContainer)
             Controls.WorkspaceMotion.PlayPopBounce(cardContainer, 1.035f);
@@ -485,10 +564,14 @@ public sealed partial class DuplicateView
     private void PreviousPage_Click(object sender, RoutedEventArgs e) => ShowPage(groupPage - 1);
     private void NextPage_Click(object sender, RoutedEventArgs e) => ShowPage(groupPage + 1);
 
+    private void ClearCopySelection_Click(object sender, RoutedEventArgs e) => CopiesList.SelectedItems.Clear();
+
     private void ChangeFilter_Click(object sender, RoutedEventArgs e)
     {
-        if (operation is null && !string.IsNullOrWhiteSpace(scopePath) && HasResults)
-            StartScan();
+        if (operation is not null || !HasResults) return;
+        if (IncludeSmall.IsChecked == true && !scannedSmall) { StartScan(); return; }
+        RebuildLeftFilterNav();
+        ApplyFiltersAndShowPage(0);
     }
 
     private async void RuleChanged(object? sender, EventArgs e)
@@ -509,34 +592,65 @@ public sealed partial class DuplicateView
                     Text = string.Join(Environment.NewLine, priorityDirs),
                     PlaceholderText = T("每行一个绝对目录路径", "One absolute folder path per line")
                 };
+                var error = new TextBlock
+                {
+                    Foreground = Controls.ResizableDialogShell.ResolveBrush(ActualTheme, "SystemFillColorCriticalBrush"),
+                    TextWrapping = TextWrapping.Wrap,
+                    Visibility = Visibility.Collapsed
+                };
+                var body = new StackPanel { Spacing = 6, Children = { input, error } };
+                string[] dirs = [];
+                bool Validate()
+                {
+                    dirs = input.Text.Split(['\n', '\r'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                    var invalid = dirs.FirstOrDefault(path => !Path.IsPathFullyQualified(path) || !Directory.Exists(path));
+                    if (dirs.Length > 0 && invalid == null) return true;
+                    error.Text = invalid == null
+                        ? T("请至少填写一个目录。", "Enter at least one folder.")
+                        : T($"请输入可访问的绝对目录路径：{invalid}", $"Enter an accessible absolute folder path: {invalid}");
+                    error.Visibility = Visibility.Visible;
+                    input.Focus(FocusState.Programmatic);
+                    return false;
+                }
                 var confirmed = await Controls.BentoDialog.ConfirmCustomAsync(
                     this,
                     title: T("优先保留这些目录", "Priority folders to keep"),
                     subtitle: T("命中以下目录的文件将优先保留为原件（每行一个绝对路径）。", "Files inside these folders are preferred as originals (one absolute path per line)."),
-                    customBody: input,
+                    customBody: body,
+                    validatePrimary: Validate,
                     primaryText: T("应用", "Apply"),
                     glyph: "\uE8B7",
                     automationId: "DuplicatePriorityFoldersDialog");
-                var dirs = input.Text.Split(['\n', '\r'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-                if (!confirmed || dirs.Length == 0 || dirs.Any(p => !Path.IsPathFullyQualified(p)))
-                    KeepRule.SelectedValue = 0;
-                else
-                    priorityDirs = dirs;
+                if (!confirmed) { KeepRule.SelectedValue = appliedRule; return; }
+                priorityDirs = dirs;
             }
             finally { editingRule = false; }
         }
+        appliedRule = KeepRule.SelectedValue;
         if (groups.Count > 0) ReapplyKeepRule();
+    }
+
+    private void RestoreKeepers(HashSet<DuplicateFile> previous)
+    {
+        if (previous.Count == 0) return;
+        foreach (var group in review)
+        {
+            if (group.Group.Files.FirstOrDefault(previous.Contains) is not { } keeper) continue;
+            group.Choose(keeper);
+            manualKeepers.Add(keeper);
+        }
     }
 
     private void ReapplyKeepRule()
     {
-        bool small = IncludeSmall.IsChecked == true || referenceFile != null;
+        bool small = scannedSmall;
         var rule = (OriginalRule)KeepRule.SelectedValue;
         running = RunAsync(async token =>
         {
             var next = await Task.Run(() => CleanupReview.Prepare(groups, small, rule, priorityDirs, token), token);
             token.ThrowIfCancellationRequested();
             review = next;
+            RestoreKeepers(manualKeepers);
             ShowResultsStage();
         });
     }
@@ -545,7 +659,7 @@ public sealed partial class DuplicateView
     {
         if (selectedGroup is null) return;
         var copies = CopiesList.SelectedItems.OfType<DuplicateCopyRow>().ToArray();
-        if (copies.Length > 0)
+        if (copies.Length > 0 && !(copies.Length == 1 && copies[0].IsKeeper))
             await CleanCopiesAsync(copies);
         else
             await ConfirmRecycleAsync([selectedGroup.Review]);
@@ -553,10 +667,17 @@ public sealed partial class DuplicateView
 
     private void Recycle(CleanupGroup[] scope, DuplicateFile[] plan, bool showReceipt, HashSet<DuplicateGroup> wholeGroups)
     {
+        var expandedGroup = Expanded.Visibility == Visibility.Visible ? selectedGroup?.Review : null;
         recycling = true;
         running = RunAsync(async token =>
         {
-            var partialGroups = scope.Select(g => g.Group).Where(g => !wholeGroups.Contains(g)).ToArray();
+            activeJob?.ReportScan(T($"正在复核 {plan.Length:N0} 份", $"Checking {plan.Length:N0} copies"));
+            // DuplicateRecycler holds the first surviving file open throughout the operation.
+            // Protect the user's actual keeper even when other unselected copies precede it.
+            var partialGroups = scope.Where(g => !wholeGroups.Contains(g.Group)).Select(g =>
+                g.KeepsOriginal && g.Group.Files[0] != g.Original
+                    ? g.Group with { Files = [g.Original, .. g.Group.Files.Where(f => f != g.Original)] }
+                    : g.Group).ToArray();
             var partial = partialGroups.Length == 0 ? new DuplicateRecycleResult([], [])
                 : await DuplicateRecycler.RecycleAsync(partialGroups, plan.Select(f => f.Path), App.WindowHandle, token);
             var whole = wholeGroups.Count == 0 || token.IsCancellationRequested ? new DuplicateRecycleResult([], [])
@@ -584,15 +705,18 @@ public sealed partial class DuplicateView
                 var kept = new CleanupGroup(group, OriginalRule.Smart, []);
                 if (group.Files.Contains(g.Original)) kept.Choose(g.Original);
                 if (!g.KeepsOriginal) kept.ClearKeeper();
+                if (expandedGroup == g) expandedGroup = kept;
                 next.Add(kept);
             }
             review = next.ToArray();
+            manualKeepers.RemoveWhere(file => removed.Contains(file.Path));
 
-            if (!showReceipt && review.Length > 0 && removed.Count > 0)
+            if ((!showReceipt || removed.Count < plan.Length) && review.Length > 0 && removed.Count > 0)
             {
                 RebuildLeftFilterNav();
-                ApplyFiltersAndShowPage(groupPage);
-                StatusText.Text = result.Errors.FirstOrDefault() ?? T($"已将 {removed.Count:N0} 份文件移入回收站", $"Moved {removed.Count:N0} files to Recycle Bin");
+                ApplyFiltersAndShowPage(groupPage, expandedGroup);
+                StatusText.Text = T($"已回收 {removed.Count:N0} / {plan.Length:N0} 份", $"Recycled {removed.Count:N0} of {plan.Length:N0}")
+                    + (result.Errors.FirstOrDefault() is { } failure ? " · " + failure : "");
             }
             else if (removed.Count == 0)
             {
@@ -612,7 +736,9 @@ public sealed partial class DuplicateView
                 RemovedText.Text = T($"{removed.Count:N0} 个文件已移入 Windows 回收站", $"{removed.Count:N0} files moved to Windows Recycle Bin");
                 StatusText.Text = result.Errors.FirstOrDefault() ?? T("清理完成", "Cleanup complete");
             }
-        });
+            activeJob?.Complete($"已回收 {removed.Count:N0} / {plan.Length:N0} 项", result.Errors,
+                token.IsCancellationRequested || removed.Count != plan.Length || result.Errors.Count > 0, cancelled: token.IsCancellationRequested, hasSuccess: removed.Count > 0);
+        }, "查重回收");
     }
 
     private void ReceiptDone_Click(object sender, RoutedEventArgs e)
@@ -629,6 +755,7 @@ public sealed partial class DuplicateView
 
     private async Task<DuplicateArtwork> LoadPhotoAsync(string path, int edge)
     {
+        if (!active) throw new OperationCanceledException();
         var token = visuals.Token;
         await Task.Delay(50, token);
         if (thumbnails.TryGetValue(path, out var cached))

@@ -56,7 +56,8 @@
 
         <!-- Band 2: Picker Body -->
         <Border x:Name="BodySurface" Grid.Row="1">
-            <StackPanel Spacing="8">
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <StackPanel x:Name="HeaderRegion" Spacing="8">
                     <TextBlock controls:WorkspaceLocalization.Text="加入位置" Style="{StaticResource WorkspaceCaptionStyle}" />
                     <Border
@@ -78,7 +79,8 @@
                     </Border>
                 </StackPanel>
 
-                <StackPanel x:Name="TreeRegion" Spacing="6" Visibility="Collapsed">
+                <Grid Grid.Row="1" x:Name="TreeRegion" RowSpacing="6" Visibility="Collapsed">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -99,21 +101,20 @@
                     </Grid>
 
                     <Border
-                        Background="{ThemeResource WorkspacePaneBrush}"
+                        Grid.Row="1" Background="{ThemeResource WorkspacePaneBrush}"
                         BorderBrush="{ThemeResource WorkspaceBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="8"
                         Padding="6">
                         <TreeView
                             x:Name="Folders"
-                            MinHeight="156"
-                            MaxHeight="224"
+                            MinHeight="68"
                             SelectionMode="Single"
                             SelectionChanged="Folders_SelectionChanged"
                             CanDragItems="False"
                             CanReorderItems="False"
                             ItemContainerStyle="{StaticResource WorkspaceFolderTreeItemStyle}"
-                            AutomationProperties.Name="目标文件夹目录树">
+                            controls:WorkspaceLocalization.Name="目标文件夹目录树">
                             <TreeView.ItemTemplate>
                                 <DataTemplate x:DataType="TreeViewNode">
                                     <StackPanel Orientation="Horizontal" Spacing="7" Padding="0,3">
@@ -126,7 +127,7 @@
                     </Border>
 
                     <Border
-                        x:Name="NameEditor"
+                        Grid.Row="2" x:Name="NameEditor"
                         Style="{StaticResource WorkspaceSubtleCardStyle}"
                         Padding="8"
                         Visibility="Collapsed">
@@ -164,14 +165,14 @@
                             </Grid>
                         </StackPanel>
                     </Border>
-                </StackPanel>
+                </Grid>
 
-                <TextBlock
+                <TextBlock Grid.Row="2"
                     x:Name="Message"
                     TextWrapping="Wrap"
                     Visibility="Collapsed"
                     Style="{StaticResource WorkspaceCaptionStyle}" />
-            </StackPanel>
+            </Grid>
         </Border>
 
         <!-- Optional Modal Band 3: Unified Footer -->

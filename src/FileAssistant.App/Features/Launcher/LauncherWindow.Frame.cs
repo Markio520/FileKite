@@ -27,6 +27,11 @@ public sealed partial class LauncherWindow
     private SizeInt32 regionSize;
     private uint regionDpi;
 
+    private void FrameChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (!released && (args.DidSizeChange || args.DidPositionChange)) UpdateRegion();
+    }
+
     private void ConfigureFrame(nint hwnd)
     {
         NativeWindowChrome.ApplyBorderlessToolWindow(hwnd);
@@ -37,10 +42,7 @@ public sealed partial class LauncherWindow
         geometry.CornerRadius = new Vector2(ShellCornerRadius - ShellBorderThickness);
         visual.Clip = visual.Compositor.CreateGeometricClip(geometry);
         WindowBody.SizeChanged += (_, e) => geometry.Size = new Vector2((float)e.NewSize.Width, (float)e.NewSize.Height);
-        AppWindow.Changed += (_, e) =>
-        {
-            if (!released && (e.DidSizeChange || e.DidPositionChange)) UpdateRegion();
-        };
+        AppWindow.Changed += FrameChanged;
 
         WireDrag(CommandBar, ResizeEdge.None);
         foreach (var (edge, cursor) in new[]
@@ -154,11 +156,16 @@ public sealed partial class LauncherWindow
         UpdateRegion();
     }
 
-    private void FitWindow()
+    private void FitWindow(bool onShow = false)
     {
-        if (manuallySized || previewing) return;
-        var target = positioned ? AppWindow.Id : App.Window.AppWindow.Id;
-        var display = DisplayArea.GetFromWindowId(target, DisplayAreaFallback.Nearest);
+        if (previewing || manuallySized && !onShow) return;
+        var display = DisplayArea.GetFromWindowId(positioned ? AppWindow.Id : App.Window.AppWindow.Id, DisplayAreaFallback.Nearest);
+        if (onShow && NativeWindowChrome.TryGetCursorPoint(out var x, out var y))
+        {
+            var cursorDisplay = DisplayArea.GetFromPoint(new PointInt32(x, y), DisplayAreaFallback.Nearest);
+            if (display.DisplayId.Value != cursorDisplay.DisplayId.Value) positioned = false;
+            display = cursorDisplay;
+        }
         var work = ScreenWorkArea(display);
         var monitor = Microsoft.UI.Win32Interop.GetMonitorFromDisplayId(display.DisplayId);
         double scale = NativeWindowChrome.GetScaleForMonitor(monitor, positioned ? Hwnd : App.WindowHandle);
@@ -175,7 +182,9 @@ public sealed partial class LauncherWindow
         {
             height = 112 + Math.Clamp(currentRows.Length, 1, 9) * 42;
         }
-        var size = new SizeInt32(Math.Min(work.Width, (int)Math.Round(680 * scale)),
+        var size = manuallySized
+            ? new SizeInt32(Math.Min(work.Width, AppWindow.Size.Width), Math.Min(work.Height, AppWindow.Size.Height))
+            : new SizeInt32(Math.Min(work.Width, (int)Math.Round(680 * scale)),
             Math.Min(work.Height, (int)Math.Round(height * scale)));
         if (!AppWindow.Size.Equals(size)) AppWindow.Resize(size);
         var position = positioned ? AppWindow.Position : new PointInt32(work.X + (work.Width - size.Width) / 2,

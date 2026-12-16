@@ -30,7 +30,7 @@ public partial class WorkspaceViewModel : ObservableObject
     private TaskCompletionSource? loadingFinished;
     private int importGeneration;
     private IReadOnlyList<WorkspaceFile> selectedFiles = [];
-    private HashSet<string> selectedKeys = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<(Guid? Entry, Guid? Folder, string? Path)> selectedKeys = [];
     private IReadOnlyList<SearchFile>? selectedEntries;
     private IReadOnlyList<SearchFile>? inputIdentityEntries;
     private int inputRevision;
@@ -141,14 +141,14 @@ public partial class WorkspaceViewModel : ObservableObject
     public IReadOnlyList<WorkspaceFile> SelectedRows => selectedFiles;
     public int VisibleSelectedCount => selectedKeys.Count == 0 ? 0 : VisibleFiles.Count(IsRowSelected);
     public event EventHandler? VisibleFilesRefreshed;
-    public static string RowKey(WorkspaceFile row) => row.EntryId is { } entry ? "e:" + entry.ToString("N")
-        : row.FolderId is { } folder ? "f:" + folder.ToString("N") : "p:" + row.FullPath;
+    private static (Guid? Entry, Guid? Folder, string? Path) RowKey(WorkspaceFile row) =>
+        (row.EntryId, row.FolderId, row.EntryId == null && row.FolderId == null ? row.FullPath.ToUpperInvariant() : null);
     public bool IsRowSelected(WorkspaceFile row) => selectedKeys.Count != 0 && selectedKeys.Contains(RowKey(row));
     public void SetVisibleSelection(IReadOnlyList<WorkspaceFile> selection, WorkspaceFile? current = null)
     {
         if (IsRefreshingFiles) return;
         if (selectedFiles.Count == 0) { SetSelection(selection, current); return; }
-        var visibleKeys = VisibleFiles.Select(RowKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var visibleKeys = VisibleFiles.Select(RowKey).ToHashSet();
         var hidden = selectedFiles.Where(x => !visibleKeys.Contains(RowKey(x)));
         SetSelection(hidden.Concat(selection).ToArray(), current);
     }
@@ -158,7 +158,7 @@ public partial class WorkspaceViewModel : ObservableObject
         if (!selectedFiles.SequenceEqual(selection, ReferenceEqualityComparer.Instance))
         {
             selectedFiles = selection.ToArray();
-            selectedKeys = selectedFiles.Select(RowKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            selectedKeys = selectedFiles.Select(RowKey).ToHashSet();
             selectedEntries = null;
         }
         SelectionCount = selectedFiles.Count;
@@ -185,6 +185,8 @@ public partial class WorkspaceViewModel : ObservableObject
         CollectionChanged();
         return added;
     }
+
+    internal Task PendingLoad => loadingFinished?.Task ?? Task.CompletedTask;
 
     // External drops and secondary launches can arrive while a previous read or profile restore is in flight.
     internal async Task<FileImportReport> QueueImportPathsAsync(IReadOnlyList<string> paths, CancellationToken token)
@@ -229,13 +231,44 @@ public partial class WorkspaceViewModel : ObservableObject
             var report = await inputReader.ReadAsync(paths, cancellation.Token);
             if (version != importGeneration || cancellation.IsCancellationRequested) return new([], "已取消添加，列表保持不变。");
             if (!collection.HasFolder(destination)) return new([], InputFeedback = "目标软件文件夹已不存在，添加已取消。");
-            var known = collection.Entries.Where(entry => entry.FolderId == destination).Select(entry => entry.File.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var items = report.Items.Select(item => item.Status != FileImportStatus.Ready || item.File is null ? item
-                : known.Add(item.File.FullPath) ? item with { Status = FileImportStatus.Added }
-                : item with { Status = FileImportStatus.Duplicate, Reason = "当前列表已包含此路径。" }).ToArray();
-            var added = items.Where(item => item.Status == FileImportStatus.Added).Select(item => item.File!).ToArray();
-            if (added.Length > 0) { var before = CollectionSnapshot; collection.AddFiles(destination, added); RememberChange(before, "加入文件"); sampleFiles.Clear(); CollectionChanged(); }
-            ImportReport = new(items);
+            var before = CollectionSnapshot;
+            var revision = CollectionRevision;
+            var large = report.Items.Count >= 512;
+            (FileCollection Target, FileImportItem[] Items, int Added) Prepare()
+            {
+                var target = large ? FileCollection.Restore(before) : collection;
+                var known = before.Entries.Where(entry => entry.FolderId == destination)
+                    .Select(entry => entry.File.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var items = new FileImportItem[report.Items.Count];
+                var files = new List<SearchFile>(items.Length);
+                for (int i = 0; i < items.Length; i++)
+                {
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    var item = report.Items[i];
+                    if (item.Status != FileImportStatus.Ready || item.File == null) items[i] = item;
+                    else if (!known.Add(item.File.FullPath))
+                        items[i] = item with { Status = FileImportStatus.Duplicate, Reason = "当前列表已包含此路径。" };
+                    else
+                    {
+                        files.Add(item.File);
+                        items[i] = item with { Status = FileImportStatus.Added };
+                    }
+                }
+                if (files.Count != 0) target.AddFiles(destination, files);
+                return (target, items, files.Count);
+            }
+            var prepared = large ? await Task.Run(Prepare, cancellation.Token) : Prepare();
+            if (version != importGeneration || revision != CollectionRevision || cancellation.IsCancellationRequested)
+                return new([], "已取消添加，列表保持不变。");
+            if (prepared.Added > 0)
+            {
+                collection = prepared.Target;
+                RememberChange(before, "加入文件");
+                InvalidOnly = false;
+                sampleFiles.Clear();
+                CollectionChanged();
+            }
+            ImportReport = new(prepared.Items);
             InputFeedback = ImportReport.Summary;
             return ImportReport;
         }
@@ -408,6 +441,7 @@ public partial class WorkspaceViewModel : ObservableObject
     [RelayCommand]
     private void ResetFilters()
     {
+        if (InvalidOnly) { ShowInvalidReferences(false); return; }
         SearchText = string.Empty;
         FilterIndex = 0;
     }

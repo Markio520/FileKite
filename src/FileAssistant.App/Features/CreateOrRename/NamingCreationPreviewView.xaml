@@ -86,7 +86,15 @@
 
             <!-- Row 1: Loading / Notice Strip -->
             <StackPanel Grid.Row="1">
-                <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsReadingCreationContents, Mode=OneWay}" AutomationProperties.Name="正在读取当前文件夹" />
+                <Grid Visibility="{x:Bind ViewModel.HasMultipleCreationTargets, Mode=OneWay}" Background="{ThemeResource WorkspaceAccentSubtleBrush}" Padding="12,6" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.CreationHeading, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind ViewModel.CreationTargetPaths, Mode=OneWay}" />
+                    <Button Grid.Column="1" Command="{x:Bind ViewModel.UseCurrentCreationFolderCommand}" Style="{StaticResource OpPillButtonStyle}" controls:WorkspaceLocalization.Content="退出多选" />
+                </Grid>
+                <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsReadingCreationContents, Mode=OneWay}" controls:WorkspaceLocalization.Name="正在读取当前文件夹" />
                 <TextBlock Text="{x:Bind ViewModel.CreationContentsNotice, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasCreationContentsNotice, Mode=OneWay}" Margin="16,6,16,2" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource WorkspaceSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
                 <TextBlock x:Name="OutlineErrorBanner" Visibility="Collapsed" Margin="16,6,16,2" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite" />
             </StackPanel>

@@ -75,6 +75,7 @@ public partial class NamingViewModel
             directoryInputs[CreationInputKey] = creationNames;
             foreach (var old in creationParents) old.IsTarget = false;
             creationParents = parents;
+            BeginOutlineSelection();
             foreach (var parent in parents) parent.IsTarget = true;
             SelectedDirectory = parents.FirstOrDefault(x => !x.IsDestination);
             LoadCreationInput();
@@ -186,6 +187,7 @@ public partial class NamingViewModel
             foreach (var old in creationParents) old.IsTarget = false;
             creationParents = [folderLocation]; creationParents[0].IsTarget = true;
             SelectedDirectory = null; LoadCreationInput();
+            BeginOutlineSelection();
         }
         finally { changingCreationSelection = false; }
         SetCreationBrowser(creationParents[0]);

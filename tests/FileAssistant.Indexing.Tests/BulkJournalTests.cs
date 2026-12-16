@@ -13,6 +13,29 @@ public sealed class BulkJournalTests : IDisposable
     private string Root => Path.Join(temp, "root");
     private IndexStore Store => new IndexCatalog(Cache).ForRoot(Root);
 
+    [Theory]
+    [InlineData(17, 48)]
+    [InlineData(17, 4096)]
+    [InlineData(128, 4096)]
+    [InlineData(129, 4096)]
+    public void Directory_reconciliation_preserves_case_siblings_and_redacted_ids(int changed, int files)
+    {
+        var source = new Files(Root);
+        var entries = Enumerable.Range(0, files).Select(i => source.Add($"item-{i}", (ulong)i + 2, 3, 1)).ToArray();
+        source.Add("ITEM-0", 2, 4, 7);
+        var initial = source.Seed(Store);
+        var batch = entries.Take(changed).Select((e, i) => source.Change(e, i % 2 == 0 ? "" : e.Name, 0x800)).ToArray();
+        foreach (var entry in entries.Take(changed)) source.Resize(entry.Name, 3);
+        var final = Store.ApplyChanges(initial, batch, [], new(9, 2), Cache, source, default);
+        using var result = Store.OpenSpace(Root, default);
+        var sizes = result.Entries.Where(e => !e.IsDirectory).ToDictionary(e => e.Name, e => e.LogicalBytes, StringComparer.Ordinal);
+        Assert.Equal(files + 1, sizes.Count);
+        Assert.Equal(7, sizes["ITEM-0"]);
+        for (int i = 0; i < files; i++) Assert.Equal(i < changed ? 3 : 1, sizes[entries[i].Name]);
+        Assert.Equal(files + 2 * changed + 7, final.CountedBytes);
+        Assert.Equal(new JournalCursor(9, 2), Store.GetLiveState()!.Cursor);
+    }
+
     [Fact]
     public void ARedactedDataWriteProbesOnlyTheExactIdentityInACaseSensitiveDirectory()
     {
@@ -249,6 +272,52 @@ public sealed class BulkJournalTests : IDisposable
         Assert.Equal((17L, 0L, 0L, flags), (z.LogicalBytes, z.AllocatedBytes, z.CountedBytes, z.Flags));
         var root = result.Entries[0];
         Assert.Equal((30L, 19L, 19L, flags), (root.LogicalBytes, root.AllocatedBytes, root.CountedBytes, root.Flags));
+    }
+
+    [Fact]
+    public async Task NoOpJournalTailIsReplayableUntilShutdownAndDoesNotRewriteTheStoreEveryPass()
+    {
+        Directory.CreateDirectory(Root);
+        var journal = new Replay();
+        await using (var engine = Engine(journal))
+        {
+            await engine.EnsureReadyAsync(null, default);
+            var before = Store.GetLiveState()!;
+            journal.Events.Add(new JournalChange(13, ulong.MaxValue, 9, ulong.MaxValue, "", 1));
+            await engine.SynchronizeAsync();
+            Assert.Equal(before.Cursor, Store.GetLiveState()!.Cursor);
+            // A second reader sees the durable cursor, as after an abrupt exit.
+            await using var reader = Engine(journal);
+            await reader.EnsureReadyAsync(null, default);
+            Assert.Equal(new JournalCursor(9, 2), Store.GetLiveState()!.Cursor);
+            Assert.Equal(before.Info.Generation, Store.GetLiveState()!.Info.Generation);
+            journal.Events.Add(new JournalChange(14, ulong.MaxValue, 10, ulong.MaxValue, "", 1));
+            await engine.SynchronizeAsync();
+        }
+        Assert.Equal(new JournalCursor(9, 3), Store.GetLiveState()!.Cursor);
+    }
+
+    [Fact]
+    public void FilteredEnumerationCanNestWithoutChangingTheOuterBuffer()
+    {
+        Directory.CreateDirectory(Root);
+        foreach (var name in new[] { "春.txt", "冬.txt", "skip.bin" }) File.WriteAllText(Path.Join(Root, name), "");
+        using var iterator = IndexEntryReader.Names(Root, (name, _, _) => name.EndsWith(".txt")).GetEnumerator();
+        Assert.True(iterator.MoveNext());
+        var first = iterator.Current.Name;
+        Assert.Equal(3, IndexEntryReader.Names(Root).Count());
+        Assert.True(iterator.MoveNext());
+        Assert.NotEqual(first, iterator.Current.Name);
+        Assert.False(iterator.MoveNext());
+    }
+
+    [Fact]
+    public void MixedPinyinMatchesAcrossLongLiteralBoundaries()
+    {
+        var name = new string('x', 240) + "合同2号.txt";
+        Assert.True(Core.Features.Search.SearchPinyin.Matches(name, "xhetong2hao"));
+        Assert.True(Core.Features.Search.SearchPinyin.Matches(name, "xht2h"));
+        Assert.False(Core.Features.Search.SearchPinyin.Matches(name, "xht3h"));
     }
 
     [Fact]

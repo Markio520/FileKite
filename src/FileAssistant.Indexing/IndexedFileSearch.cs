@@ -1,4 +1,6 @@
+using System.Text;
 using System.Text.RegularExpressions;
+using SQLitePCL;
 using System.Text.Json;
 using FileAssistant.Core.Features.Search;
 using FileAssistant.Core.Features.SpaceAnalysis;
@@ -29,7 +31,7 @@ public static partial class IndexedFileSearch
         try
         {
             var order = new FileOrder(request);
-            bool seek = sources.Length > 1 && request.Offset >= 4096 && request.PageSize <= 512 &&
+            bool seek = sources.Length > 0 && (long)request.Offset + request.PageSize > 4096 && request.PageSize <= 1024 &&
                 request.Sort == SearchSort.Name && !request.Descending && request.Scope != SearchScope.Folder;
             foreach (var store in sources)
             {
@@ -157,6 +159,14 @@ public static partial class IndexedFileSearch
             stop = IndexStore.InterruptOnCancel(db, token);
             try
             {
+                // Use the OS page cache for local read-only index pages, without retaining a
+                // private copy per cursor. SQLite still checks the WAL in the same transaction.
+                if (Environment.Is64BitProcess && !store.DatabasePath.StartsWith(@"\\", StringComparison.Ordinal))
+                {
+                    using var mapping = db.CreateCommand();
+                    mapping.CommandText = "PRAGMA mmap_size=1073741824";
+                    mapping.ExecuteNonQuery();
+                }
                 tx = db.BeginTransaction(deferred: true);
                 var header = IndexStore.ReadSearchHeader(db, tx) ?? throw new InvalidDataException("索引未完成。");
                 Generation = header.Generation;
@@ -521,6 +531,28 @@ public static partial class IndexedFileSearch
             return result;
         }
 
+        private enum PathComparison { Contains, StartsWith, EndsWith }
+
+        private string PathTest(string column, string text, PathComparison comparison)
+        {
+            var name = "pathmatch" + functions++;
+            SqliteException.ThrowExceptionForRC(raw.sqlite3_create_function(db.Handle, name, 1,
+                raw.SQLITE_DETERMINISTIC, null, (context, _, args) =>
+                {
+                    var bytes = raw.sqlite3_value_blob(args[0]);
+                    Span<char> buffer = bytes.Length <= 512 ? stackalloc char[bytes.Length] : new char[bytes.Length];
+                    ReadOnlySpan<char> value = buffer[..Encoding.UTF8.GetChars(bytes, buffer)];
+                    var match = comparison switch
+                    {
+                        PathComparison.StartsWith => value.StartsWith(text, StringComparison.OrdinalIgnoreCase),
+                        PathComparison.EndsWith => value.EndsWith(text, StringComparison.OrdinalIgnoreCase),
+                        _ => value.Contains(text, StringComparison.OrdinalIgnoreCase)
+                    };
+                    raw.sqlite3_result_int(context, match ? 1 : 0);
+                }), db.Handle);
+            return name + "(" + column + ")";
+        }
+
         private int functions;
         private string Term(SearchCondition c)
         {
@@ -586,9 +618,24 @@ public static partial class IndexedFileSearch
                     }
                     else if (path)
                     {
-                        var name = "pathmatch" + functions++;
-                        db.CreateFunction<string, bool>(name, value => value.Contains((string)c.Value, StringComparison.OrdinalIgnoreCase), isDeterministic: true);
-                        result = name + "(" + column + ")";
+                        var text = (string)c.Value;
+                        var split = text.LastIndexOf('\\') + 1;
+                        if (split == 0)
+                            result = PathTest(column, text, PathComparison.Contains);
+                        else
+                        {
+                            // A Windows leaf name cannot contain '\'. A literal path
+                            // either lies in the parent prefix or straddles its last
+                            // separator. Evaluate the parent tests once per directory.
+                            var contained = PathTest("prefix", text, PathComparison.Contains);
+                            result = $"e.parent IN (SELECT id FROM live_dirs WHERE {contained})";
+                            if (split < text.Length)
+                            {
+                                var suffix = PathTest("prefix", text[..split], PathComparison.EndsWith);
+                                var leaf = PathTest("e.name", text[split..], PathComparison.StartsWith);
+                                result = $"({result} OR (e.parent IN (SELECT id FROM live_dirs WHERE {suffix}) AND {leaf}))";
+                            }
+                        }
                     }
                     else
                     {

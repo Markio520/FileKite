@@ -15,9 +15,9 @@
 
 [简体中文](README.md) · **English**
 
-### [⬇️ Download Portable (v1.4.0)](https://github.com/Markio520/FileKite/releases/latest)
+### [⬇️ Download Portable (v1.5.0)](https://github.com/Markio520/FileKite/releases/latest)
 
-[What's New in v1.4.0](#whats-new-in-v140) · [At a Glance](#at-a-glance) · [Why FileKite](#why-filekite) · [AI Workbench (MCP)](#ai-agent-integration-mcp-workbench) · [FAQ](#faq) · [Build from Source](#build--project-structure)
+[What's New in v1.5.0](#whats-new-in-v150) · [At a Glance](#at-a-glance) · [Why FileKite](#why-filekite) · [AI Workbench (MCP)](#ai-agent-integration-mcp-workbench) · [FAQ](#faq) · [Build from Source](#build--project-structure)
 
 <br />
 
@@ -27,13 +27,13 @@
 
 ---
 
-## What's New in v1.4.0
+## What's New in v1.5.0
 
-- **🚚 Lossless Folder Migration (NTFS Junction)**: relocate oversized folders to another volume from Space Analysis with system-path blocklists, lock prechecks, byte-level progress, full `SHA-256` verification, atomic junction cutover/rollback, and one-click ledger restore.
-- **🔥 Secure File Shredding & 📈 Space Growth Tracker**: shred sensitive files with 1-pass fast overwrite or 3-pass random/zero overwrite (with confirmation & system-path protection), and compare disk snapshots to spot fast-growing folders.
-- **👁️ Global Space QuickLook + PSD / AI / Syntax Highlight**: press `Space` on any file in Windows Explorer or on the Desktop for instant preview (with fullscreen/game/text-input focus guards), plus `PSD / PSB` composite layers, `AI` vector thumbnails, and native code/Markdown syntax highlighting.
-- **🔎 Office / PDF Full-Text Search & Hit Jump**: search inside `.docx/.xlsx/.pptx/.odt/.ods/.odp`, PDF, RTF, and legacy Office files via `content:` or the inline Full-text toggle, with query highlighting and auto-scroll to the first match in preview; `Alt+Space` Launcher adds `:prefix` filters, `Ctrl+1~9` quick launch, and `F2` rename while preserving normal Space typing.
-- **🎨 Bento Settings Overhaul & Core Performance**: all 10 Settings pages refreshed with Bento cards; cold-start indexing, 16ms duplicate read budget, single-pass copy+`SHA-256`, thread-safe `SqliteInterruptScope`, and `TieredPGO` + selective `PublishReadyToRun` boost speed and stability.
+- **🧺 New Floating File Shelf**: supports **on-demand activation** (drag files with `Alt` / `Shift` / right-button, or quick island, shake, and edge triggers) and **pinned screen-edge docking** (semi-capsule handle, multi-monitor seam protection, smooth slide-in motion); adds **`Alt + B`** to collect selected Explorer files, tray show/hide toggle, deduplication, drag-out to other apps, selective handoff to batch workflows, and optional Staging sync.
+- **⚡ Portable Delta Updater Baseline**: v1.5.0 ships the new portable updater and release manifest (`.manifest.json`) so future releases (`v1.6.0+`) can automatically apply verified delta updates with full-package fallback, resumable background downloads, SHA-256 checks, active-task guards, and rollback.
+- **🧠 Safe TitleBar Memory Release & Unified Task Queue**: click the TitleBar memory button to reclaim idle caches while keeping search, analysis, duplicates, selections, and running jobs intact; right-click for deep release, preview cache cleanup, ending analysis, clearing duplicates, or resource stats; manual space scans, duplicate scans, recycling, and folder migrations now run in the unified task queue.
+- **🛠️ Polished Batch, Search & Preview Workflows**: Staging adds broken-reference checks, undo for recent removals (`Ctrl+Z`), and drag-to-reorder; Rename/Create previews filter by conflicts/issues/changes; large copies support pause/resume/cancel, and Convert/Copy retries skip completed items; main search adds 200-item bidirectional paging, while `Alt+Space` Floating Search keeps stable background re-queries and journaled `F2` rename.
+- **🤖 Native Zig MCP Proxy, Idle Release & Stability**: introduces a native Zig stdio proxy sharing one host/window across AI connections, idle WebView2 renderer release on minimize with safe view restoration, 20 documented MCP tools, full trilingual updates, and a fix for the tray menu reopen crash after system close.
 - Full release history in [**CHANGELOG.md**](CHANGELOG.md).
 
 ---
@@ -46,7 +46,7 @@
 | **🔍 Instant Search & `Alt+Space` Launcher** | Custom NTFS MFT + SQLite index (live USN sync + Pinyin), Office/PDF `content:` full-text search with hit highlighting; launcher supports `:prefix` filters, `Ctrl+1~9` launch, 0ms calculator, and path jump. |
 | **📊 Disk Space Analysis (Treemap)** | Fast MFT volume scanning separating logical vs. allocated size, with directory tree, large-file ranking, segmented type bar, space growth tracker, and lossless NTFS Junction folder migration. |
 | **🧹 Dedicated Duplicate Finder** | Exact duplicate detection that automatically skips Windows & installed-app directories; fullscreen multi-copy compare, keep-original toggle, and safe Recycle Bin cleanup. |
-| **📦 File Staging & Global QuickLook** | Collect file references across folders without moving originals; press `Space` in FileKite, Explorer, or Desktop to preview images, PSD/AI, syntax-highlighted code/Markdown, PDFs, and video frames. |
+| **📦 Floating Shelf, Staging & QuickLook** | Collect file references via drag or `Alt+B` without moving originals; inspect broken links & undo removals in Staging; press `Space` anywhere to preview images, PSD/AI, syntax-highlighted code/Markdown, PDFs, and video frames. |
 | **🗂️ Batch Copy & Auto-Organize** | Preserve hierarchy, flatten nested folders, or auto-sort by type/date/extension/prefix (reads EXIF/MP4 capture dates); cross-volume moves verify `SHA-256` with undo. |
 | **✏️ Batch Create & Rename** | Multi-level folder & valid template file creation; rule-based or per-item custom renaming with live inline target previews and crash-safe undo. |
 | **🔄 100% Offline Format Converter** | Bundled `Magick.NET`, `PDFium`, `PdfPig`, `FFmpeg`, plus optional on-demand private `LibreOffice` engine for images, PDFs, media, and Office/ODF documents offline. |
@@ -80,7 +80,7 @@ No Node.js or Python runtime required. FileKite ships with **`FileKite.McpServer
 2. Choose your client (**Antigravity**, **Codex CLI**, **Claude Code**, **Cursor**, **VS Code**, **DeepSeek Harness**, or generic stdio JSON) and click **Copy configuration**.
 3. Reload your client and ask: *"Open FileKite workbench and check which folder uses the most disk space."*
 
-- See [**docs/filekite-mcp.md**](docs/filekite-mcp.md) for the full 14-tool MCP protocol and security details.
+- See [**docs/filekite-mcp.md**](docs/filekite-mcp.md) for the full 20-tool MCP protocol and security details.
 
 ---
 
@@ -103,9 +103,9 @@ No Node.js or Python runtime required. FileKite ships with **`FileKite.McpServer
 ## Quick Start (Users)
 
 No `.NET` installation or runtime setup required:
-1. Download `FileKite-v1.4.0-win-x64.zip` from [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest).
+1. Download `FileKite-v1.5.0-win-x64.zip` from [**GitHub Releases**](https://github.com/Markio520/FileKite/releases/latest).
 2. **Extract the full ZIP** into a new, dedicated folder and double-click **`FileKite.exe`**.
-3. **Future updates**: starting with v1.3.0, FileKite supports silent background update downloads with SHA-256 verification and one-click atomic replacement & restart (configurable in *Settings → About*).
+3. **Future updates**: starting with v1.5.0, FileKite ships a portable delta updater and manifest so future releases (`v1.6.0+`) can use verified delta updates with automatic full-package fallback, resumable background downloads, and rollback (configurable in *Settings → About*).
 4. **Safe uninstall**: run **`卸载 FileKite.exe`**. It removes only files matching its embedded `SHA-256` manifest and emptied package folders, preserving any user files, custom folders, and local profiles (with an optional checkbox to clear settings & index).
 
 `app` contains `Runtime` (application runtime, MCP server & updater), `Engines` (offline conversion engines), and `Licenses` (third-party licenses).
@@ -149,8 +149,8 @@ On first build, the scripts automatically fetch and SHA-256-verify pinned `BCUni
 # 4. Run automated xUnit regression tests (all 5 suites)
 .\scripts\test.ps1
 
-# 5. Package the portable release zip (includes FileKite.exe & uninstaller)
-.\scripts\package-release.ps1 -Version 1.4.0 -Architecture x64
+# 5. Package the portable release zip and manifest (includes FileKite.exe & uninstaller)
+.\scripts\package-release.ps1 -Version 1.5.0 -Architecture x64
 ```
 
 ### Repository Layout

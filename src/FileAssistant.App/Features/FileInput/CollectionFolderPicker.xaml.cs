@@ -17,7 +17,7 @@ public sealed partial class CollectionFolderPicker : UserControl
     public string SelectedPath => TargetPath.Text;
     public string SelectedShortName => SelectedFolderId is { } id && id != Guid.Empty && target.HasFolder(id)
         ? target.FolderName(id)
-        : "全部文件";
+        : WorkspaceLocalization.Translate("全部文件");
     public bool PreserveFolders => ModalPreserveCheck.IsChecked == true;
     public bool IsConfirmed { get; private set; }
 
@@ -48,7 +48,7 @@ public sealed partial class CollectionFolderPicker : UserControl
         Refresh(target.CurrentFolderId);
         HeaderRegion.Visibility = hideHeader ? Visibility.Collapsed : Visibility.Visible;
         TreeRegion.Visibility = !compact || hideHeader ? Visibility.Visible : Visibility.Collapsed;
-        ChangeButton.Content = compact ? "更改" : "收起";
+        WorkspaceLocalization.SetContent(ChangeButton, compact ? "更改" : "收起");
     }
 
     public void InitializeModal(
@@ -64,23 +64,22 @@ public sealed partial class CollectionFolderPicker : UserControl
         Initialize(target, allowed, compact: false, hideHeader: true);
         modalCanConfirm = canConfirm;
 
-        RootShell.Width = 460;
         BodySurface.Padding = new Thickness(16, 12, 16, 12);
         ModalHeader.Visibility = ModalFooter.Visibility = Visibility.Visible;
-        ModalTitleText.Text = title;
-        ModalBadgeText.Text = badge;
+        WorkspaceLocalization.SetText(ModalTitleText, title);
+        WorkspaceLocalization.SetText(ModalBadgeText, badge);
         ModalBadgePill.Visibility = string.IsNullOrWhiteSpace(badge) ? Visibility.Collapsed : Visibility.Visible;
         ModalNoteText.Text = noteText;
-        ToolTipService.SetToolTip(ModalNoteText, noteText + "；重复项自动跳过。");
+        ToolTipService.SetToolTip(ModalNoteText, noteText + Settings.InterfaceText.Get(" · 重复项自动跳过。", " · Duplicates are skipped."));
         ModalPreserveCheck.Visibility = showPreserveOption ? Visibility.Visible : Visibility.Collapsed;
         ModalPreserveCheck.IsChecked = true;
-        ModalConfirmButton.Content = primaryLabel;
+        WorkspaceLocalization.SetContent(ModalConfirmButton, primaryLabel);
         UpdateModalState();
     }
 
     private void Refresh(Guid selected)
     {
-        var root = new TreeViewNode { Content = new FolderBreadcrumb(Guid.Empty, "全部文件"), IsExpanded = true };
+        var root = new TreeViewNode { Content = new FolderBreadcrumb(Guid.Empty, WorkspaceLocalization.Translate("全部文件")), IsExpanded = true };
         var nodes = new Dictionary<Guid, TreeViewNode> { [Guid.Empty] = root };
         var folders = target.CollectionSnapshot.Folders.Where(folder => allowed(folder.Id)).ToArray();
         foreach (var folder in folders)
@@ -98,8 +97,8 @@ public sealed partial class CollectionFolderPicker : UserControl
     private void UpdatePath()
     {
         if (target is null) return;
-        TargetPath.Text = target.FolderChoices.FirstOrDefault(folder => folder.Id == SelectedFolderId)?.Label ?? "请选择目标文件夹";
-        NewFolderLocationHint.Text = "新建在：" + TargetPath.Text;
+        TargetPath.Text = FileCollectionDialogs.FolderPath(target, SelectedFolderId);
+        NewFolderLocationHint.Text = Settings.InterfaceText.Get("新建在：", "Create in: ") + TargetPath.Text;
         UpdateModalState();
         SelectionChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -116,7 +115,7 @@ public sealed partial class CollectionFolderPicker : UserControl
     {
         var show = TreeRegion.Visibility != Visibility.Visible;
         TreeRegion.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        ChangeButton.Content = show ? "收起" : "更改";
+        WorkspaceLocalization.SetContent(ChangeButton, show ? "收起" : "更改");
     }
 
     private void NewFolder_Click(object sender, RoutedEventArgs e)
@@ -181,7 +180,7 @@ public sealed partial class CollectionFolderPicker : UserControl
 
     private void SetMessage(string text)
     {
-        Message.Text = text;
+        WorkspaceLocalization.SetText(Message, text);
         Message.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 }

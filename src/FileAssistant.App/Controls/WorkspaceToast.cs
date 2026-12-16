@@ -21,9 +21,10 @@ namespace FileAssistant.App.Controls;
 /// </summary>
 public static class WorkspaceToast
 {
+    private static readonly Queue<Action> pending = new();
     private static Popup? activePopup;
     private static DispatcherQueueTimer? dismissTimer;
-    private static XamlRoot? trackedRoot;
+    private static Action? detachRoot;
     private static Border? activePill;
 
     public static void Show(
@@ -37,7 +38,13 @@ public static class WorkspaceToast
     {
         if (xamlRoot is null) return;
 
-        DismissImmediate();
+        if (activePopup is not null)
+        {
+            // Preserve the visible action. Bound bursts of routine import notifications.
+            if (pending.Count < 5 || action is not null || severity == InfoBarSeverity.Error)
+                pending.Enqueue(() => Show(xamlRoot, theme, title, message, severity, action, durationMs));
+            return;
+        }
 
         var resolvedTheme = theme == ElementTheme.Default
             ? (WorkspaceMaterials.IsActiveLightTheme(App.Preferences.Current) ? ElementTheme.Light : ElementTheme.Dark)
@@ -91,6 +98,8 @@ public static class WorkspaceToast
                 Foreground = Brush("WorkspaceTextBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = severity == InfoBarSeverity.Error ? 2 : 1,
+                TextWrapping = TextWrapping.Wrap,
                 MaxWidth = 280
             });
         }
@@ -104,16 +113,23 @@ public static class WorkspaceToast
                 Foreground = Brush("WorkspaceSecondaryBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = severity == InfoBarSeverity.Error ? 2 : 1,
+                TextWrapping = TextWrapping.Wrap,
                 MaxWidth = 340
             });
         }
 
-        var row = new StackPanel
+        var row = new Grid
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 10,
+            ColumnSpacing = 10,
             VerticalAlignment = VerticalAlignment.Center
         };
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(textPanel, 1);
+        ToolTipService.SetToolTip(textPanel, string.IsNullOrEmpty(message) ? title : title + "\n" + message);
         row.Children.Add(iconBadge);
         row.Children.Add(textPanel);
 
@@ -122,6 +138,7 @@ public static class WorkspaceToast
             action.VerticalAlignment = VerticalAlignment.Center;
             action.Margin = new Thickness(2, 0, 0, 0);
             action.Click += (_, _) => DismissAnimated();
+            Grid.SetColumn(action, 2);
             row.Children.Add(action);
         }
 
@@ -141,8 +158,11 @@ public static class WorkspaceToast
                 Foreground = Brush("WorkspaceSecondaryBrush")
             }
         };
-        AutomationProperties.SetName(closeBtn, "关闭提示");
+        var closeLabel = Features.Settings.InterfaceText.Get("关闭提示", "Dismiss notification");
+        AutomationProperties.SetName(closeBtn, closeLabel);
+        ToolTipService.SetToolTip(closeBtn, closeLabel);
         closeBtn.Click += (_, _) => DismissAnimated();
+        Grid.SetColumn(closeBtn, 3);
         row.Children.Add(closeBtn);
 
         var countdownScale = new ScaleTransform { ScaleX = 1, ScaleY = 1 };
@@ -183,7 +203,7 @@ public static class WorkspaceToast
         {
             Width = Math.Max(320, xamlRoot.Size.Width),
             IsHitTestVisible = true,
-            Padding = new Thickness(16, 16, 16, 0)
+            Padding = new Thickness(16, 0, 16, 0)
         };
         host.Children.Add(pill);
 
@@ -194,19 +214,22 @@ public static class WorkspaceToast
             ShouldConstrainToRootBounds = true,
             Child = host,
             HorizontalOffset = 0,
-            VerticalOffset = 0
+            VerticalOffset = 56
         };
 
-        void SyncWidth(XamlRoot sender, XamlRootChangedEventArgs args)
+        void SyncWidth(XamlRoot sender, XamlRootChangedEventArgs? args)
         {
-            host.Width = Math.Max(320, sender.Size.Width);
+            host.Width = Math.Max(0, sender.Size.Width);
+            textPanel.Orientation = host.Width < 820 ? Orientation.Vertical : Orientation.Horizontal;
+            textPanel.Spacing = host.Width < 820 ? 2 : 8;
         }
 
-        trackedRoot = xamlRoot;
-        trackedRoot.Changed += SyncWidth;
+        SyncWidth(xamlRoot, null);
+        xamlRoot.Changed += SyncWidth;
+        detachRoot = () => xamlRoot.Changed -= SyncWidth;
         popup.Closed += (_, _) =>
         {
-            if (trackedRoot is not null) trackedRoot.Changed -= SyncWidth;
+            if (ReferenceEquals(activePopup, popup)) ShowNext();
         };
 
         activePopup = popup;
@@ -231,12 +254,13 @@ public static class WorkspaceToast
             dismissTimer = dq.CreateTimer();
             dismissTimer.Interval = TimeSpan.FromMilliseconds(16);
             dismissTimer.IsRepeating = true;
-            dismissTimer.Tick += (_, _) =>
+            dismissTimer.Tick += (sender, _) =>
             {
+                if (!ReferenceEquals(sender, dismissTimer)) return;
                 long now = System.Diagnostics.Stopwatch.GetTimestamp();
                 double dt = System.Diagnostics.Stopwatch.GetElapsedTime(lastTick, now).TotalMilliseconds;
                 lastTick = now;
-                if (hovered) return;
+                if (hovered || App.MainWindowInactive) return;
                 remainingMs -= dt;
                 double ratio = Math.Clamp(remainingMs / delay, 0d, 1d);
                 countdownScale.ScaleX = ratio;
@@ -248,6 +272,7 @@ public static class WorkspaceToast
 
     private static void AnimatePill(UIElement pill, bool entering, Action? completed = null)
     {
+        if (!WorkspaceMotion.Enabled) { completed?.Invoke(); return; }
         var visual = ElementCompositionPreview.GetElementVisual(pill);
         var compositor = visual.Compositor;
         var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1f), new Vector2(0.36f, 1f));
@@ -268,7 +293,7 @@ public static class WorkspaceToast
         slide.Duration = duration;
         pill.StartAnimation(slide);
 
-        batch.Completed += (_, _) => completed?.Invoke();
+        batch.Completed += (_, _) => { batch.Dispose(); completed?.Invoke(); };
         batch.End();
     }
 
@@ -278,25 +303,31 @@ public static class WorkspaceToast
         dismissTimer = null;
         if (activePopup is not { IsOpen: true } popup || activePill is not { } pill)
         {
-            DismissImmediate();
+            ShowNext();
             return;
         }
         AnimatePill(pill, entering: false, () =>
         {
-            if (ReferenceEquals(activePopup, popup)) DismissImmediate();
+            if (ReferenceEquals(activePopup, popup)) ShowNext();
         });
     }
 
     public static void DismissImmediate()
     {
+        pending.Clear();
+        ShowNext();
+    }
+
+    private static void ShowNext()
+    {
         dismissTimer?.Stop();
         dismissTimer = null;
-        if (activePopup is not null)
-        {
-            activePopup.IsOpen = false;
-            activePopup = null;
-        }
+        detachRoot?.Invoke();
+        detachRoot = null;
+        var popup = activePopup;
+        activePopup = null;
         activePill = null;
-        trackedRoot = null;
+        if (popup is { IsOpen: true }) popup.IsOpen = false;
+        if (pending.TryDequeue(out var next)) next();
     }
 }

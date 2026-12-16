@@ -33,7 +33,8 @@ internal static partial class UpdateAnnouncementDialog
         string installedVersion,
         PublishedRelease release,
         string rawNotes,
-        DownloadedRelease? preStaged = null)
+        DownloadedRelease? preStaged = null,
+        Func<PublishedRelease, CancellationToken, Task<DownloadedRelease>>? stage = null)
     {
         if (owner.XamlRoot is not { } xamlRoot)
             return new Result(false, false);
@@ -407,7 +408,7 @@ internal static partial class UpdateAnnouncementDialog
         // 3. Unified Footer (Skip checkbox left + Secondary "稍后" & Primary "前往更新 ↗" right)
         var skipCheck = new CheckBox
         {
-            Content = InterfaceText.Get("下次不再提示此版本", "Don't remind me about this version again"),
+            Content = InterfaceText.Get("下次不再提示此版本", "Skip this version"),
             Foreground = ThemeBrush("WorkspaceSecondaryBrush"),
             FontSize = 12.5,
             MinWidth = 0,
@@ -463,7 +464,7 @@ internal static partial class UpdateAnnouncementDialog
         if (release.IsNewerThan(installedVersion) && release.Package is not null &&
             App.Preferences.Current.AllowInAppUpdates && UpdaterLauncher.IsSupported(Core.BundledLayout.AppDirectory))
         {
-            AddDownloadActions(footerContent, dialog, release, updateBtn, laterBtn, skipCheck, ThemeBrush("WorkspaceTextBrush"), preStaged);
+            AddDownloadActions(footerContent, dialog, release, updateBtn, laterBtn, skipCheck, ThemeBrush("WorkspaceTextBrush"), preStaged, stage);
         }
         else
         {
@@ -487,6 +488,7 @@ internal static partial class UpdateAnnouncementDialog
         DialogDismiss.Attach(dialog);
         ResizableDialogShell.Attach(dialog, layoutRoot, minWidth: 420, minHeight: 340, dragHeaderHeight: 74);
 
+        dialog.Opened += (_, _) => ((App)Application.Current).AnnouncementOpened(release);
         await dialog.ShowAsync();
         return new Result(visitRelease, skipCheck.IsChecked == true);
     }

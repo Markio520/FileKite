@@ -1,11 +1,28 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FileAssistant.App.Controls;
 using FileAssistant.Core.Features.CreateOrRename;
 
 namespace FileAssistant.App.Features.CreateOrRename;
 
-public sealed record NamingPreviewRow(string OriginalName, string NewName, string Status, string Details, bool NeedsAttention = false, string? SourcePath = null);
+public sealed record NamingPreviewRow(string OriginalName, string NewName, string Status, string Details, bool NeedsAttention = false, string? SourcePath = null)
+{
+    public bool HasConflict { get; init; }
+    public bool HasChange { get; init; }
+    // Diff text is computed only for realized rows in the virtualized review.
+    public string Difference
+    {
+        get
+        {
+            if (!HasChange || SourcePath is null) return "";
+            static string Changed(string before, string after) =>
+                string.Join(" … ", NamingRuleSample.Compare(before, after).Parts.Where(x => x.IsChange).Select(x => x.Text));
+            var removed = Changed(NewName, OriginalName);
+            var added = Changed(OriginalName, NewName);
+            return (removed.Length > 0 ? "− " + removed : "") + (added.Length > 0 ? "  + " + added : "");
+        }
+    }
+}
 
 public sealed record NamingSamplePart(string Text, bool IsChange)
 {
@@ -131,7 +148,7 @@ public partial class NamingViewModel
     public string NewHeader => ShowResults ? "处理后的名称" : IsRename ? "改名后" : "将要创建";
     public string RowDetails => SelectedRow?.Details ?? "点击一行查看完整路径。";
     public string EmptyTitle => IsRename ? "把需要改名的文件放到这里" : IsTreeCreation ? "填写名称，预览会出现在左侧" : "新名称将在这里预览";
-    public string EmptyHint => IsRename ? "可直接拖入文件，也可以点击上方“添加文件”。" : "左侧选择父目录，右侧填写名称；确认创建后才会写入磁盘。";
+    public string EmptyHint => IsRename ? "可直接拖入文件，也可以点击上方“添加文件”。" : "左侧选择父目录，在中央大纲填写名称。确认创建后才会写入磁盘。";
     public string MissingInput
     {
         get
@@ -185,7 +202,8 @@ public partial class NamingViewModel
         NamingRules rules;
         if (IsRename && IsRenameAddTab && Custom) rules = new(RenamePattern, Prefix, Suffix);
         else if (Custom) rules = new(IsRename ? RenamePattern : CreatePattern, Prefix, Suffix, Find, Replacement, DeleteText,
-            Number(RemoveAt, "删除位置"), Number(RemoveCount, "删除字符数"), (NameCase)CaseValue);
+            string.IsNullOrWhiteSpace(RemoveAt) ? 0 : Number(RemoveAt, "删除位置"),
+            string.IsNullOrWhiteSpace(RemoveCount) ? 0 : Number(RemoveCount, "删除字符数"), (NameCase)CaseValue);
         else if (NumberOnly) rules = new(NumberPosition == 0 ? "{n}" + Separator + "{name}" : "{name}" + Separator + "{n}");
         else if (Uniform || CreateNumbered)
         {
@@ -197,7 +215,8 @@ public partial class NamingViewModel
         else if (DeleteByText) rules = new(Delete: DeleteText);
         else if (DeleteByPosition)
         {
-            var at = Number(RemoveAt, "删除位置"); var count = Number(RemoveCount, "删除字符数");
+            var at = string.IsNullOrWhiteSpace(RemoveAt) ? 0 : Number(RemoveAt, "删除位置");
+            var count = string.IsNullOrWhiteSpace(RemoveCount) ? 0 : Number(RemoveCount, "删除字符数");
             if (at < 1 || count < 1) throw new ArgumentException("删除位置和字符数都须至少为 1。第一个字符的位置为 1。");
             rules = new(RemoveAt: at, RemoveCount: count);
         }
@@ -205,11 +224,40 @@ public partial class NamingViewModel
         else rules = new(); // A pasted list is used literally; no hidden suffix or numbering.
         return ShowNumbering ? rules with { Start = Number(Start, "起始数字"), Step = Number(Step, "每次递增"), Digits = Number(Digits, "数字位数"), Order = (NamingOrder)OrderValue, NumberPerDirectory = IsRename && PerDirectory } : rules;
     }
+    [ObservableProperty] public partial int ReviewFilter { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(NoMatches))]
+    public partial IReadOnlyList<NamingPreviewRow> ReviewRows { get; set; } = [];
+    public bool NoMatches => ReviewRows.Count == 0;
+    public string ReviewLabel => Rows.Any(row => row.NeedsAttention)
+        ? "查看异常与冲突" : "核对名称变化";
+
+    partial void OnReviewFilterChanged(int value) => FilterReview();
+    private void FilterReview()
+    {
+        ReviewRows = ReviewFilter switch
+        {
+            1 => Rows.Where(row => row.HasConflict).ToArray(),
+            2 => Rows.Where(row => row.NeedsAttention).ToArray(),
+            3 => Rows.Where(row => row.HasChange).ToArray(),
+            _ => Rows
+        };
+    }
+
+    private int waitingRevision = -1;
     private void RefreshRows()
     {
-        Rows = Plan is { } plan ? plan.Items.Select(x => new NamingPreviewRow(IsRename ? x.OriginalName : CreationLabel(x), x.NewName, (x.Action == NamingAction.Invalid && !string.IsNullOrWhiteSpace(x.Message) ? x.Message : x.Action == NamingAction.Skipped && x.Message == "名称未变化。" ? Replace ? "未匹配 / 名称未变化" : "名称未变化" : x.Status), x.Details, x.Action == NamingAction.Invalid, x.Source?.Path)).ToArray()
+        // While a rule is being typed the placeholder list only depends on
+        // input identity. Do not rebuild it for every keystroke.
+        var waiting = IsRename && !Manual && Plan is null && Report is null;
+        if (waiting && waitingRevision == Input.EffectiveInputRevision) return;
+        waitingRevision = waiting ? Input.EffectiveInputRevision : -1;
+        Rows = Plan is { } plan ? plan.Items.Select(x => new NamingPreviewRow(IsRename ? x.OriginalName : CreationLabel(x), x.NewName, (x.Action == NamingAction.Invalid && !string.IsNullOrWhiteSpace(x.Message) ? x.Message : x.Action == NamingAction.Skipped && x.Message == "名称未变化。" ? Replace ? "未匹配 / 名称未变化" : "名称未变化" : x.Status), x.Details, x.Action == NamingAction.Invalid, x.Source?.Path)
+                { HasConflict = x.HasConflict || x.Action == NamingAction.Numbered, HasChange = x.CanRun }).ToArray()
             : Report is { } report ? report.Items.Select(x => ResultRow(x, report.Plan.Request)).ToArray()
             : IsRename ? Input.EffectiveEntries.Select(x => new NamingPreviewRow(Path.GetFileName(x.FullPath), Manual ? customNames.TryGetValue(x.FullPath, out var edited) ? edited + (x.IsFolder ? "" : Path.GetExtension(x.Name)) : x.Name : "等待填写规则", Manual ? "填写后自动检查" : "待设置", x.FullPath, SourcePath: x.FullPath)).ToArray() : [];
+        var filter = Rows.Any(x => x.NeedsAttention) ? 2 : Rows.Any(x => x.HasConflict) ? 1 : 0;
+        if (ReviewFilter == filter) FilterReview(); else ReviewFilter = filter;
+        OnPropertyChanged(nameof(ReviewLabel));
         SelectedRow = Rows.FirstOrDefault(x => x.NeedsAttention) ?? Rows.FirstOrDefault();
         UpdateNamePreviews(); SelectDirectoryPreview();
         RefreshCreationContents();
@@ -226,10 +274,11 @@ public partial class NamingViewModel
         var details = result.Message + "\n计划：" + result.Item.DisplayPath
             + (rename && actual is not null || completed ? "\n实际：" + actual : "\n未创建该项目。");
         return new(rename ? result.Item.OriginalName : CreationLabel(result.Item), name,
-            result.Outcome switch { NamingOutcome.Success => "已完成", NamingOutcome.Skipped => "已跳过", NamingOutcome.Cancelled => "已取消", _ => "未完成" }, details, result.Retryable, result.Item.Source?.Path);
+            result.Outcome switch { NamingOutcome.Success => "已完成", NamingOutcome.Skipped => "已跳过", NamingOutcome.Cancelled => "已取消", _ => "未完成" }, details, result.Retryable, result.Item.Source?.Path)
+        { HasConflict = result.Item.HasConflict || result.Item.Action == NamingAction.Numbered, HasChange = completed };
     }
     partial void OnSelectedRowChanged(NamingPreviewRow? value) => OnPropertyChanged(nameof(RowDetails));
-    partial void OnFeedbackChanged(string value) { OnPropertyChanged(nameof(NextStep)); OnPropertyChanged(nameof(HasActionMessage)); }
+    partial void OnFeedbackChanged(string value) { OnPropertyChanged(nameof(HasResultFeedback)); OnPropertyChanged(nameof(NextStep)); OnPropertyChanged(nameof(HasActionMessage)); }
     private void NotifySimple()
     {
         foreach (var name in new[] { nameof(Manual), nameof(CustomNameSummary), nameof(CustomNameCount), nameof(Uniform), nameof(Replace), nameof(AddText), nameof(Delete), nameof(ChangeCase), nameof(Custom), nameof(DeleteByText), nameof(DeleteByPosition),

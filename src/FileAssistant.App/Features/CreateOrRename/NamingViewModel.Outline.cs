@@ -1,4 +1,5 @@
-﻿using FileAssistant.Core.Features.CreateOrRename;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
+using FileAssistant.Core.Features.CreateOrRename;
 
 namespace FileAssistant.App.Features.CreateOrRename;
 
@@ -7,6 +8,63 @@ public sealed record OutlineDraftLine(int Indent, string Name, bool? ForceIsFile
 public partial class NamingViewModel
 {
     private bool syncingOutline;
+    private IReadOnlyList<OutlineDraftLine> sharedOutline = [];
+    private readonly List<(DirectoryDraft Parent, DirectoryDraft Node)> sharedAdditions = [];
+    public bool HasMultipleCreationTargets => creationParents.Count > 1;
+
+    private void BeginOutlineSelection()
+    {
+        sharedAdditions.Clear();
+        sharedOutline = [];
+        OnPropertyChanged(nameof(HasMultipleCreationTargets));
+        OutlineReloadRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    // Only the additions owned by this editing session can be revised while typing.
+    // Stage all targets first so a conflict on the last one cannot change earlier drafts.
+    private void MergeSharedOutline(IReadOnlyList<DesiredDraftSpec> desired, IReadOnlyList<OutlineDraftLine> lines)
+    {
+        var replaceable = new HashSet<DirectoryDraft>();
+        foreach (var (parent, node) in sharedAdditions.AsEnumerable().Reverse())
+            if (!node.IsExisting && !node.IsMissing && parent.Children.Contains(node) &&
+                node.Children.All(replaceable.Contains))
+                replaceable.Add(node);
+
+        var additions = new List<(DirectoryDraft Parent, DirectoryDraft Node)>();
+        var indexes = new Dictionary<DirectoryDraft, Dictionary<string, DirectoryDraft>>();
+        var remaining = 100000 - PendingCreationCount + replaceable.Count;
+        void Merge(DirectoryDraft parent, IReadOnlyList<DesiredDraftSpec> specs)
+        {
+            if (specs.Count == 0) return;
+            if (!indexes.TryGetValue(parent, out var children))
+            {
+                children = new(StringComparer.OrdinalIgnoreCase);
+                foreach (var child in parent.Children)
+                    if (!replaceable.Contains(child)) children.TryAdd(child.Name, child);
+                indexes.Add(parent, children);
+            }
+            foreach (var spec in specs)
+            {
+                if (!children.TryGetValue(spec.Name, out var node))
+                {
+                    if (additions.Count >= remaining) throw new ArgumentException("最多安排 100000 个待创建项目。");
+                    node = MakeDraft(spec.Name, spec.IsDirectory, spec.TemplatePath);
+                    children.Add(spec.Name, node);
+                    additions.Add((parent, node));
+                }
+                else if (node.IsDirectory != spec.IsDirectory || node.IsMissing)
+                    throw new ArgumentException("目标中已有不同类型的同名项目：" + spec.Name);
+                Merge(node, spec.Children);
+            }
+        }
+        foreach (var target in creationParents) Merge(target, desired);
+        foreach (var (parent, node) in sharedAdditions.AsEnumerable().Reverse())
+            if (replaceable.Contains(node)) parent.Children.Remove(node);
+        foreach (var (parent, node) in additions) parent.Children.Add(node);
+        sharedAdditions.Clear();
+        sharedAdditions.AddRange(additions);
+        sharedOutline = lines.ToArray();
+    }
 
     public event EventHandler? OutlineReloadRequested;
 
@@ -91,6 +149,7 @@ public partial class NamingViewModel
 
     public IReadOnlyList<OutlineDraftLine> ExportCurrentOutline()
     {
+        if (HasMultipleCreationTargets) return sharedOutline;
         var lines = new List<OutlineDraftLine>();
         if (folderLocation is null) return lines;
         void Walk(DirectoryDraft parent, int depth)
@@ -308,11 +367,8 @@ public partial class NamingViewModel
         try
         {
             var desiredTree = BuildDesiredDraftTree(items);
-            var targets = creationParents.Count > 0 ? creationParents : [CurrentCreationDirectory];
-            foreach (var target in targets)
-            {
-                ReconcileDraftChildren(target, desiredTree);
-            }
+            if (HasMultipleCreationTargets) MergeSharedOutline(desiredTree, lines);
+            else ReconcileDraftChildren(creationParents.FirstOrDefault() ?? CurrentCreationDirectory, desiredTree);
 
             creationNames = "";
             directoryInputs[CreationInputKey] = "";
@@ -336,6 +392,39 @@ public partial class NamingViewModel
         }
     }
 
+    [ObservableProperty] public partial string CreateStart { get; set; } = "1";
+    [ObservableProperty] public partial string CreateStep { get; set; } = "1";
+    [ObservableProperty] public partial string CreateDigits { get; set; } = "3";
+    [ObservableProperty] public partial int CreateNumberPosition { get; set; } = 1;
+    [ObservableProperty] public partial int CreateSeparatorValue { get; set; }
+
+    private IEnumerable<string> NumberedNames(string baseName, int count, bool isFile)
+    {
+        var start = Number(CreateStart, "起始数字");
+        var step = Number(CreateStep, "每次递增");
+        var digits = Number(CreateDigits, "数字位数");
+        if (digits is < 1 or > 12) throw new ArgumentException("数字位数需在 1–12 之间。");
+        var ext = isFile ? NormalizedExtension() : "";
+        var stem = baseName.Trim();
+        var join = CreateSeparatorValue switch { 1 => "-", 2 => " ", 3 => "", _ => "_" };
+        for (var i = 0; i < count; i++)
+        {
+            var serial = (start + (long)i * step).ToString("D" + digits);
+            var name = stem.Length == 0 ? serial
+                : CreateNumberPosition == 0 ? serial + join + stem : stem + join + serial;
+            yield return isFile && Path.GetExtension(name).Length == 0 ? name + ext : name;
+        }
+    }
+
+    public string CreateNumberExample
+    {
+        get
+        {
+            try { return string.Join("  ·  ", NumberedNames(CreateBaseName, Count == "1" ? 1 : 2, IsFileCreation)); }
+            catch (ArgumentException) { return "—"; }
+        }
+    }
+
     public string AppendNumberedToOutline(string baseName, string countText, bool isFile)
     {
         if (!CanEdit) return "";
@@ -343,23 +432,9 @@ public partial class NamingViewModel
         {
             var count = Number(countText, "创建数量");
             if (count is < 1 or > 5000) throw new ArgumentException("快速批量填入支持 1–5000 项。");
-            var start = Number(Start, "起始数字");
-            var step = Number(Step, "每次递增");
-            var digits = Number(Digits, "数字位数");
-            if (digits is < 1 or > 12) throw new ArgumentException("数字位数需在 1–12 之间。");
-            var ext = isFile ? NormalizedExtension() : "";
-            var trimmedBase = baseName.Trim();
-
             var current = ExportCurrentOutline().ToList();
-            for (var i = 0; i < count; i++)
-            {
-                var serial = (start + (long)i * step).ToString("D" + digits);
-                var name = trimmedBase.Length == 0
-                    ? serial
-                    : NumberPosition == 0 ? serial + Separator + trimmedBase : trimmedBase + Separator + serial;
-                if (isFile && Path.GetExtension(name).Length == 0) name += ext;
+            foreach (var name in NumberedNames(baseName, count, isFile))
                 current.Add(new(0, name, isFile));
-            }
             var error = SyncOutlineDrafts(current);
             if (error.Length == 0) OutlineReloadRequested?.Invoke(this, EventArgs.Empty);
             return error;
@@ -403,7 +478,7 @@ public partial class NamingViewModel
         var name = templateName.Trim();
         if (name.Length == 0) return "请输入模板名称。";
         var lines = ExportCurrentOutline();
-        if (lines.Count == 0)
+        if (lines.Count == 0 && !HasMultipleCreationTargets)
         {
             // Fall back to exporting top-level drafts from root if current subfolder has none
             lines = ExportOutlineUnder(folderLocation);

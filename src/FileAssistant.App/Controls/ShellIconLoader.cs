@@ -11,10 +11,27 @@ namespace FileAssistant.App.Controls;
 /// </summary>
 internal static class ShellIconLoader
 {
-    private const int BitmapCacheCapacity = 256;
+    private const int BitmapCacheCapacity = 96;
+    private static int cacheVersion;
+    private static readonly SemaphoreSlim Reads = new(3);
     private static readonly Dictionary<string, (WriteableBitmap Bitmap, LinkedListNode<string> Node)> Bitmaps = new(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<string> BitmapLru = new();
     private static readonly Dictionary<string, Task<ShellFileIcon.Pixels?>> InFlight = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static void ReleaseCache()
+    {
+        cacheVersion++;
+        Bitmaps.Clear();
+        BitmapLru.Clear();
+        ShellFileIcon.ReleaseCache();
+    }
+
+    private static async Task<ShellFileIcon.Pixels?> ReadAsync(string path)
+    {
+        await Reads.WaitAsync();
+        try { return await Task.Run(() => ShellFileIcon.Read(path)); }
+        finally { Reads.Release(); }
+    }
 
     public static bool TryGetCachedBitmap(string path, out WriteableBitmap? bitmap)
     {
@@ -39,10 +56,11 @@ internal static class ShellIconLoader
         var key = ShellFileIcon.GetCacheKey(path);
         if (!InFlight.TryGetValue(key, out var pending))
         {
-            InFlight[key] = pending = Task.Run(() => ShellFileIcon.Read(path));
+            InFlight[key] = pending = ReadAsync(path);
             _ = RemoveWhenCompleteAsync(key, pending);
         }
 
+        var version = cacheVersion;
         var pixels = await pending.WaitAsync(token);
         token.ThrowIfCancellationRequested();
         if (pixels is null) return null;
@@ -55,7 +73,7 @@ internal static class ShellIconLoader
         }
 
         var bitmap = CreateWriteableBitmap(pixels);
-        if (key.Length > 0)
+        if (key.Length > 0 && version == cacheVersion)
         {
             while (Bitmaps.Count >= BitmapCacheCapacity && BitmapLru.First is { } oldest)
             {
@@ -81,7 +99,7 @@ internal static class ShellIconLoader
         Func<bool>? isStillValid = null,
         CancellationToken token = default)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (token.IsCancellationRequested || string.IsNullOrWhiteSpace(path))
         {
             image.Source = null;
             return;

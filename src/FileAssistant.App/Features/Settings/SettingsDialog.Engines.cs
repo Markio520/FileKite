@@ -97,7 +97,7 @@ public sealed partial class SettingsDialog
         statusInner.HorizontalAlignment = HorizontalAlignment.Center;
         var statusPill = new Border
         {
-            Width = 96,
+            MinWidth = 96,
             Height = 24,
             CornerRadius = new(12),
             BorderThickness = new(1),
@@ -108,7 +108,7 @@ public sealed partial class SettingsDialog
             Child = statusInner
         };
 
-        // Col 3: Fixed-width Action Slot (90px uniform width across all 5 rows)
+        // Col 3: Allow translated labels to expand beyond the shared minimum
         Button? install = null;
         FrameworkElement actionElement;
         if (downloadable)
@@ -118,7 +118,7 @@ public sealed partial class SettingsDialog
                 var command = id == "ffmpeg" ? model.DownloadVideoCommand : model.DownloadOfficeCommand;
                 if (command.CanExecute(null)) await command.ExecuteAsync(null);
             });
-            install.Width = 90;
+            install.MinWidth = 90;
             install.MinHeight = 30;
             install.Padding = new(8, 4, 8, 4);
             install.HorizontalAlignment = HorizontalAlignment.Right;
@@ -134,7 +134,7 @@ public sealed partial class SettingsDialog
             builtinText.VerticalAlignment = VerticalAlignment.Center;
             actionElement = new Border
             {
-                Width = 90,
+                MinWidth = 90,
                 Height = 30,
                 CornerRadius = new(8),
                 BorderThickness = new(1),
@@ -216,7 +216,7 @@ public sealed partial class SettingsDialog
             {
                 install.Content = available ? T("修复 / 校验", "Repair / verify") : T("下载", "Download");
                 install.Style = LocalStyle(known && !available ? "SettingPrimaryButton" : "SettingButton");
-                install.Width = 90;
+                install.MinWidth = 90;
                 install.MinHeight = 30;
                 install.Padding = new(8, 4, 8, 4);
                 install.IsEnabled = known && !model.IsBusy && !checkingEngines;

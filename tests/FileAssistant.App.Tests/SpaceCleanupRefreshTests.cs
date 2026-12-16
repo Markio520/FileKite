@@ -8,6 +8,57 @@ namespace FileAssistant.App.Tests;
 
 public sealed class SpaceCleanupRefreshTests
 {
+    [Fact]
+    public async Task SegmentToggleKeepsBoundsAndTreemapSkipsIndividualAndZeroByteRows()
+    {
+        var scanner = new PathScanner(root =>
+        {
+            var stamp = new SpaceStamp(new(1, 2, 0), 1, 1, FileAttributes.Normal, 1);
+            return new(root, [Snapshot(root).Entries[0], new("a", 0, stamp, 20, 20, 20), new("b", 0, stamp, 3, 3, 3),
+                new("c", 0, stamp, 0, 0, 0)], 3, 1, null, new Dictionary<SpaceIssueKind, int>(), [], TimeSpan.Zero, false);
+        });
+        var model = new SpaceAnalysisViewModel(scanner, new Recycler(), new Interaction(), @"C:\Program");
+        await model.ScanAsync(@"D:\fixture");
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (model.IsQuerying) await Task.Delay(10, stop.Token);
+        Assert.Equal(2, model.FirstGroupedRow(new HashSet<int> { 1 }));
+        Assert.Null(model.FirstGroupedRow(new HashSet<int> { 1, 2 }));
+        var bounds = new SpaceFilter(SpaceKind.All, 1, 50, DateTimeOffset.UnixEpoch, DateTimeOffset.UtcNow);
+        model.SetFilter(bounds);
+        model.ToggleSegment(SpaceKind.Image);
+        Assert.Equal(bounds with { Kind = SpaceKind.Image }, model.Filter);
+        model.ToggleSegment(SpaceKind.Image);
+        Assert.Equal(bounds, model.Filter);
+        await model.StopAsync();
+    }
+
+    [Fact]
+    public async Task Manual_scans_share_the_queue_and_cancel_without_a_second_batch_notification()
+    {
+        var jobs = new App.Features.Tasks.ProcessingJobsViewModel();
+        int notices = 0;
+        jobs.BatchCompleted += (_, _) => notices++;
+        var scanner = new Scanner();
+        var model = new SpaceAnalysisViewModel(scanner, new Recycler(), new Interaction(), @"C:\Program",
+            preferences: () => new()) { JobQueue = jobs };
+        var scan = model.ScanAsync(@"D:\sample");
+        var first = Assert.Single(jobs.Items);
+        Assert.True(first.IsIndeterminate);
+        Assert.Equal("space", first.Page);
+        Assert.Same(scan, model.ScanAsync(@"D:\sample"));
+        first.CancelCommand.Execute(null);
+        await scan;
+        Assert.True(scanner.FirstToken.IsCancellationRequested);
+        Assert.Equal("已取消", first.StateLabel);
+        Assert.False(first.IsIndeterminate);
+        await model.ScanAsync(@"D:\sample");
+        Assert.Equal(2, jobs.Items.Count);
+        Assert.True(jobs.Items[0].IsCompletedSuccess);
+        Assert.Equal(0, jobs.RunningCount);
+        Assert.Equal(0, notices);
+        await model.StopAsync();
+    }
+
     private sealed class Scanner : ISpaceScanner
     {
         public TaskCompletionSource<SpaceSnapshot> First { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -95,6 +146,33 @@ public sealed class SpaceCleanupRefreshTests
     }
 
     [Fact]
+    public async Task HidingTheWindowDefersLiveReadsAndKeepsTheSnapshotUntilResume()
+    {
+        var root = Path.GetPathRoot(Environment.CurrentDirectory)!;
+        var scanner = new LiveScanner();
+        var model = new SpaceAnalysisViewModel(scanner, new Recycler(), new Interaction(), @"Q:\Other");
+        model.SetIndexViewActive(true);
+        await model.ScanAsync(root);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        while (model.IsQuerying) await Task.Delay(10, timeout.Token);
+        var old = model.Snapshot;
+        model.IndexChanged(root);
+        model.PauseLiveRefresh(true);
+        model.IndexChanged(root);
+        await Task.Delay(800, timeout.Token);
+        Assert.False(scanner.Started.Task.IsCompleted);
+        Assert.Same(old, model.Snapshot);
+
+        model.PauseLiveRefresh(false);
+        await scanner.Started.Task.WaitAsync(timeout.Token);
+        var next = Snapshot(root);
+        scanner.Updated.SetResult(next);
+        while (ReferenceEquals(model.Snapshot, old)) await Task.Delay(10, timeout.Token);
+        Assert.Same(next, model.Snapshot);
+        await model.StopAsync();
+    }
+
+    [Fact]
     public async Task LiveIndexReadKeepsTheCurrentViewUsableUntilTheCompleteReplacementIsReady()
     {
         var root = Path.GetPathRoot(Environment.CurrentDirectory)!;
@@ -149,6 +227,25 @@ public sealed class SpaceCleanupRefreshTests
         Assert.Null(model.Snapshot); Assert.Null(model.Map); Assert.Null(model.Result); Assert.Empty(model.TypeTotals);
         await model.RefreshAfterCleanupAsync(); await model.StopAsync();
         Assert.Equal(1, scanner.Calls);
+    }
+
+    [Fact]
+    public async Task EndAnalysisWaitsForInFlightDirectoryPageAndKeepsUserFilters()
+    {
+        var root = Path.GetPathRoot(Environment.CurrentDirectory)!;
+        var model = new SpaceAnalysisViewModel(new PathScanner(Snapshot), new Recycler(), new Interaction(), @"Q:\Other");
+        await model.ScanAsync(root);
+        model.SetFilter(new(SpaceKind.Document, Minimum: 4096));
+        model.SortBy(SpaceSort.Name);
+        var page = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        model.TrackFolderRead(page.Task);
+        var end = model.EndAnalysisAsync();
+        Assert.False(end.IsCompleted);
+        page.SetResult();
+        await end.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null(model.Snapshot);
+        Assert.Equal(new SpaceFilter(SpaceKind.Document, Minimum: 4096), model.Filter);
+        Assert.Equal(SpaceSort.Name, model.Sort);
     }
 
     [Fact] public async Task ClosingCancelsQueuedRefreshAndDoesNotStartAnotherScan()

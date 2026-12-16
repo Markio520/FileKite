@@ -75,6 +75,23 @@ public sealed class PublishedReleaseTests
     }
 
     [Fact]
+    public void DeltaRequiresExactTargetArchitectureBaseAndUnambiguousTrustedAsset()
+    {
+        const string stem = "FileKite-v1.3.0-win-x64";
+        var delta = stem + ".from-v1.2.0.zip";
+        var json = JsonSerializer.SerializeToElement(new { tag_name = "v1.3.0", assets = new[] {
+            Asset(stem + ".zip"), Asset(stem + ".manifest.json"), Asset(delta),
+            Asset(stem + ".from-v1.1.0.zip"), Asset(stem + ".from-v1.1.0.zip"),
+            Asset(stem + ".from-v1.2.zip"), Asset(stem + ".from-v1.0.0.zip", "https://example.org/file"),
+            Asset(stem.Replace("x64", "x86") + ".from-v1.0.0.zip") } });
+        var parsed = PublishedRelease.Parse(json, ReleasesPage, Architecture.X64)!;
+        Assert.Equal(stem + ".manifest.json", parsed.Manifest!.Name);
+        Assert.Equal(delta, Assert.Single(parsed.Deltas).Value.Name);
+        Assert.Contains(new Version(1, 2, 0), parsed.Deltas.Keys);
+        Assert.Equal(stem + ".zip", parsed.Package!.Name);
+    }
+
+    [Fact]
     public void AcceptsReleaseAssetWithoutLeadingVPrefix()
     {
         const string name = "FileKite-1.3.0-win-x64.zip";

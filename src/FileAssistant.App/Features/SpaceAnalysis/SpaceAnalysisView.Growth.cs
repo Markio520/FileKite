@@ -135,12 +135,43 @@ public sealed partial class SpaceAnalysisView
         if (!rendering) model.SetGrowthHotspotsOnly(HotspotsToggle.IsChecked == true);
     }
 
-    private async void SaveBaseline_Click(object sender, RoutedEventArgs e) => await model.SavePinnedBaselineAsync();
-
-    private void DeleteBaseline_Click(object sender, RoutedEventArgs e)
+    private async void SaveBaseline_Click(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrEmpty(model.SelectedBaselineId))
-            model.DeleteBaseline(model.SelectedBaselineId);
+        if (showingDialog || model.IsBusy || model.Snapshot is not { Cancelled: false } snapshot) return;
+        showingDialog = true;
+        try
+        {
+            if (await BentoDialog.ConfirmAsync(this, new BentoConfirmOptions
+            {
+                Title = T("保存为固定基线？", "Save a pinned baseline?"),
+                Subtitle = T("保存当前空间统计，供以后对比目录变化。", "Save current usage to compare folder changes later."),
+                Items = [snapshot.Root], PrimaryText = T("保存基线", "Save baseline")
+            }) && ReferenceEquals(snapshot, model.Snapshot)) await model.SavePinnedBaselineAsync();
+        }
+        finally { showingDialog = false; }
+    }
+
+    private async void DeleteBaseline_Click(object sender, RoutedEventArgs e)
+    {
+        if (showingDialog || model.IsBusy || model.Baselines.FirstOrDefault(b => b.Id == model.SelectedBaselineId) is not { } baseline) return;
+        showingDialog = true;
+        try
+        {
+            if (await BentoDialog.ConfirmAsync(this, new BentoConfirmOptions
+            {
+                Title = T("删除历史基线？", "Delete this baseline?"),
+                Subtitle = T("此操作不可撤销。磁盘上的原文件会保留。", "This cannot be undone. Your original files will be kept."),
+                Items = [baseline.Label, baseline.Root], Danger = true, PrimaryText = T("删除基线", "Delete baseline")
+            }) && baseline.Id == model.SelectedBaselineId && model.Baselines.Contains(baseline)) model.DeleteBaseline(baseline.Id);
+        }
+        finally { showingDialog = false; }
+    }
+
+    private void GrowthRows_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!active || rendering || model.View != SpaceView.Growth) return;
+        RenderInspector();
+        RenderFooter();
     }
 
     private void GrowthRows_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
@@ -151,40 +182,21 @@ public sealed partial class SpaceAnalysisView
 
     private void GrowthRows_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
-        var row = (args.OriginalSource as FrameworkElement)?.DataContext as SpaceGrowthRow ?? GrowthRows.SelectedItem as SpaceGrowthRow;
+        if (model.IsBusy || shownSnapshot is not { } snapshot) return;
+        var row = FindContainer<ListViewItem>(ContextTarget(GrowthRows, args), GrowthRows)?.Content as SpaceGrowthRow
+            ?? (args.TryGetPosition(GrowthRows, out _) ? null : GrowthRows.SelectedItem as SpaceGrowthRow);
         if (row is null) return;
+        GrowthRows.SelectedItem = row;
+        if (!row.IsRemoved && snapshot.Find(row.FullPath) is { } id)
+        {
+            ShowActions(GrowthRows, args, snapshot, id, [id]);
+            return;
+        }
         args.Handled = true;
         var menu = new MenuFlyout();
-        var openDir = new MenuFlyoutItem
-        {
-            Text = row.IsRemoved ? T("进入上级目录查看", "Open parent folder in Space Analysis") : T("进入该目录查看", "Open folder in Space Analysis"),
-            Icon = new FontIcon { Glyph = "\uE8B7" }
-        };
-        openDir.Click += (_, _) => model.BrowsePath(row.FullPath);
-        menu.Items.Add(openDir);
-
-        if (!row.IsRemoved)
-        {
-            var reveal = new MenuFlyoutItem { Text = T("在资源管理器中定位", "Reveal in File Explorer"), Icon = new FontIcon { Glyph = "\uE838" } };
-            reveal.Click += (_, _) => new Infrastructure.Windows.WindowsFileInteraction().Reveal(new Core.Features.Search.SearchFile(row.FullPath, true, null, null));
-            menu.Items.Add(reveal);
-
-            var isScanRoot = shownSnapshot is not null && string.Equals(
-                Path.TrimEndingDirectorySeparator(row.FullPath),
-                Path.TrimEndingDirectorySeparator(shownSnapshot.Root),
-                StringComparison.OrdinalIgnoreCase);
-            if (!isScanRoot)
-            {
-                menu.Items.Add(new MenuFlyoutSeparator());
-                var migrate = new MenuFlyoutItem { Text = T("无损搬家到其他盘…", "Migrate folder losslessly…"), Icon = new FontIcon { Glyph = "\uE8DE" } };
-                migrate.Click += (_, _) => _ = OpenMigrationWizardAsync(row.FullPath);
-                menu.Items.Add(migrate);
-                var shred = new MenuFlyoutItem { Text = T("送去文件粉碎", "Send to File Shredder"), Icon = new FontIcon { Glyph = "\uE74D" } };
-                shred.Click += (_, _) => App.Cleanup.AddPaths([row.FullPath], navigate: true);
-                menu.Items.Add(shred);
-            }
-        }
-
+        var parent = new MenuFlyoutItem { RequestedTheme = ActualTheme, Text = T("进入上级目录查看", "Show parent folder") };
+        parent.Click += (_, _) => model.BrowsePath(Path.GetDirectoryName(row.FullPath) ?? snapshot.Root);
+        menu.Items.Add(parent);
         if (args.TryGetPosition(sender, out var pt)) menu.ShowAt(sender, pt);
         else if (sender is FrameworkElement fe) menu.ShowAt(fe);
     }

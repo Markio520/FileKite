@@ -23,7 +23,7 @@ public static partial class IndexedFileSearch
         // possible start for this page, then account for the few roots around that cut.
         int roots = readers.Count(r => r.RootItem != null);
         long childrenBefore = Math.Max(0, request.Offset - roots);
-        var cuts = readers.Count == 2 ? CutTwoReaders() : CutReaders();
+        long[] cuts = readers.Count == 1 ? [childrenBefore] : readers.Count == 2 ? CutTwoReaders() : CutReaders();
         SearchFile? boundary = null;
         for (int i = 0; i < cuts.Length; i++)
         {

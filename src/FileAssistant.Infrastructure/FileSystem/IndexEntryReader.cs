@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel;
+using System.Buffers;
 using FileAssistant.Core.Features.SpaceAnalysis;
 
 namespace FileAssistant.Infrastructure.FileSystem;
@@ -28,13 +29,21 @@ public static class IndexEntryReader
         { return null; }
     }
 
-    public static IEnumerable<ListedSpaceFile> Names(string directory)
+    public static IEnumerable<ListedSpaceFile> Names(string directory) => Names(directory, null);
+
+    public static IEnumerable<ListedSpaceFile> Names(string directory, Func<ReadOnlySpan<char>, ulong, ulong, bool>? include)
     {
         SpaceScanner.CheckAncestors(directory);
         using var handle = SpaceFileMetadata.Open(directory, listDirectory: true);
         var stamp = SpaceFileMetadata.ReadDirectoryStamp(handle);
         if (!stamp.IsDirectory || stamp.IsReparsePoint || SpaceFileMetadata.IsOffline(stamp.Attributes)) yield break;
-        foreach (var child in new SpaceDirectoryReader().Read(handle, directory))
-            yield return new(child.Name, child.IdLow, child.IdHigh, child.Attributes, child.Length, child.Modified, child.Allocation, child.Changed, stamp.Identity.Volume);
+        // Each active enumerator owns one buffer, even during nested lookups.
+        var scratch = ArrayPool<byte>.Shared.Rent(SpaceDirectoryReader.BufferSize);
+        try
+        {
+            foreach (var child in new SpaceDirectoryReader(scratch).Read(handle, directory, include))
+                yield return new(child.Name, child.IdLow, child.IdHigh, child.Attributes, child.Length, child.Modified, child.Allocation, child.Changed, stamp.Identity.Volume);
+        }
+        finally { ArrayPool<byte>.Shared.Return(scratch); }
     }
 }

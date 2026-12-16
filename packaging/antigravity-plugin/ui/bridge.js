@@ -1,5 +1,6 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from "@modelcontextprotocol/ext-apps";
 import { tr } from "./elements.js";
+import { backendText } from "./strings.js";
 
 const native = location.origin === "https://filekite-workbench.invalid" && window.chrome?.webview;
 const app = native ? null : new App({ name: "FileKite", version: "1.3.0" }, {}, { autoResize: false });
@@ -8,6 +9,7 @@ const LIGHT_PALETTES = new Set(["sand", "frost", "linen", "studio"]);
 const DARK_PALETTES = new Set(["charcoal", "ocean", "forest", "espresso"]);
 
 let nextId = 0;
+let viewId = "";
 let caps = {};
 let system = matchMedia("(prefers-color-scheme: dark)");
 let hostTheme = null;
@@ -70,6 +72,16 @@ export function toggleTheme() {
     return nextTheme;
 }
 
+let lastLocation = "";
+export function reportLocation(location) {
+    if (!native || !viewId) return;
+    const message = { kind: "location", viewId, location };
+    const key = JSON.stringify(message);
+    if (key === lastLocation) return;
+    lastLocation = key;
+    native.postMessage(message);
+}
+
 export function windowAction(action) {
     if (!native) return;
     native.postMessage({ kind: "window", action });
@@ -92,7 +104,7 @@ function rpc(kind, params, seconds = 180) {
         }, seconds * 1000);
         waiting.set(id, { resolve, reject, timer });
         try {
-            native.postMessage({ kind, id, ...params });
+            native.postMessage({ kind, id, viewId, ...params });
         } catch (e) {
             clearTimeout(timer);
             waiting.delete(id);
@@ -114,6 +126,10 @@ export async function connect({ open, context, idle, pending, error, onShell }) 
         caps = { serverTools: {}, message: { text: {} } };
         native.addEventListener("message", (event) => {
             const m = event.data;
+            if (m?.kind === "waitEnded" && m.viewId === viewId) {
+                document.getElementById("waiting-banner").hidden = true;
+                return;
+            }
             if (m?.kind === "shell") {
                 const incomingPalette = typeof m.palette === "string" ? m.palette : shellState.palette;
                 const incomingTheme = m.theme === "dark" || m.theme === "light"
@@ -130,20 +146,21 @@ export async function connect({ open, context, idle, pending, error, onShell }) 
                 return;
             }
             if (m?.kind === "open") {
+                viewId = m.initial.viewId;
                 if (m.initial?.clientName) shellState.clientName = m.initial.clientName;
                 if (m.initial?.profile || m.initial?.profileDirectory || m.initial?.dataDirectory) {
                     shellState.profile = m.initial.profile || m.initial.profileDirectory || m.initial.dataDirectory;
                 }
                 if (typeof m.initial?.profileMismatch === "boolean") shellState.profileMismatch = m.initial.profileMismatch;
-                context(m.initial?.locale || navigator.language);
-                open(m.initial);
+                context(m.initial?.locale || navigator.language, true);
+                open(m.initial, m.resume);
                 return;
             }
             if (m?.kind !== "reply" || !waiting.has(m.id)) return;
             const r = waiting.get(m.id);
             clearTimeout(r.timer);
             waiting.delete(m.id);
-            if (m.error) r.reject(new Error(m.error));
+            if (m.error) r.reject(new Error(backendText(m.error)));
             else r.resolve(m.result);
         });
         native.postMessage({ kind: "ready" });
@@ -195,7 +212,7 @@ function data(r) {
                       .map((c) => c.text)
                       .join("\n")
                 : "") || "FileKite tool failed.";
-        const err = new Error(text);
+        const err = new Error(backendText(text));
         if (r._meta && typeof r._meta === "object") {
             err.meta = r._meta;
             err.code = r._meta.errorCode || null;
@@ -216,6 +233,8 @@ function data(r) {
 }
 
 export const windowMode = Boolean(native);
+export const currentView = () => viewId;
+export const hasPendingRequests = () => waiting.size !== 0;
 export const canReveal = () => Boolean(native);
 export const available = () => Boolean(caps.serverTools);
 export const canSend = () => Boolean(caps.message?.text);

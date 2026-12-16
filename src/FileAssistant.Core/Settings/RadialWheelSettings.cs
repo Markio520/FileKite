@@ -27,6 +27,8 @@ public sealed record RadialWheelSettings
     public string EffectiveKeyboardTrigger => Trigger == WheelTrigger.Custom && IsValidCustomTrigger(CustomTrigger)
         ? CustomTrigger : DefaultKeyboardTrigger;
 
+    public bool UsesChord(ShortcutChord chord) => TryGetKeyboardChord(out var trigger) && trigger == chord;
+
     public bool TryGetKeyboardChord(out ShortcutChord chord)
     {
         if (!IsKeyboardTrigger) { chord = default; return false; }

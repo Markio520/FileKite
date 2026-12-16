@@ -18,7 +18,8 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <Grid Width="44" Height="44" VerticalAlignment="Center">
-                    <Canvas Width="44" Height="44">
+                    <ProgressRing x:Name="BusyRing" Width="36" Height="36" IsActive="False" Visibility="Collapsed" />
+                    <Canvas x:Name="KnownRing" Width="44" Height="44">
                         <Ellipse Canvas.Left="4" Canvas.Top="4" Width="36" Height="36" Stroke="{ThemeResource WorkspaceBorderBrush}" StrokeThickness="3" />
                         <Ellipse x:Name="RingArc" Canvas.Left="4" Canvas.Top="4" Width="36" Height="36"
                                  Stroke="{ThemeResource WorkspaceAccentBrush}" StrokeThickness="3"
@@ -32,13 +33,14 @@
                 </Grid>
                 <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                     <TextBlock x:Name="TitleLabel" Text="正在处理…" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource WorkspaceTextBrush}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="StatusLabel" FontSize="12" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="StatusLabel" FontSize="12" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextWrapping="Wrap" MaxLines="6" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                 </StackPanel>
             </Grid>
             <Grid x:Name="BarTrack" Height="5" CornerRadius="2.5" Background="{ThemeResource WorkspaceBorderBrush}" SizeChanged="BarTrack_SizeChanged">
+                <ProgressBar x:Name="BusyBar" Visibility="Collapsed" VerticalAlignment="Center" />
                 <Border x:Name="BarFill" Height="5" CornerRadius="2.5" HorizontalAlignment="Left" Width="0" Background="{ThemeResource WorkspaceAccentBrush}">
                     <Grid>
-                        <Grid.Clip><RectangleGeometry Rect="0,0,400,5" /></Grid.Clip>
+                        <Grid.Clip><RectangleGeometry x:Name="SheenClip" /></Grid.Clip>
                         <Border Width="80" Height="5" HorizontalAlignment="Left" Opacity="0.45">
                             <Border.RenderTransform><TranslateTransform x:Name="SheenTransform" X="-90" /></Border.RenderTransform>
                             <Border.Background>

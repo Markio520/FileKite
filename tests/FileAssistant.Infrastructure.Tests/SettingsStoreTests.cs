@@ -25,7 +25,8 @@ public sealed class SettingsStoreTests : IDisposable
     {
         var path = Path.Combine(directory, "search.json");
         Directory.CreateDirectory(path); // Simulate an unusable destination without touching user settings.
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => new JsonSettingsStore(path).WriteAsync("{}"));
+        var denied = await Assert.ThrowsAsync<SettingsFileWriteDeniedException>(() => new JsonSettingsStore(path).WriteAsync("{}"));
+        Assert.Equal(path, denied.FilePath);
         Assert.Empty(Directory.GetFiles(directory));
         Assert.True(Directory.Exists(path));
     }

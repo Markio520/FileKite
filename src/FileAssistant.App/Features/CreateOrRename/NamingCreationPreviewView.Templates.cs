@@ -98,8 +98,15 @@ public sealed partial class NamingCreationPreviewView
                 VerticalAlignment = VerticalAlignment.Center
             };
             ToolTipService.SetToolTip(deleteBtn, T("删除此模板", "Delete template"));
-            deleteBtn.Click += (_, _) =>
+            deleteBtn.Click += async (_, _) =>
             {
+                TemplateFlyout.Hide();
+                if (!await BentoDialog.ConfirmAsync(this, new()
+                {
+                    Title = T("删除此模板？", "Delete this template?"),
+                    Subtitle = captured.Name,
+                    PrimaryText = T("删除", "Delete"), Danger = true
+                })) return;
                 if (ViewModel.DeleteOutlineTemplate(captured.Id)) TemplateFlyoutMessage.Visibility = Visibility.Collapsed;
                 else { TemplateFlyoutMessage.Text = ViewModel.Feedback; TemplateFlyoutMessage.Visibility = Visibility.Visible; }
                 RebuildTemplateFlyoutList();
@@ -136,15 +143,31 @@ public sealed partial class NamingCreationPreviewView
         RebuildTemplateFlyoutList();
     }
 
-    private void ResetTemplates_Click(object sender, RoutedEventArgs e)
+    private async void ResetTemplates_Click(object sender, RoutedEventArgs e)
     {
+        TemplateFlyout.Hide();
+        if (!await BentoDialog.ConfirmAsync(this, new()
+        {
+            Title = T("恢复默认模板？", "Restore default templates?"),
+            Subtitle = T("将替换当前模板列表，所有自定义模板都会移除。", "This replaces the template list and removes all custom templates."),
+            PrimaryText = T("恢复默认", "Restore defaults"), Danger = true
+        })) return;
         if (ViewModel.ResetDefaultOutlineTemplates()) TemplateFlyoutMessage.Visibility = Visibility.Collapsed;
         else { TemplateFlyoutMessage.Text = ViewModel.Feedback; TemplateFlyoutMessage.Visibility = Visibility.Visible; }
         RebuildTemplateFlyoutList();
     }
 
-    private void ClearOutline_Click(object sender, RoutedEventArgs e)
+    private async void ClearOutline_Click(object sender, RoutedEventArgs e)
     {
+        if (!await BentoDialog.ConfirmAsync(this, new()
+        {
+            Title = T("清空草稿？", "Clear drafts?"),
+            Subtitle = ViewModel.HasMultipleCreationTargets
+                ? T("仅清空本轮多选大纲新增的草稿，保留各目录原有草稿。", "Only drafts added in this selection will be cleared. Existing drafts will stay in each folder.")
+                : T("移除当前大纲中的草稿及其子项，磁盘上的文件不受影响。", "Remove drafts and their children from this outline. Files on disk are unaffected."),
+            PrimaryText = T("清空草稿", "Clear drafts"), Danger = true
+        })) return;
+        syncTimer.Stop();
         ViewModel.ClearCurrentOutlineDrafts();
     }
 

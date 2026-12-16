@@ -32,7 +32,7 @@ public partial class NamingViewModel
             var extension = Path.GetExtension(node.Name);
             if (Path.GetExtension(name).Length == 0) name += extension;
             if (!string.Equals(Path.GetExtension(name), extension, StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("更改文件类型请在右侧重新添加；此处保留原扩展名。");
+                throw new ArgumentException("此处保留原扩展名。更改文件类型请在中央大纲重新添加。");
         }
         NamingRulesEngine.ValidateName(name);
         if (siblings.Any(x => !ReferenceEquals(x, node) && x.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))

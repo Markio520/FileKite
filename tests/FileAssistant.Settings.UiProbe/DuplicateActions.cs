@@ -61,7 +61,7 @@ internal sealed partial class Probe
         CheckCorners();
         var enlarged = window.Size;
         Require(window.Position.Equals(moved), "Bottom-right resize moved the opposite corner.");
-        type.GetMethod("FitWindow", InstancePrivate)!.Invoke(launcher, null);
+        type.GetMethod("FitWindow", InstancePrivate)!.Invoke(launcher, [false]);
         Require(window.Size.Equals(enlarged) && window.Position.Equals(moved), "Refitting results reset a manual resize.");
         await Settle(surface);
         await SavePng(surface, "launcher-resized", nativeClientWindow: hwnd);
@@ -73,7 +73,7 @@ internal sealed partial class Probe
         // Return to automatic height for the existing launcher acceptance scenarios.
         type.GetField("manuallySized", InstancePrivate)!.SetValue(launcher, false);
         type.GetField("positioned", InstancePrivate)!.SetValue(launcher, false);
-        type.GetMethod("FitWindow", InstancePrivate)!.Invoke(launcher, null);
+        type.GetMethod("FitWindow", InstancePrivate)!.Invoke(launcher, [false]);
     }
 
     private static async Task CheckDuplicateSelection(DuplicateView page, string root)

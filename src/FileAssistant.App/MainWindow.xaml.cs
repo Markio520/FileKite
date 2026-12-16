@@ -61,6 +61,7 @@ public sealed partial class MainWindow : Window
             RootFrame.Navigate(typeof(WorkspacePage));
             page = (WorkspacePage)RootFrame.Content;
         }
+        SetBackdropActive(true);
         Activated -= LoadWorkspaceOnActivation;
         return page;
     }
@@ -281,9 +282,17 @@ public sealed partial class MainWindow : Window
             applyingAppearance = false;
         }
         Resources.WorkspaceMaterials.Apply();
-        SystemBackdrop = App.Preferences.Current.Mica ? new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt } : null;
+        if (WorkspacePage != null && AppWindow.IsVisible) SetBackdropActive(true);
         UpdateCaptionColors();
-        if (!rippleActive) Controls.WorkspaceMotion.PlayThemeCrossfade(WindowRoot);
+        if (!rippleActive && WindowRoot.IsLoaded) Controls.WorkspaceMotion.PlayThemeCrossfade(WindowRoot);
+    }
+
+    internal void SetBackdropActive(bool active)
+    {
+        if (released) return;
+        if (!active && rippleActive) CleanupThemeRipple();
+        if (!active || !App.Preferences.Current.Mica) SystemBackdrop = null;
+        else SystemBackdrop ??= new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt };
     }
 
     internal void ApplyPreferences(Core.Settings.AppSettings previous, Core.Settings.AppSettings next)

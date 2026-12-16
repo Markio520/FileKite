@@ -14,13 +14,19 @@ public sealed partial class BatchProgressCard : UserControl
         nameof(Progress), typeof(double), typeof(BatchProgressCard),
         new PropertyMetadata(0d, (d, _) => ((BatchProgressCard)d).UpdateVisual()));
 
+    public static readonly DependencyProperty IsIndeterminateProperty = DependencyProperty.Register(
+        nameof(IsIndeterminate), typeof(bool), typeof(BatchProgressCard),
+        new PropertyMetadata(false, (d, _) => ((BatchProgressCard)d).UpdateVisual()));
+
+    public bool IsIndeterminate { get => (bool)GetValue(IsIndeterminateProperty); set => SetValue(IsIndeterminateProperty, value); }
+
     public static readonly DependencyProperty TitleProperty = DependencyProperty.Register(
         nameof(Title), typeof(string), typeof(BatchProgressCard),
-        new PropertyMetadata("正在处理…", (d, e) => ((BatchProgressCard)d).TitleLabel.Text = e.NewValue as string ?? ""));
+        new PropertyMetadata("正在处理…", (d, e) => WorkspaceLocalization.SetText(((BatchProgressCard)d).TitleLabel, e.NewValue as string ?? "")));
 
     public static readonly DependencyProperty StatusProperty = DependencyProperty.Register(
         nameof(Status), typeof(string), typeof(BatchProgressCard),
-        new PropertyMetadata("", (d, e) => ((BatchProgressCard)d).StatusLabel.Text = e.NewValue as string ?? ""));
+        new PropertyMetadata("", (d, e) => WorkspaceLocalization.SetText(((BatchProgressCard)d).StatusLabel, e.NewValue as string ?? "")));
 
     public double Progress { get => (double)GetValue(ProgressProperty); set => SetValue(ProgressProperty, value); }
     public string Title { get => (string)GetValue(TitleProperty); set => SetValue(TitleProperty, value); }
@@ -39,15 +45,19 @@ public sealed partial class BatchProgressCard : UserControl
     private void UpdateVisual()
     {
         var pct = Math.Clamp(Progress, 0d, 100d);
+        BusyRing.IsActive = BusyBar.IsIndeterminate = IsIndeterminate;
+        BusyRing.Visibility = BusyBar.Visibility = IsIndeterminate ? Visibility.Visible : Visibility.Collapsed;
+        KnownRing.Visibility = PercentLabel.Visibility = BarFill.Visibility = IsIndeterminate ? Visibility.Collapsed : Visibility.Visible;
+        SyncSheen(true);
         PercentLabel.Text = $"{Math.Round(pct):0}%";
         RingArc.StrokeDashOffset = RingCircumferenceUnits * (1d - pct / 100d);
-        if (BarTrack.ActualWidth > 0)
-            BarFill.Width = Math.Max(pct > 0 ? 6 : 0, BarTrack.ActualWidth * pct / 100d);
+        BarFill.Width = Math.Min(BarTrack.ActualWidth, Math.Max(pct > 0 ? 6 : 0, BarTrack.ActualWidth * pct / 100d));
+        SheenClip.Rect = new Windows.Foundation.Rect(0, 0, BarFill.Width, 5);
     }
 
     private void SyncSheen(bool active)
     {
-        bool shouldRun = active && IsLoaded && Visibility == Visibility.Visible && WorkspaceMotion.Enabled;
+        bool shouldRun = active && !IsIndeterminate && IsLoaded && Visibility == Visibility.Visible && WorkspaceMotion.Enabled;
         if (sheenRunning == shouldRun) return;
         sheenRunning = shouldRun;
         if (Resources["SheenStoryboard"] is Storyboard board)

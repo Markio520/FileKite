@@ -13,6 +13,7 @@ public sealed class RadialWheelController : IDisposable
     private const int HotkeyId = 0x464B;
     private const nuint SubclassId = 0x464B;
     private const nuint AnimTimerId = 0x464C;
+    private const nuint ShelfTimerId = 0x464D;
     private const double FlipDurationMs = 230;
     private const double HoverDurationMs = 110;
     private enum Work { Open, Move, Release, Next, Previous, Click, Cancel }
@@ -27,6 +28,8 @@ public sealed class RadialWheelController : IDisposable
     private readonly WinEvent foregroundProc;
     private RadialWheelSettings settings = new();
     private RadialWheelSurface? surface;
+    private FloatingShelfHook? floatingShelfHook;
+    private bool pairedShelfRight;
     private InterfaceLanguage language;
     private uint? accentArgb;
     private string? brandIconPath;
@@ -34,12 +37,15 @@ public sealed class RadialWheelController : IDisposable
     private Point pointer, cursor, origin;
     private bool enabled, dark, animations = true, altRegistered, captured, moveQueued, pairedClick, tabDown, disposed;
     private ShortcutChord registeredChord;
-    private bool animTimerRunning, flipActive, hoverAnimActive;
+    private bool animTimerRunning, shelfTimerRunning, flipActive, hoverAnimActive;
     private int page, epoch, pendingPresses, hover = -1, prevHover = -1, hoverHubPage = -1, flipFromPage, flipDir = 1;
     private long flipStartTicks, hoverStartTicks;
     public bool IsOpen => surface != null;
     public int LastRegistrationError { get; private set; }
     public event Action<Exception>? Failed;
+    public event Action? SystemAppearanceChanged;
+    public event Action? PrimaryPressed;
+    public bool ObservesPrimaryPress => mouseHook != 0 && (floatingShelfHook != null || enabled && !settings.IsKeyboardTrigger);
 
     public RadialWheelController(nint owner, Action<WheelAction> execute, Func<WheelAction, string> label, string iconDirectory)
     {
@@ -74,7 +80,7 @@ public sealed class RadialWheelController : IDisposable
             enabled = false;
             Close();
             LastRegistrationError = 0;
-            DropMouseHook();
+            if (floatingShelfHook == null) DropMouseHook();
             if (altRegistered) { UnregisterHotKey(owner, HotkeyId); altRegistered = false; registeredChord = default; }
         }
         this.settings = settings;
@@ -103,6 +109,20 @@ public sealed class RadialWheelController : IDisposable
         }
     }
 
+    public bool SetFloatingShelfHook(FloatingShelfHook? hook)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!ReferenceEquals(floatingShelfHook, hook))
+        {
+            floatingShelfHook?.Detach();
+            StopShelfTimer();
+            floatingShelfHook = hook;
+        }
+        if (hook != null) return EnsureMouseHook();
+        MaintainMouseHook();
+        return true;
+    }
+
     private bool EnsureMouseHook()
     {
         if (mouseHook == 0) mouseHook = SetWindowsHookExW(14, mouseProc, GetModuleHandleW(null), 0);
@@ -117,7 +137,21 @@ public sealed class RadialWheelController : IDisposable
     private nint MouseEvent(int code, nint message, nint data)
     {
         int msg = (int)message;
-        if (code < 0 || !enabled) return CallNextHookEx(0, code, message, data);
+        if (code < 0) return CallNextHookEx(0, code, message, data);
+        if (msg == 0x204 && surface == null && pendingPresses == 0 && floatingShelfHook?.TryPressRight() == true)
+        {
+            pairedShelfRight = true;
+            return 1;
+        }
+        if (msg == 0x205 && pairedShelfRight)
+        {
+            pairedShelfRight = false;
+            MaintainMouseHook();
+            return 1;
+        }
+        if (msg == 0x201) PrimaryPressed?.Invoke();
+        ObserveShelfMouse(msg, data);
+        if (!enabled) return CallNextHookEx(0, code, message, data);
         bool button = settings.Trigger == WheelTrigger.Middle && msg is 0x207 or 0x208 ||
             settings.Trigger == WheelTrigger.X1 && msg is 0x20B or 0x20C && (Marshal.ReadInt32(data, 8) >> 16) == 1 ||
             settings.Trigger == WheelTrigger.X2 && msg is 0x20B or 0x20C && (Marshal.ReadInt32(data, 8) >> 16) == 2;
@@ -149,12 +183,56 @@ public sealed class RadialWheelController : IDisposable
         return CallNextHookEx(0, code, message, data);
     }
 
+    private void ObserveShelfMouse(int msg, nint data)
+    {
+        if (floatingShelfHook is not { } shelf) return;
+        switch (msg)
+        {
+            case 0x201 when surface == null && pendingPresses == 0:
+                shelf.Press(Marshal.PtrToStructure<Point>(data));
+                break;
+            case 0x200 when shelf.WantsMovement:
+                shelf.Sample(Marshal.PtrToStructure<Point>(data), FloatingShelfHook.Now);
+                break;
+            case 0x200 when surface == null && pendingPresses == 0 && shelf.HoverTarget != null:
+                shelf.ObserveHover(Marshal.PtrToStructure<Point>(data), FloatingShelfHook.Now);
+                break;
+            case 0x202 when shelf.WantsMovement:
+                shelf.Release();
+                break;
+            default:
+                return;
+        }
+        if (shelf.NeedsPolling && !shelfTimerRunning)
+            shelfTimerRunning = SetTimer(owner, ShelfTimerId, 16, 0) != 0;
+    }
+
+    private void StopShelfTimer()
+    {
+        if (!shelfTimerRunning) return;
+        KillTimer(owner, ShelfTimerId);
+        shelfTimerRunning = false;
+        MaintainShelfModifierHook(false);
+    }
+
+    private void MaintainShelfModifierHook(bool watch)
+    {
+        // A pending or visible wheel owns the same hook until it closes.
+        if (surface != null || pendingPresses != 0 || captured) return;
+        if (watch && keyHook == 0) keyHook = SetWindowsHookExW(13, keyProc, GetModuleHandleW(null), 0);
+        if (!watch && keyHook != 0) { UnhookWindowsHookEx(keyHook); keyHook = 0; }
+    }
+
     private nint KeyEvent(int code, nint message, nint data)
     {
-        // Installed only during a wheel gesture. All unrelated keys pass through immediately.
         if (code < 0) return CallNextHookEx(0, code, message, data);
         int vk = Marshal.ReadInt32(data), msg = (int)message;
         bool down = msg is 0x100 or 0x104;
+        if (surface == null && pendingPresses == 0 && !captured)
+        {
+            floatingShelfHook?.ObserveModifier(vk, down);
+            return CallNextHookEx(0, code, message, data);
+        }
         if (vk == 9)
         {
             if (down && !tabDown) Queue((GetAsyncKeyState(0x10) & 0x8000) != 0 ? Work.Previous : Work.Next);
@@ -227,6 +305,27 @@ public sealed class RadialWheelController : IDisposable
                 else StopAnimTimer();
                 return 0;
             }
+            if (msg == 0x0113 && (nuint)wp == ShelfTimerId)
+            {
+                if (floatingShelfHook is { } shelf)
+                {
+                    try
+                    {
+                        shelf.Poll();
+                        MaintainShelfModifierHook(shelf.WatchesModifier);
+                    }
+                    catch (Exception ex)
+                    {
+                        shelf.Release();
+                        StopShelfTimer();
+                        Failed?.Invoke(ex);
+                        return 0;
+                    }
+                }
+                if (floatingShelfHook?.NeedsPolling != true) StopShelfTimer();
+                return 0;
+            }
+            if (msg is 0x0015 or 0x001A or 0x031A) SystemAppearanceChanged?.Invoke();
             if (msg == 0x82) Dispose(); // WM_NCDESTROY
         }
         catch (Exception ex) { Close(); Failed?.Invoke(ex); }
@@ -444,7 +543,8 @@ public sealed class RadialWheelController : IDisposable
 
     private void MaintainMouseHook()
     {
-        if ((!enabled || settings.IsKeyboardTrigger) && surface == null && pendingPresses == 0 && !pairedClick) DropMouseHook();
+        if (floatingShelfHook == null && (!enabled || settings.IsKeyboardTrigger) &&
+            surface == null && pendingPresses == 0 && !pairedClick && !pairedShelfRight) DropMouseHook();
     }
 
     private void Close(bool cancelPending = true)
@@ -476,6 +576,9 @@ public sealed class RadialWheelController : IDisposable
         if (disposed) return;
         disposed = true;
         enabled = false;
+        StopShelfTimer();
+        floatingShelfHook?.Detach();
+        floatingShelfHook = null;
         Close();
         if (altRegistered) UnregisterHotKey(owner, HotkeyId);
         DropMouseHook();

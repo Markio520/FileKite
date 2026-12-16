@@ -172,18 +172,30 @@ public partial class NamingViewModel
         var parent = DirectoryEntries().FirstOrDefault(x => ReferenceEquals(x.Node.Children, siblings)).Node;
         siblings.Remove(selected); SelectedDirectory = siblings.FirstOrDefault() ?? parent; Invalidate();
     }
+    private readonly Dictionary<string, NamingPreviewRow> rowsBySource = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<NamingPreviewRow>? indexedRows;
+
     private void UpdateNamePreviews()
     {
-        var rows = Rows.Where(x => x.SourcePath is not null).GroupBy(x => x.SourcePath!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(x => x.Key, x => x.First(), StringComparer.OrdinalIgnoreCase);
-        if (Report is { } report && Plan is null)
-            foreach (var result in report.Items.Where(x => x.ActualPath is not null && x.Item.Source is not null))
-                if (rows.TryGetValue(result.Item.Source!.Path, out var row)) rows[result.ActualPath!] = row;
+        if (!ReferenceEquals(Rows, indexedRows))
+        {
+            indexedRows = Rows;
+            rowsBySource.Clear();
+            foreach (var row in Rows)
+                if (row.SourcePath is not null) rowsBySource.TryAdd(row.SourcePath, row);
+            if (Report is { } report && Plan is null)
+            {
+                // Use the original mapping for swaps, even if a prior rename already wrote that key.
+                var mapped = report.Items.Zip(Rows).Where(pair => pair.First.ActualPath is not null);
+                foreach (var pair in mapped) rowsBySource[pair.First.ActualPath!] = pair.Second;
+            }
+        }
         foreach (var file in Input.VisibleFiles)
         {
             UpdateCustomEditor(file);
-            rows.TryGetValue(file.FullPath, out var row);
+            rowsBySource.TryGetValue(file.FullPath, out var row);
             var isError = IsRename && (row?.NeedsAttention == true || file.ReferenceError is not null);
+            if (row is not null && file.NamePreview.Details == row.Details && file.NamePreview.Status == row.Status && file.NamePreview.IsError == isError && file.NamePreview.Text.AsSpan().StartsWith("→ ") && file.NamePreview.Text.AsSpan(2).SequenceEqual(row.NewName)) continue;
             var previewText = isError
                 ? (file.ReferenceError is not null ? "无法改名（原文件已失效）" : "无法改名（需调整）")
                 : IsRename && row is not null ? "→ " + row.NewName : Manual && file.Source is not null ? "→ " + file.Name : "";
@@ -203,7 +215,7 @@ public partial class NamingViewModel
     private void NotifyInteraction()
     {
         if (!MoreSections.Any(x => x.Value == MoreSection)) { MoreSection = MoreSections[0].Value; return; }
-        foreach (var name in new[] { nameof(NumberOnly), nameof(IsTreeCreation), nameof(ShowMainSettings), nameof(ShowResultPanel), nameof(ShowMoreSettings),
+        foreach (var name in new[] { nameof(NumberOnly), nameof(IsTreeCreation), nameof(HasLastResult), nameof(HasResultFeedback), nameof(HasHiddenSelectionWarning), nameof(ShowMainSettings), nameof(ShowResultPanel), nameof(ShowMoreSettings),
             nameof(ShowHistory), nameof(ShowPanelBack), nameof(PanelTitle), nameof(SettingsSummary), nameof(HasSettingsSummary), nameof(HasSelectedDirectory), nameof(ShowTreeEditor),
             nameof(ShowSharedSubdirectories), nameof(CreationLocation), nameof(TreeSummary), nameof(SelectedDirectoryPath), nameof(CreationMethods),
             nameof(MoreSections), nameof(HasFolderRenameTargets), nameof(CanUseAdvancedCreation), nameof(HasMoreSectionChoice), nameof(HasAdditionalMoreSections),

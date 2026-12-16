@@ -10,65 +10,91 @@ namespace FileAssistant.App;
 
 public partial class App
 {
-    private readonly object updateStageSync = new();
-    private (Version Version, Task<DownloadedRelease?> Task)? activeUpdateStage;
-    private (Version Version, DownloadedRelease Package)? stagedUpdate;
-    private (PublishedRelease Release, DownloadedRelease Package, Func<Uri, Task> Visit)? pendingSilentUpdate;
-    private bool pendingSilentHooked;
+    private (PublishedRelease Release, DownloadedRelease Package)? stagedUpdate;
+    private Task<DownloadedRelease>? activeUpdateStage;
+    private PublishedRelease? transferRelease;
+    private CancellationTokenSource? transferCancellation;
+    private event Action<ReleaseTransferProgress>? TransferProgress;
+    private ReleaseTransferProgress? lastProgress;
+    private (PublishedRelease Release, string Installed, Func<Uri, Task> Visit,
+        Func<PublishedRelease, CancellationToken, Task<DownloadedRelease>>? Stage)? pendingUpdate;
+    private bool checkingUpdates;
+    private DateTimeOffset? lastUpdateCheck;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? updateTimer;
+    private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(12);
 
-    internal DownloadedRelease? TryGetStagedUpdate(PublishedRelease release)
+    internal DownloadedRelease? TryGetStagedUpdate(PublishedRelease release) =>
+        stagedUpdate is { } ready && SameDownload(ready.Release, release) && File.Exists(ready.Package.Path) ? ready.Package : null;
+
+    private static bool SameDownload(PublishedRelease? first, PublishedRelease second)
     {
-        lock (updateStageSync)
-        {
-            if (stagedUpdate is { } ready && ready.Version == release.Version && File.Exists(ready.Package.Path))
-                return ready.Package;
-            return null;
-        }
+        if (first == null || first.Version != second.Version || first.Package != second.Package ||
+            first.Manifest != second.Manifest || first.Checksum != second.Checksum) return false;
+        var installed = Version.Parse(SettingsOperations.AppVersion);
+        return first.Deltas.GetValueOrDefault(installed) == second.Deltas.GetValueOrDefault(installed);
     }
 
-    internal Task<DownloadedRelease?> StageReleaseInBackgroundAsync(PublishedRelease release,
-        Func<PublishedRelease, CancellationToken, Task<DownloadedRelease>>? stage = null)
+    // Dialogs and activation callbacks enter on the window dispatcher. Closing an automatic
+    // announcement detaches its observer while the transfer continues under the app lifetime.
+    internal async Task<DownloadedRelease> StageUpdateAsync(PublishedRelease release, IProgress<ReleaseTransferProgress> progress,
+        CancellationToken observer, bool fullOnly, Func<PublishedRelease, CancellationToken, Task<DownloadedRelease>>? stage = null)
     {
-        if (TryGetStagedUpdate(release) is { } existing)
-            return Task.FromResult<DownloadedRelease?>(existing);
-        lock (updateStageSync)
+        if (fullOnly) stagedUpdate = null;
+        if (TryGetStagedUpdate(release) is { } ready) return ready;
+        while (activeUpdateStage is { IsCompleted: false } other && !SameDownload(transferRelease, release))
         {
-            if (activeUpdateStage is { } running && running.Version == release.Version && !running.Task.IsCompleted)
-                return running.Task;
-            var task = RunBackgroundStageAsync(release, stage);
-            activeUpdateStage = (release.Version, task);
-            return task;
+            try { await other.WaitAsync(observer); } catch (Exception) when (!observer.IsCancellationRequested) { }
         }
-    }
-
-    private async Task<DownloadedRelease?> RunBackgroundStageAsync(PublishedRelease release,
-        Func<PublishedRelease, CancellationToken, Task<DownloadedRelease>>? stage)
-    {
-        try
+        if (activeUpdateStage is not { IsCompleted: false })
         {
-            var downloaded = stage is not null
-                ? await stage(release, lifetime.Token).ConfigureAwait(false)
-                : await ReleaseDownload.StageAsync(release, ProfileDirectory, null, lifetime.Token).ConfigureAwait(false);
-            lock (updateStageSync) stagedUpdate = (release.Version, downloaded);
-            return downloaded;
-        }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
-        {
-            return null;
-        }
-        catch (Exception error)
-        {
-            LogWarning("SilentUpdate", error);
-            return null;
-        }
-        finally
-        {
-            lock (updateStageSync)
+            transferRelease = release;
+            transferCancellation?.Dispose();
+            transferCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            lastProgress = null;
+            var token = transferCancellation.Token;
+            var report = new Progress<ReleaseTransferProgress>(p =>
             {
-                if (activeUpdateStage is { } current && current.Version == release.Version)
-                    activeUpdateStage = null;
+                if (transferCancellation?.Token != token) return;
+                lastProgress = p;
+                TransferProgress?.Invoke(p);
+            });
+            activeUpdateStage = TransferAsync();
+            async Task<DownloadedRelease> TransferAsync()
+            {
+                var result = stage != null ? await stage(release, token) :
+                    await ReleaseDownload.StageAsync(release, ProfileDirectory, report, token,
+                        fullOnly ? null : Version.Parse(SettingsOperations.AppVersion));
+                stagedUpdate = (release, result);
+                return result;
             }
         }
+        if (lastProgress != null) progress.Report(lastProgress);
+        TransferProgress += progress.Report;
+        try { return await activeUpdateStage.WaitAsync(observer); }
+        finally { TransferProgress -= progress.Report; }
+    }
+
+    internal void CancelTransfer(PublishedRelease release)
+    {
+        if (SameDownload(transferRelease, release)) transferCancellation?.Cancel();
+    }
+
+    internal string UpdateBlocker()
+    {
+        string T(string zh, string en) => InterfaceText.Get(zh, en);
+        if (Jobs.Items.FirstOrDefault(job => job.IsRunning) is { } task)
+            return Controls.WorkspaceLocalization.Translate(task.Name);
+        if (indexRuntime?.IsUpdating == true) return T("索引同步", "index synchronization");
+        if (LoadedEngineSettings?.IsBusy == true) return T("引擎下载或校验", "engine download or verification");
+        if (LoadedCopy?.IsBusy == true) return T("复制与整理", "copy and organize");
+        if (LoadedConversion?.IsBusy == true) return T("文件转换", "conversion");
+        if (LoadedNaming?.IsBusy == true) return T("创建与改名", "create or rename");
+        if (LoadedCleanup?.IsBusy == true) return T("卸载与清理", "uninstall or cleanup");
+        if (LoadedSpace?.IsBusy == true) return T("空间分析", "space analysis");
+        if (((MainWindow)Window).WorkspacePage?.IsProcessingDuplicates == true) return T("文件查重", "duplicate scan");
+        if (Search.IsBusy) return T("搜索", "search");
+        if (closing || decidingClose) return T("窗口关闭确认", "window close confirmation");
+        return T("文件导入", "file import");
     }
 
     internal async Task<bool> InstallUpdateWhenIdleAsync(DownloadedRelease package)
@@ -87,42 +113,65 @@ public partial class App
         return true;
     }
 
-    private async void CheckUpdateOnFirstActivation(object sender, WindowActivatedEventArgs args)
+    private void StartUpdateChecks()
     {
-        if (args.WindowActivationState == WindowActivationState.Deactivated) return;
-        Window.Activated -= CheckUpdateOnFirstActivation;
-        if (Window.Content is not FrameworkElement owner) return;
+        Window.Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated) CheckUpdatesWhenDue();
+        };
+        updateTimer = Window.DispatcherQueue.CreateTimer();
+        updateTimer.IsRepeating = true;
+        updateTimer.Interval = CheckInterval;
+        updateTimer.Tick += (_, _) => CheckUpdatesWhenDue();
+        updateTimer.Start();
+    }
+
+    private void UpdateCheckTimer()
+    {
+        if (updateTimer == null) return;
+        // While a visible window is covered by another dialog, retry presentation without querying GitHub.
+        var interval = pendingUpdate != null && Window.AppWindow.IsVisible ? TimeSpan.FromSeconds(2) : CheckInterval;
+        if (updateTimer.Interval != interval) updateTimer.Interval = interval;
+    }
+
+    internal void AnnouncementOpened(PublishedRelease release)
+    {
+        if (pendingUpdate?.Release.Version == release.Version) pendingUpdate = null;
+        UpdateCheckTimer();
+    }
+
+    private bool TryBeginScheduledCheck(DateTimeOffset now)
+    {
+        if (lastUpdateCheck is { } last && now >= last && now - last < CheckInterval) return false;
+        lastUpdateCheck = now;
+        return true;
+    }
+
+    private async void CheckUpdatesWhenDue()
+    {
+        if (closing || lifetime.IsCancellationRequested || checkingUpdates || Window.Content is not FrameworkElement owner) return;
+        checkingUpdates = true;
         try
         {
+            if (pendingUpdate is { } pending && CanShowUpdateDialog(owner))
+            {
+                pendingUpdate = null;
+                if (Preferences.Current.CheckUpdatesAtStartup &&
+                    pending.Release.ShouldRemind(pending.Installed, Preferences.Current.SkippedUpdateVersion))
+                    await PresentUpdateDialogAsync(owner, pending.Installed, pending.Release, pending.Visit, pending.Stage);
+                return;
+            }
+            if (!Preferences.Current.CheckUpdatesAtStartup || !NetworkInterface.GetIsNetworkAvailable() ||
+                !TryBeginScheduledCheck(DateTimeOffset.UtcNow)) return;
+            updateTimer?.Stop();
+            updateTimer?.Start();
             await RunStartupUpdateAsync(owner, SettingsOperations.AppVersion, NetworkInterface.GetIsNetworkAvailable,
                 async () => (await SettingsOperations.QueryUpdateAsync(silent: true)).Release,
                 async page => { await Windows.System.Launcher.LaunchUriAsync(page); });
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception error) { ReportFailure(error); }
-    }
-
-    private async void ShowPendingSilentUpdateOnActivation(object sender, WindowActivatedEventArgs args)
-    {
-        if (args.WindowActivationState == WindowActivationState.Deactivated) return;
-        var pending = pendingSilentUpdate;
-        if (pending is null || Window.Content is not FrameworkElement owner || !CanShowUpdateDialog(owner)) return;
-        pendingSilentUpdate = null;
-        if (pendingSilentHooked)
-        {
-            Window.Activated -= ShowPendingSilentUpdateOnActivation;
-            pendingSilentHooked = false;
-        }
-        try
-        {
-            var settings = Preferences.Current;
-            if (closing || lifetime.IsCancellationRequested || !settings.CheckUpdatesAtStartup ||
-                !pending.Value.Release.ShouldRemind(SettingsOperations.AppVersion, settings.SkippedUpdateVersion))
-                return;
-            await PresentUpdateDialogAsync(owner, SettingsOperations.AppVersion, pending.Value.Release, pending.Value.Visit, pending.Value.Package);
-        }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception error) { ReportFailure(error); }
+        catch (Exception error) { LogWarning("UpdateCheck", error); }
+        finally { checkingUpdates = false; UpdateCheckTimer(); }
     }
 
     private Task RunStartupUpdateAsync(FrameworkElement owner, string installed, Func<bool> online,
@@ -142,33 +191,13 @@ public partial class App
             !release.ShouldRemind(installed, settings.SkippedUpdateVersion))
             return;
 
-        DownloadedRelease? preStaged = TryGetStagedUpdate(release);
-        bool canAutoDownload = release.Package is not null && settings.AllowInAppUpdates && settings.AutoDownloadUpdates &&
-            UpdaterLauncher.IsSupported(Core.BundledLayout.AppDirectory);
-        if (canAutoDownload && preStaged is null)
-        {
-            preStaged = await StageReleaseInBackgroundAsync(release, stage);
-            settings = Preferences.Current;
-            if (closing || lifetime.IsCancellationRequested || !settings.CheckUpdatesAtStartup ||
-                !release.ShouldRemind(installed, settings.SkippedUpdateVersion))
-                return;
-        }
-
         if (!CanShowUpdateDialog(owner))
         {
-            if (preStaged is not null && !closing)
-            {
-                pendingSilentUpdate = (release, preStaged, visit);
-                if (!pendingSilentHooked)
-                {
-                    Window.Activated += ShowPendingSilentUpdateOnActivation;
-                    pendingSilentHooked = true;
-                }
-            }
+            pendingUpdate = (release, installed, visit, stage);
             return;
         }
-
-        await PresentUpdateDialogAsync(owner, installed, release, visit, preStaged);
+        pendingUpdate = null;
+        await PresentUpdateDialogAsync(owner, installed, release, visit, stage);
     }
 
     private bool CanShowUpdateDialog(FrameworkElement owner) =>
@@ -176,9 +205,9 @@ public partial class App
         !VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(popup => popup.Child is ContentDialog);
 
     private async Task PresentUpdateDialogAsync(FrameworkElement owner, string installed, PublishedRelease release,
-        Func<Uri, Task> visit, DownloadedRelease? preStaged)
+        Func<Uri, Task> visit, Func<PublishedRelease, CancellationToken, Task<DownloadedRelease>>? stage)
     {
-        var choice = await UpdateAnnouncementDialog.ShowAsync(owner, installed, release, FormatReleaseNotes(release), preStaged);
+        var choice = await UpdateAnnouncementDialog.ShowAsync(owner, installed, release, FormatReleaseNotes(release), TryGetStagedUpdate(release), stage);
         if (closing) return;
         if (choice.SkipThisVersion)
             await SavePreferenceAsync(current => current with { SkippedUpdateVersion = release.Version.ToString() });
@@ -190,6 +219,36 @@ public partial class App
     {
         if (release.Notes.Length > 0)
             return release.Notes;
+        if (release.Version == new Version(1, 5, 0))
+            return InterfaceText.Get(
+                """
+                ### 新增
+                - 全新「悬浮文件筐」：支持按需唤起（拖起配合 Alt 等修饰键）与固定在屏幕边缘（一体半胶囊拉手、跨屏接缝防误触、平滑滑入动效），新增 Alt+B 一键收编资源管理器选中项与托盘临时显隐，支持去重、跨应用拖出、多选精准交接至批处理及可选主暂存区同步。
+                - 新版便携更新器与增量更新基线：随 v1.5.0 完整包交付新版更新器与文件清单，后续版本起自动优先匹配增量更新包，支持后台可续传下载、SHA-256 校验、运行任务防打断与失败自动回滚。
+                - 标题栏安全内存释放与统一任务队列：单击标题栏内存按钮安全释放闲置缓存（保留搜索、分析、查重与任务），右键支持深度释放、结束分析、清空查重与资源查看；手动空间分析、查重、回收及文件夹搬家全面接入任务队列。
+
+                ### 优化与修复
+                - 批处理与工作台：暂存区新增失效引用排查、最近移出撤销与同组拖放排序；改名/创建支持按冲突、异常和变化筛选核对；大文件复制支持暂停/继续/取消，转换与复制重试仅处理未完成项。
+                - 搜索、预览与空间：主搜索支持 200 项双向滚动续页与快捷键；悬浮搜索优化后台重查稳定不闪跳、F2 带恢复日志改名并同步引用；查重取消重扫保留原件记录；空间增长与矩形图联动。
+                - AI 工作台（MCP）：引入 Zig 原生 stdio 代理共享主机与小窗，最小化空闲自动释放 WebView2 渲染进程并在恢复时重建同视图快照，补齐 20 项工具说明与三语适配。
+                - 性能与稳定性：优化搜索索引查询与大目录增量追赶，降低内存与磁盘读写；修复托盘菜单系统关闭后重开崩溃、悬浮文件筐高对比度订阅与拖拽松键残留等问题。
+                """,
+                """
+                ### Added
+                - New Floating File Shelf: supports on-demand activation (drag with modifier key, default Alt) and pinned screen-edge docking (semi-capsule handle, multi-monitor seam protection, smooth slide-in motion), Alt+B global shortcut to collect selected Explorer files, tray show/hide toggle, deduplication, drag-out to other apps, selective handoff to batch workflows, and optional Staging sync.
+                - New Portable Delta Updater baseline: v1.5.0 ships the new updater and release manifest so future updates (v1.6.0+) can use verified delta packages with automatic full-package fallback, resumable background downloads, SHA-256 verification, active-task protection, and rollback.
+                - Safe TitleBar Memory Release & Unified Task Queue: click to safely reclaim idle caches while keeping search, analysis, duplicates, selections, and active jobs; right-click for deep release, ending analysis, clearing duplicates, or resource inspection; manual space scans, duplicate scans, recycling, and folder migrations now run in the unified task queue.
+
+                ### Fixes & Improvements
+                - Staging & Batch Workflows: broken-reference checks, undo for recently removed items, and drag-to-reorder in Staging; conflict/issue/change filters in Rename/Create previews; pause/resume/cancel for large copies and retry only unfinished items in Convert/Copy.
+                - Search, Preview & Space: 200-item bidirectional paging in main search; stable background re-queries and journaled F2 rename in Floating Search; preserved keep-original records after cancelled duplicate rescans; linked space-growth list and Treemap.
+                - AI Workbench (MCP): native Zig stdio proxy sharing one host/window across connections, idle WebView2 renderer release on minimize with safe view restoration, 20 documented tools, and trilingual polish.
+                - Performance & Stability: faster index queries and adaptive large-folder journal catch-up; fixed tray menu reopen crash after system close, Floating Shelf high-contrast subscription/stuck-drag issues, and shutdown timer cleanup.
+                """);
+        if (release.Version == new Version(1, 4, 0))
+            return InterfaceText.Get(
+                "### 新增\n- 空间分析支持跨盘迁移文件夹并建立 NTFS 联接，可通过迁移记录还原。\n- 支持搜索 Office 和 PDF 正文，预览时定位首个命中。\n- 在资源管理器选中文件后可按空格快速预览。",
+                "### Added\n- Move folders across volumes with NTFS junctions and restore them from migration history.\n- Search inside Office documents and PDFs and jump to the first match in the preview.\n- Press Space on a selected file in Explorer for a quick preview.");
         if (release.Version == new Version(1, 3, 0))
             return InterfaceText.Get(
                 """
@@ -249,7 +308,7 @@ public partial class App
                 """
                 ### 新增
                 - Alt+Space 唤起悬浮搜索，支持常用应用收藏、最近启动、文件类型筛选和快捷操作。
-                - 独立文件查重工作台支持精确重复与相似图片，可逐组核对原件、比较预览和确认回收。整盘扫描跳过系统目录及已识别的软件运行位置。
+                - 独立文件查重工作台支持精确查重，可逐组核对原件、比较预览和确认回收。整盘扫描跳过系统目录及已识别的软件运行位置。
                 - 资源管理器右键菜单可把文件直接传给暂存、转换、改名等操作。
                 - 启动更新提示显示 GitHub 正式版发布说明，可跳过当前版本或打开 GitHub。断网时静默退出检查。
 

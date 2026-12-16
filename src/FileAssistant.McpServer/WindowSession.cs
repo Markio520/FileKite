@@ -8,7 +8,7 @@ internal delegate IWorkbenchWindow WindowFactory(
 
 internal sealed class WindowSession : IDisposable
 {
-    private sealed record View(string Id, TaskCompletionSource<object> Reply);
+    private sealed record View(string Id, TaskCompletionSource<object> Reply, bool Waiting);
     private readonly ToolService tools;
     private readonly IWorkbenchWindow window;
     private readonly SelectionInbox inbox;
@@ -31,9 +31,12 @@ internal sealed class WindowSession : IDisposable
     public object Recover(JsonElement args) =>
         inbox.Read(ToolService.OptionalString(args, "sessionId"), ToolService.OptionalString(args, "selectionId"));
 
-    public async Task<object> OpenAsync(Func<string, Task<object>> initial, Action<string>? progress, CancellationToken token)
+    public WorkbenchLocation? CurrentLocation => window.Location;
+    public bool WindowOpen => window.IsOpen;
+
+    public async Task<object> OpenAsync(Func<string, Task<object>> initial, Action<string>? progress, CancellationToken token, bool wait = true)
     {
-        var view = new View(Guid.NewGuid().ToString("N"), new(TaskCreationOptions.RunContinuationsAsynchronously));
+        var view = NewView(wait);
         using var done = new CancellationTokenSource();
         progress?.Invoke("Opening FileKite. Recovery session: " + Id);
         var heartbeat = progress == null ? Task.CompletedTask : Heartbeat(progress, done.Token);
@@ -54,6 +57,7 @@ internal sealed class WindowSession : IDisposable
                         if (closed.Task.IsCompleted) closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     }
                 }, token);
+                if (!wait) return model;
             }
             catch
             {
@@ -77,9 +81,33 @@ internal sealed class WindowSession : IDisposable
         }
         finally
         {
+            if (wait) window.EndWait(view.Id, view.Reply.Task.IsCompletedSuccessfully);
             await done.CancelAsync();
             await heartbeat;
         }
+    }
+
+    private static View NewView(bool wait) =>
+        new(Guid.NewGuid().ToString("N"), new(TaskCreationOptions.RunContinuationsAsynchronously), wait);
+
+    public async Task PushAsync(Func<string, bool, Task<object>> initial, CancellationToken token)
+    {
+        await showing.WaitAsync(token);
+        try
+        {
+            View view;
+            lock (gate) view = current ?? NewView(false);
+            var model = await initial(view.Id, view.Waiting && !view.Reply.Task.IsCompleted);
+            await window.RefreshAsync(model, () =>
+            {
+                lock (gate)
+                {
+                    current = view;
+                    if (closed.Task.IsCompleted) closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+            }, token);
+        }
+        finally { showing.Release(); }
     }
 
     private async Task Heartbeat(Action<string> report, CancellationToken stop)
@@ -124,12 +152,12 @@ internal sealed class WindowSession : IDisposable
             if (current != view) throw new InvalidOperationException("The workbench view changed. Review the current selection.");
             token.ThrowIfCancellationRequested();
             inbox.Save(selectionId, json);
-            var delivered = view.Reply.TrySetResult(payload);
+            var delivered = view.Waiting && view.Reply.TrySetResult(payload);
             return new
             {
                 accepted = true, delivered, sessionId = Id, selectionId,
-                replyStatus = delivered ? "delivered" : "saved", requiresReconnect = true,
-                replyReason = delivered ? null : view.Reply.Task.IsCanceled ? "request_cancelled" : "reply_already_delivered",
+                replyStatus = delivered ? "delivered" : "saved", requiresReconnect = view.Waiting,
+                replyReason = delivered ? null : !view.Waiting ? "nonblocking_open" : view.Reply.Task.IsCanceled ? "request_cancelled" : "reply_already_delivered",
                 profile.ProfileDirectory, profile.DefaultProfileDirectory, profile.ProfileMismatch
             };
         }

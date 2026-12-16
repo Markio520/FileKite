@@ -76,7 +76,7 @@
                                     <Button HorizontalAlignment="Right" Style="{StaticResource WorkspaceIconButtonStyle}" Click="ToggleFolders_Click" controls:WorkspaceLocalization.Name="收起目录树" controls:WorkspaceLocalization.Tip="收起目录树" Content="" ContentTemplate="{StaticResource WorkspaceLeftPaneIconTemplate}" />
                                 </Grid>
                             </Border>
-                            <TreeView x:Name="Folders" Grid.Row="1" Margin="8,4,8,6" SelectionMode="Single" CanDragItems="False" CanReorderItems="False" ItemContainerStyle="{StaticResource WorkspaceFolderTreeItemStyle}" SelectionChanged="Folders_SelectionChanged" Expanding="Folders_Expanding" ItemInvoked="Folders_ItemInvoked" ContextRequested="Folders_ContextRequested" AutomationProperties.Name="按占用排序的目录树">
+                            <TreeView x:Name="Folders" Grid.Row="1" Margin="8,4,8,6" SelectionMode="Single" CanDragItems="False" CanReorderItems="False" ItemContainerStyle="{StaticResource WorkspaceFolderTreeItemStyle}" SelectionChanged="Folders_SelectionChanged" Expanding="Folders_Expanding" ItemInvoked="Folders_ItemInvoked" ContextRequested="Folders_ContextRequested" controls:WorkspaceLocalization.Name="按占用排序的目录树">
                                 <TreeView.ItemTemplate>
                                     <DataTemplate x:DataType="TreeViewNode">
                                         <Grid RowSpacing="3" Padding="0,4" AutomationProperties.Name="{x:Bind ((local:SpaceFolderRow)Content).AutomationLabel}" ToolTipService.ToolTip="{x:Bind ((local:SpaceFolderRow)Content).AutomationLabel}">
@@ -154,7 +154,7 @@
                                         </Border>
                                         <StackPanel x:Name="ScanSummary" Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                             <TextBlock x:Name="ScopeSummary" controls:WorkspaceLocalization.Text="选择要分析的磁盘或文件夹。" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
-                                            <TextBlock x:Name="VolumeSummary" Style="{StaticResource WorkspaceCaptionStyle}" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="VolumeSummary" Style="{StaticResource WorkspaceCaptionStyle}" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <StackPanel x:Name="Filters" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" VerticalAlignment="Center">
@@ -214,7 +214,7 @@
                             </Border>
 
                             <Grid Grid.Row="3">
-                                <ListView x:Name="Rows" SelectionMode="Extended" SelectionChanged="Rows_SelectionChanged" ItemContainerStyle="{StaticResource SpaceDataRowStyle}" ContextRequested="Rows_ContextRequested" DoubleTapped="Rows_DoubleTapped" KeyDown="Rows_KeyDown" AutomationProperties.Name="空间分析文件列表" ScrollViewer.HorizontalScrollMode="Disabled">
+                                <ListView x:Name="Rows" SelectionMode="Extended" SelectionChanged="Rows_SelectionChanged" ItemContainerStyle="{StaticResource SpaceDataRowStyle}" ContextRequested="Rows_ContextRequested" DoubleTapped="Rows_DoubleTapped" KeyDown="Rows_KeyDown" controls:WorkspaceLocalization.Name="空间分析文件列表" ScrollViewer.HorizontalScrollMode="Disabled">
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="local:SpaceRow">
                                             <Grid ColumnSpacing="8" Padding="10,6" AutomationProperties.Name="{x:Bind AutomationLabel}">
@@ -244,7 +244,7 @@
                                     </ListView.ItemTemplate>
                                 </ListView>
 
-                                <ListView x:Name="Types" Visibility="Collapsed" SelectionMode="None" IsItemClickEnabled="True" ItemClick="Types_ItemClick" ItemContainerStyle="{StaticResource SpaceDataRowStyle}" AutomationProperties.Name="文件类型占用统计">
+                                <ListView x:Name="Types" Visibility="Collapsed" SelectionMode="None" IsItemClickEnabled="True" ItemClick="Types_ItemClick" ItemContainerStyle="{StaticResource SpaceDataRowStyle}" controls:WorkspaceLocalization.Name="文件类型占用统计">
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="local:SpaceTypeRow">
                                             <Grid ColumnSpacing="10" Padding="10,7">
@@ -317,7 +317,7 @@
                                             <TextBlock Grid.Column="2" controls:WorkspaceLocalization.Text="净增减" Style="{StaticResource WorkspaceCaptionStyle}" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                         </Grid>
                                     </Border>
-                                    <ListView x:Name="GrowthRows" Grid.Row="2" SelectionMode="Single" ItemContainerStyle="{StaticResource SpaceDataRowStyle}" DoubleTapped="GrowthRows_DoubleTapped" ContextRequested="GrowthRows_ContextRequested" AutomationProperties.Name="空间增量变化列表" ScrollViewer.HorizontalScrollMode="Disabled">
+                                    <ListView x:Name="GrowthRows" SelectionChanged="GrowthRows_SelectionChanged" Grid.Row="2" SelectionMode="Single" ItemContainerStyle="{StaticResource SpaceDataRowStyle}" DoubleTapped="GrowthRows_DoubleTapped" ContextRequested="GrowthRows_ContextRequested" controls:WorkspaceLocalization.Name="空间增量变化列表" ScrollViewer.HorizontalScrollMode="Disabled">
                                         <ListView.ItemTemplate>
                                             <DataTemplate x:DataType="local:SpaceGrowthRow">
                                                 <Grid ColumnSpacing="10" Padding="10,7" ToolTipService.ToolTip="{x:Bind FullPath}">
@@ -380,6 +380,7 @@
                                             </Grid>
                                             <TextBlock x:Name="EmptyTitle" controls:WorkspaceLocalization.Text="开始空间分析" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" />
                                             <TextBlock x:Name="EmptyBody" controls:WorkspaceLocalization.Text="选择磁盘或文件夹后开始扫描，查看彩色容量分布条、目录占用排行、大文件与空间矩形图。" FontSize="12.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="340" />
+                                            <Button x:Name="ClearEmptyFilter" Visibility="Collapsed" HorizontalAlignment="Center" controls:WorkspaceLocalization.Content="清除筛选" Click="ClearEmptyFilter_Click" Style="{StaticResource WorkspaceToolbarButtonStyle}" />
                                             <StackPanel x:Name="EmptyActions" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
                                                 <Button controls:WorkspaceLocalization.Content="选择文件夹" Style="{StaticResource WorkspaceToolbarButtonStyle}" Click="Browse_Click" />
                                                 <Button x:Name="EmptyScanButton" controls:WorkspaceLocalization.Content="开始扫描" Style="{StaticResource WorkspaceToolbarAccentStyle}" Click="Scan_Click" />
@@ -444,6 +445,7 @@
                                 </Border>
                                 <StackPanel x:Name="InspectorItem" Spacing="10" Visibility="Collapsed">
                                     <preview:FilePreviewView x:Name="FilePreview" PreviewHeight="148" Visibility="Collapsed" />
+                                    <TextBlock x:Name="InspectorScope" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceAccentBrush}" FontSize="12" Visibility="Collapsed" />
                                     <TextBlock x:Name="InspectorName" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                                     <Border Style="{StaticResource WorkspaceBentoCardStyle}">
                                         <StackPanel Spacing="6">
@@ -454,7 +456,7 @@
                                             <TextBlock x:Name="InspectorPath" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="11.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                                         </StackPanel>
                                     </Border>
-                                    <Grid ColumnSpacing="6" RowSpacing="6">
+                                    <Grid x:Name="InspectorActions" ColumnSpacing="6" RowSpacing="6">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                         <Button x:Name="OpenItem" controls:WorkspaceLocalization.Content="打开" Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch" Click="Open_Click" />

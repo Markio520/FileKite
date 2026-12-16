@@ -9,11 +9,10 @@ public sealed record SoftwareRow(InstalledSoftware Item)
     public string Detail => string.Join(" · ", new[] { Item.Publisher, Item.Version, Item.IsProtected ? "受保护" : "" }.Where(text => text.Length > 0));
     public string Size => Item.EstimatedBytes > 0 ? WorkspaceFile.FormatSize(Item.EstimatedBytes) : "未提供";
 }
-public sealed record CleanupFileRow(string Path, string Detail)
+public sealed record CleanupFileRow(string Path, string Detail, bool IsDirectory)
 {
     public string Name => System.IO.Path.GetFileName(Path.TrimEnd('\\', '/')) is { Length: > 0 } name ? name : Path;
     public string Directory => System.IO.Path.GetDirectoryName(Path) ?? Path;
-    public bool IsDirectory => System.IO.Directory.Exists(Path);
     public string Glyph => IsDirectory ? "\uE8B7" : "\uE8A5";
 }
 public sealed record ResidueRow(CleanupResidue Item)

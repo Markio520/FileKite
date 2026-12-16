@@ -38,14 +38,38 @@ public partial class NamingViewModel
     public bool ShowCustomSerialControls => ShowSerialStylePicker && SerialStyleValue == 4;
     public bool ShowRenameTemplateNumbering => IsTemplateSubMode;
 
-    public int UnavailableFileCount => IsRename ? Input.VisibleFiles.Count(x => x.ReferenceError is not null) : 0;
+    public string CleaningSummary
+    {
+        get
+        {
+            var active = new List<string>();
+            if (Prefix.Length > 0) active.Add("前缀");
+            if (Suffix.Length > 0) active.Add("后缀");
+            if (Find.Length > 0) active.Add("替换");
+            if (DeleteText.Length > 0 || RemoveAt.Length > 0 || RemoveCount.Length > 0) active.Add("删除");
+            if (CaseValue != 0) active.Add("大小写");
+            return active.Count == 0 ? "未启用" : string.Join(" · ", active);
+        }
+    }
+
+    public bool HasHiddenSelectionWarning => IsRename && !Manual && ShowMainSettings && Input.SelectionCount > Input.VisibleSelectedCount;
+    public string HiddenSelectionWarningText => $"已勾选 {Input.SelectionCount:N0} 项（含 {Math.Max(0, Input.SelectionCount - Input.VisibleSelectedCount):N0} 项被筛选隐藏，仍会一并处理）";
+    [RelayCommand] private void ClearSelection() { if (CanEdit) Input.SetSelection([]); }
+    [RelayCommand] private void ClearCustomNames()
+    {
+        if (!CanEdit || !Manual) return;
+        customNames.Clear();
+        Invalidate();
+        UpdateNamePreviews();
+    }
+    public int UnavailableFileCount => IsRename ? Input.ResolveEffectiveFiles().Count(x => x.ReferenceError is not null) : 0;
     public bool HasUnavailableFiles => UnavailableFileCount > 0;
     public string UnavailableFilesMessage => $"当前列表有 {UnavailableFileCount:N0} 个失效文件（原路径已不存在），会阻止批量改名。";
 
     [RelayCommand(CanExecute = nameof(CanEdit))]
     private void RemoveUnavailableFiles()
     {
-        var invalid = Input.VisibleFiles.Where(x => x.ReferenceError is not null).ToArray();
+        var invalid = Input.ResolveEffectiveFiles().Where(x => x.ReferenceError is not null).ToArray();
         if (invalid.Length == 0) return;
         Input.RemoveFromList(invalid);
         NotifyRenameTabs();
@@ -54,6 +78,7 @@ public partial class NamingViewModel
     public void SelectRenameTab(int tab)
     {
         if (!CanEdit) return;
+        var wasComposed = IsAddTabComposedPattern();
         RenameTab = Math.Clamp(tab, 0, 2);
         switch (RenameTab)
         {
@@ -64,7 +89,7 @@ public partial class NamingViewModel
                 if (RenameAction is not (1 or 3 or 4)) RenameAction = 1;
                 break;
             case 2:
-                if (RenameAction is not (0 or 7 or 5) || IsAddTabComposedPattern()) RenameAction = 0;
+                if (RenameAction is not (0 or 7 or 5) || wasComposed) RenameAction = 0;
                 break;
         }
         NotifyRenameTabs();
@@ -83,10 +108,12 @@ public partial class NamingViewModel
     {
         if (!CanEdit) return;
         RenameTab = 2;
-        if (action == 5 && string.IsNullOrWhiteSpace(RenamePattern)) RenamePattern = "{name}_{n}";
+        if (action == 5 && string.IsNullOrWhiteSpace(HandwrittenPattern)) HandwrittenPattern = "{name}_{n}";
         RenameAction = action;
         NotifyRenameTabs();
     }
+
+    partial void OnRenameTabChanged(int value) => OnPropertyChanged(nameof(RenamePattern));
 
     partial void OnChipAddParentChanged(bool value) { if (!syncingRenameTab && IsRenameAddTab) ApplyAddTabComposition(); NotifyRenameTabs(); }
     partial void OnChipAddDateChanged(bool value) { if (!syncingRenameTab && IsRenameAddTab) ApplyAddTabComposition(); NotifyRenameTabs(); }
@@ -136,7 +163,11 @@ public partial class NamingViewModel
                 if (ChipAddDate) pattern = pattern + join + "{date}";
                 if (ChipAddSerial)
                     pattern = NumberPosition == 0 ? "{n}" + Separator + pattern : pattern + Separator + "{n}";
-                RenamePattern = pattern;
+                if (composedPattern != pattern)
+                {
+                    composedPattern = pattern;
+                    OnPropertyChanged(nameof(RenamePattern));
+                }
                 RenameAction = 5;
             }
         }
@@ -180,7 +211,7 @@ public partial class NamingViewModel
             nameof(IsReplaceSubMode), nameof(IsDeletePosSubMode), nameof(IsCaseSubMode),
             nameof(IsUniformSubMode), nameof(IsManualSubMode), nameof(IsTemplateSubMode),
             nameof(ShowSerialStylePicker), nameof(ShowCustomSerialControls), nameof(ShowRenameTemplateNumbering),
-            nameof(UnavailableFileCount), nameof(HasUnavailableFiles), nameof(UnavailableFilesMessage)
+            nameof(HasHiddenSelectionWarning), nameof(HiddenSelectionWarningText), nameof(UnavailableFileCount), nameof(HasUnavailableFiles), nameof(UnavailableFilesMessage)
         }) OnPropertyChanged(name);
         RemoveUnavailableFilesCommand.NotifyCanExecuteChanged();
     }

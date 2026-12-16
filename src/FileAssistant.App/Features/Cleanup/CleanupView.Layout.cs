@@ -12,6 +12,8 @@ public sealed partial class CleanupView
     private int softwareCategory, filesCategory;
     private bool? lastFilesMode;
     private CleanupMethod? displayedMethod;
+    private readonly Dictionary<string, bool> directoryFlags = new(StringComparer.OrdinalIgnoreCase);
+    private bool sortSoftwareBySize, softwareDescending;
     private string softwareQuery = "", filesQuery = "";
     private readonly HashSet<string> fileProblemPaths = new(StringComparer.OrdinalIgnoreCase);
     private bool foldersOpen = true;
@@ -97,13 +99,17 @@ public sealed partial class CleanupView
     private void RenderLists(bool files, bool residue)
     {
         var query = $"{Search.SelectedValue}:{Search.Text}";
+        var arrow = softwareDescending ? " ↓" : " ↑";
+        SoftwareNameSort.Content = T("软件 / 发布者与版本", "App / Publisher and version") + (sortSoftwareBySize ? "" : arrow);
+        SoftwareSizeSort.Content = T("登记大小", "Size") + (sortSoftwareBySize ? arrow : "");
+        SoftwareNameSort.IsEnabled = SoftwareSizeSort.IsEnabled = !Model.IsBusy;
         if (!files && !residue && (!ReferenceEquals(softwareSource, Model.Software) || softwareQuery != softwareCategory + query))
         {
             softwareSource = Model.Software; softwareQuery = softwareCategory + query;
-            var rows = Model.Software.Where(item =>
+            var rows = CleanupViewModel.SortSoftware(Model.Software.Where(item =>
                 (softwareCategory == 0 || (softwareCategory == 1) == IsUninstallable(item)) &&
                 (Search.SelectedValue == 0 || (Search.SelectedValue == 1 ? item.EstimatedBytes > 0 : item.EstimatedBytes <= 0)) &&
-                (item.Name.Contains(Search.Text, StringComparison.CurrentCultureIgnoreCase) || item.Publisher.Contains(Search.Text, StringComparison.CurrentCultureIgnoreCase)))
+                (item.Name.Contains(Search.Text, StringComparison.CurrentCultureIgnoreCase) || item.Publisher.Contains(Search.Text, StringComparison.CurrentCultureIgnoreCase))), sortSoftwareBySize, softwareDescending)
                 .Select(item => new SoftwareRow(item)).ToArray();
             SoftwareList.ItemsSource = rows; SoftwareList.SelectedItem = rows.FirstOrDefault(row => row.Item.Id == Model.SelectedSoftware?.Id);
             if (!viewingResults && Model.SelectedIsInstalled && SoftwareList.SelectedItem is null) Model.ClearSoftwareSelection();
@@ -118,7 +124,11 @@ public sealed partial class CleanupView
         if (files && (!ReferenceEquals(pathsSource, Model.Paths) || !ReferenceEquals(planSource, Model.Plan) || !ReferenceEquals(resultsSource, Model.Results) ||
             displayedMethod != Model.Method || filesQuery != filesCategory + query))
         {
-            var selected = FilesList.SelectedItems.Cast<CleanupFileRow>().Select(row => row.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!ReferenceEquals(pathsSource, Model.Paths))
+            {
+                directoryFlags.Clear();
+                foreach (var path in Model.Paths) directoryFlags[path] = Directory.Exists(path);
+            }
             pathsSource = Model.Paths; planSource = Model.Plan; resultsSource = Model.Results; filesQuery = filesCategory + query; displayedMethod = Model.Method;
             // Preparing a retry or closing a lock clears operation results. Keep failed
             // targets in this category until they are actually handled or removed.
@@ -139,10 +149,10 @@ public sealed partial class CleanupView
                 _ => T("拟移入回收站", "To Recycle Bin")
             };
             var rows = Model.Paths.Where(path => (filesCategory == 0 || fileProblemPaths.Contains(path)) && path.Contains(Search.Text, StringComparison.CurrentCultureIgnoreCase))
-                .Select(path => new CleanupFileRow(path, FileDetail(path)))
+                .Select(path => new CleanupFileRow(path, FileDetail(path), directoryFlags[path]))
                 .Where(row => Search.SelectedValue == 0 || (Search.SelectedValue == 1 ? row.IsDirectory : !row.IsDirectory)).ToArray();
             FilesList.ItemsSource = rows;
-            foreach (var row in rows.Where(row => selected.Contains(row.Path))) FilesList.SelectedItems.Add(row);
+            foreach (var row in rows.Where(row => Model.IsChecked(row.Path))) FilesList.SelectedItems.Add(row);
 
             string FileDetail(string path)
             {
@@ -185,5 +195,5 @@ public sealed partial class CleanupView
         }
     }
     private static bool IsUninstallable(InstalledSoftware software) => !software.IsProtected && (software.CanUninstall || software.CanDirectUninstall);
-    private string[] FileTargets() => (FilesList.SelectedItems.Count > 0 ? FilesList.SelectedItems.Cast<CleanupFileRow>() : FilesList.Items.Cast<CleanupFileRow>()).Select(row => row.Path).ToArray();
+    private string[] FileTargets() => FilesList.SelectedItems.Cast<CleanupFileRow>().Select(row => row.Path).ToArray();
 }

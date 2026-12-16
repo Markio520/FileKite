@@ -50,6 +50,7 @@ public sealed class SpaceBaselineStore(string? rootDirectory = null) : ISpaceBas
         {
             var dir = ScopeDirectory(snapshot.Root);
             Directory.CreateDirectory(dir);
+            using var writer = new Persistence.ProfileWriteLock(dir);
             var index = ReadIndex(dir);
 
             if (autoCapture)
@@ -92,6 +93,7 @@ public sealed class SpaceBaselineStore(string? rootDirectory = null) : ISpaceBas
         lock (gate)
         {
             var dir = ScopeDirectory(root);
+            using var writer = new Persistence.ProfileWriteLock(dir);
             var index = ReadIndex(dir);
             var removed = index.RemoveAll(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase)) > 0;
             var path = SnapshotPath(dir, id);

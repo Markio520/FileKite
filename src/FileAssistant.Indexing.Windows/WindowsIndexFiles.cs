@@ -12,6 +12,8 @@ internal sealed class WindowsIndexFiles : IIndexFileSystem
     public SpaceEntry? Read(string path) => IndexEntryReader.Read(path);
     public SpaceEntry? ReadTrustedParentChild(string path) => IndexEntryReader.ReadTrustedParentChild(path);
     public IEnumerable<ListedSpaceFile> Names(string directory) => IndexEntryReader.Names(directory);
+    public IEnumerable<ListedSpaceFile> Names(string directory, Func<ReadOnlySpan<char>, ulong, ulong, bool> include) =>
+        IndexEntryReader.Names(directory, include);
     public void CheckDirectoryAncestors(string directory) => IndexEntryReader.CheckAncestors(directory);
 
     public bool TryReadNamedFile(string path, out SpaceEntry entry) => TryReadNamedFileCore(path, checkAncestors: true, out entry);

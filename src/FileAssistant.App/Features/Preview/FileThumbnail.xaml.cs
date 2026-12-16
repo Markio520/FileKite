@@ -16,6 +16,17 @@ namespace FileAssistant.App.Features.Preview;
 public sealed partial class FileThumbnail : UserControl
 {
     private CancellationTokenSource? loading;
+    private bool suspended;
+    internal void SetSuspended(bool value)
+    {
+        if (suspended == value) return;
+        suspended = value;
+        if (!value) { Refresh(); return; }
+        loading?.Cancel();
+        StopShimmer(); ThumbnailImage.Source = null;
+    }
+
+    internal static void ReleaseIdleCache() => PngImageSizing.ReleaseIdleCache();
     private bool shimmerAnimating;
 
     public static readonly DependencyProperty FileProperty = DependencyProperty.Register(nameof(File), typeof(SearchFile), typeof(FileThumbnail),
@@ -28,8 +39,13 @@ public sealed partial class FileThumbnail : UserControl
     public FileThumbnail()
     {
         InitializeComponent();
-        Loaded += (_, _) => Refresh();
-        Unloaded += (_, _) => { StopShimmer(); loading?.Cancel(); ThumbnailImage.Source = null; };
+        Loaded += (_, _) =>
+        {
+            suspended = false;
+            Workspace.WorkspacePage.RegisterPreview(this);
+            Refresh();
+        };
+        Unloaded += (_, _) => { Workspace.WorkspacePage.UnregisterPreview(this); StopShimmer(); loading?.Cancel(); ThumbnailImage.Source = null; };
     }
 
     private void StartShimmer()
@@ -73,7 +89,7 @@ public sealed partial class FileThumbnail : UserControl
         loading?.Cancel();
         loading = null;
         StopShimmer();
-        if (!IsLoaded) return;
+        if (!IsLoaded || suspended) return;
         ThumbnailImage.Source = null;
         FallbackIcon.Visibility = Visibility.Visible;
         if (File is null || File.IsFolder) return;
@@ -82,10 +98,13 @@ public sealed partial class FileThumbnail : UserControl
         StartShimmer();
         try
         {
-            var preview = await App.FileProcessing.PreviewAsync(File.FullPath, 300, request.Token);
+            var file = File;
+            await Task.Delay(60, request.Token);
+            var edge = PngImageSizing.DisplayEdge(ActualWidth, ActualHeight, XamlRoot?.RasterizationScale ?? 1, 300);
+            var preview = await App.FileProcessing.PreviewAsync(file.FullPath, edge, request.Token);
             request.Token.ThrowIfCancellationRequested();
             if (preview.Png is not { } png) return;
-            var (bitmap, _) = await PngImageSizing.DecodeBitmapAsync(png, 240, request.Token);
+            var (bitmap, _) = await PngImageSizing.DecodeBitmapAsync(png, edge, request.Token);
             request.Token.ThrowIfCancellationRequested();
             StopShimmer();
             ThumbnailImage.Source = bitmap;

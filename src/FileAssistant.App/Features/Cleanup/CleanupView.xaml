@@ -24,7 +24,7 @@
             </Grid>
         </DataTemplate>
         <DataTemplate x:Key="FileTemplate" x:DataType="local:CleanupFileRow">
-            <Grid ColumnSpacing="12" Padding="2,4" ToolTipService.ToolTip="{x:Bind Path}">
+            <Grid RightTapped="File_RightTapped" Background="Transparent" ColumnSpacing="12" Padding="2,4" ToolTipService.ToolTip="{x:Bind Path}">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="30" /><ColumnDefinition Width="*" /><ColumnDefinition Width="156" /></Grid.ColumnDefinitions>
                 <Border Width="30" Height="30" CornerRadius="6" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" VerticalAlignment="Center">
                     <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{ThemeResource WorkspaceCategoryFolderBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -111,6 +111,7 @@
                     <StackPanel x:Name="FileActions" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" HorizontalAlignment="Right">
                         <controls:StagingImportButton x:Name="FromStaging" TargetLabel="清理清单" PickerRequested="FromStaging_Click" QuickImportRequested="FromStaging_QuickImportRequested" />
                         <Button x:Name="RemoveFiles" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="移出" Click="RemoveFiles_Click" controls:WorkspaceLocalization.Tip="从列表移出选中项，磁盘文件不变" />
+                        <Button x:Name="ClearFiles" Style="{StaticResource WorkspaceToolbarButtonStyle}" Click="ClearFiles_Click" />
                     </StackPanel>
                     <Button x:Name="Refresh" Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="刷新软件" Click="Refresh_Click" VerticalAlignment="Center" />
                     <controls:AddFilesButton x:Name="AddButtons" FilesRequested="AddFiles_Click" FolderRequested="AddFolder_Click" VerticalAlignment="Center" Visibility="Collapsed" />
@@ -185,11 +186,11 @@
                                     <Border Style="{StaticResource WorkspaceFileListHeaderStyle}">
                                         <Grid ColumnSpacing="14">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="96" /></Grid.ColumnDefinitions>
-                                            <TextBlock controls:WorkspaceLocalization.Text="软件 / 发布者与版本" Style="{StaticResource WorkspaceCaptionStyle}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="1" controls:WorkspaceLocalization.Text="登记大小" Style="{StaticResource WorkspaceCaptionStyle}" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                            <Button x:Name="SoftwareNameSort" Tag="Name" Click="SoftwareSort_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" />
+                                            <Button x:Name="SoftwareSizeSort" Grid.Column="1" Tag="Size" Click="SoftwareSort_Click" Style="{StaticResource WorkspaceColumnHeaderButtonStyle}" HorizontalAlignment="Right" />
                                         </Grid>
                                     </Border>
-                                    <ListView x:Name="SoftwareList" Grid.Row="1" SelectionMode="Single" Margin="4" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}" ItemTemplate="{StaticResource SoftwareTemplate}" SelectionChanged="Software_SelectionChanged" controls:WorkspaceLocalization.Name="已安装软件" />
+                                    <ListView x:Name="SoftwareList" Grid.Row="1" KeyDown="SoftwareList_KeyDown" ContextRequested="SoftwareList_ContextRequested" SelectionMode="Single" Margin="4" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}" ItemTemplate="{StaticResource SoftwareTemplate}" SelectionChanged="Software_SelectionChanged" controls:WorkspaceLocalization.Name="已安装软件" />
                                     <Border x:Name="SoftwareEmpty" Grid.Row="1" MaxWidth="420" Padding="32,26" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                                         <StackPanel Spacing="10" HorizontalAlignment="Center">
                                             <Border Width="44" Height="44" CornerRadius="22" Background="{ThemeResource WorkspaceSubtleBrush}" HorizontalAlignment="Center">
@@ -211,7 +212,7 @@
                                         </Grid>
                                     </Border>
                                     <controls:MarqueeSelection Target="{x:Bind FilesList}" SelectionCommitted="Files_MarqueeCommitted" Grid.Row="1">
-                                        <ListView x:Name="FilesList" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="True" Margin="4" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}" ItemTemplate="{StaticResource FileTemplate}" SelectionChanged="FileSelection_Changed" controls:WorkspaceLocalization.Name="待清理目标" />
+                                        <ListView x:Name="FilesList" SelectionMode="Multiple" IsMultiSelectCheckBoxEnabled="True" Margin="4" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}" ItemTemplate="{StaticResource FileTemplate}" SelectionChanged="FileSelection_Changed" controls:WorkspaceLocalization.Name="待清理目标" />
                                     </controls:MarqueeSelection>
                                     <Border x:Name="FilesEmpty" Grid.Row="1" MaxWidth="420" Padding="32,26" CornerRadius="12" Background="{ThemeResource WorkspaceCardBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                                         <StackPanel Spacing="10" HorizontalAlignment="Center">
@@ -253,7 +254,7 @@
                                 <StackPanel Spacing="12">
                                     <Grid x:Name="RadarScanBanner" Visibility="Collapsed" ColumnSpacing="10" Padding="10,8" CornerRadius="8" Background="{ThemeResource WorkspaceSubtleBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}" BorderThickness="1">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                        <Grid Width="24" Height="24" VerticalAlignment="Center">
+                                        <Grid x:Name="RadarIcon" Width="24" Height="24" VerticalAlignment="Center">
                                             <Border x:Name="RadarOuterRing" Width="22" Height="22" CornerRadius="11" BorderBrush="{ThemeResource WorkspaceAccentBrush}" BorderThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
                                                 <Border.RenderTransform><ScaleTransform x:Name="RadarOuterScale" ScaleX="0.6" ScaleY="0.6" /></Border.RenderTransform>
                                             </Border>
@@ -352,7 +353,10 @@
                                                     <TextBlock Grid.Row="2" controls:WorkspaceLocalization.Text="登记大小" Style="{StaticResource WorkspaceCaptionStyle}" />
                                                     <TextBlock x:Name="SoftwareSize" Grid.Row="2" Grid.Column="1" FontSize="12.5" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceTextBrush}" />
                                                     <TextBlock x:Name="SoftwareLocationLabel" Grid.Row="3" controls:WorkspaceLocalization.Text="安装目录" Style="{StaticResource WorkspaceCaptionStyle}" Visibility="Collapsed" />
-                                                    <TextBlock x:Name="SoftwareLocation" Grid.Row="3" Grid.Column="1" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceTextBrush}" IsTextSelectionEnabled="True" Visibility="Collapsed" />
+                                                    <StackPanel Grid.Row="3" Grid.Column="1" Spacing="4">
+                                                        <TextBlock x:Name="SoftwareLocation" FontSize="12.5" TextWrapping="Wrap" Foreground="{ThemeResource WorkspaceTextBrush}" IsTextSelectionEnabled="True" Visibility="Collapsed" />
+                                                        <Button x:Name="LocateSoftware" Style="{StaticResource WorkspaceToolbarButtonStyle}" Click="LocateSoftware_Click" Visibility="Collapsed" />
+                                                    </StackPanel>
                                                 </Grid>
                                                 <Button x:Name="ScanResidue" controls:WorkspaceLocalization.Content="检查软件残留" Click="ScanResidue_Click" Style="{StaticResource WorkspacePrimaryActionStyle}"
                                                         Background="{ThemeResource WorkspaceAccentBrush}" Foreground="{ThemeResource WorkspaceOnAccentBrush}"
@@ -360,7 +364,7 @@
                                             </StackPanel>
                                         </Border>
 
-                                        <Expander x:Name="VendorActionsCard" controls:WorkspaceLocalization.Header="其他卸载方式" HorizontalAlignment="Stretch"
+                                        <Expander x:Name="VendorActionsCard" Header="" HorizontalAlignment="Stretch"
                                                   HorizontalContentAlignment="Stretch" Visibility="Collapsed">
                                             <StackPanel Spacing="8">
                                                 <Button x:Name="ManualUninstallWizard" controls:WorkspaceLocalization.Content="打开官方卸载向导" Style="{StaticResource WorkspaceToolbarButtonStyle}"

@@ -300,7 +300,8 @@ public sealed class McpClientIntegrator
             {
                 if (!launched)
                 {
-                    try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                    // The shared MCP host may still serve other clients.
+                    try { process.StandardInput.Close(); } catch { }
                 }
                 process.Dispose();
             }
@@ -413,7 +414,7 @@ public sealed class McpClientIntegrator
             {
                 try
                 {
-                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    process.StandardInput.Close(); // The shared MCP host may still serve other clients.
                 }
                 catch { }
                 process.Dispose();

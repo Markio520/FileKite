@@ -156,7 +156,10 @@ internal static class MagickImageEngine
     internal static byte[] Preview(string path, int maximumEdge, CancellationToken token = default)
     {
         using var image = Read(path, frame: 0, previewEdge: maximumEdge, token: token);
+        token.ThrowIfCancellationRequested();
         image.Resize(new MagickGeometry((uint)maximumEdge, (uint)maximumEdge) { Greater = true });
+        token.ThrowIfCancellationRequested();
+        image.Strip();
         return image.ToByteArray(MagickFormat.Png);
     }
 

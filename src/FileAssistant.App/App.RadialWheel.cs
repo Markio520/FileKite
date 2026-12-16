@@ -23,20 +23,26 @@ public partial class App
     {
         if (closing || shell == null) return;
         var settings = Preferences.Current;
-        if (!settings.Wheel.Enabled)
+        if (!settings.Wheel.Enabled && !settings.FloatingShelf.Enabled)
         {
+            ApplyFloatingShelfPreferences();
+            trayDrop?.SetPressSource(null);
             DisposeWheel();
             return;
         }
         var iconDirectory = Path.Combine(ProfileDirectory, "WheelIcons", "Native");
-        if (!ReferenceEquals(cachedWheelPages, settings.Wheel.Pages))
+        if (settings.Wheel.Enabled && !ReferenceEquals(cachedWheelPages, settings.Wheel.Pages))
         {
             cachedWheelPages = settings.Wheel.Pages;
             wheelIconLoad?.Cancel();
             wheelIconLoad = new CancellationTokenSource();
             _ = PrepareWheelIconsAsync(settings.Wheel, iconDirectory, wheelIconLoad);
         }
-        wheelController ??= new(WindowHandle, action => _ = RunWheelActionAsync(action), WheelLabel, iconDirectory);
+        if (wheelController is null)
+        {
+            wheelController = new(WindowHandle, action => _ = RunWheelActionAsync(action), WheelLabel, iconDirectory);
+            wheelController.SystemAppearanceChanged += QueueFloatingShelfThemeRefresh;
+        }
         bool light = WorkspaceMaterials.IsActiveLightTheme(settings);
         uint? accentArgb = null;
         if (WorkspaceMaterials.ThemeBrush(light ? Microsoft.UI.Xaml.ElementTheme.Light : Microsoft.UI.Xaml.ElementTheme.Dark, "WorkspaceAccentBrush")
@@ -47,6 +53,8 @@ public partial class App
         }
         wheelController.Configure(settings.Wheel, GlobalInputPaused, !light,
             InterfaceText.ResolvedLanguage(settings.Language), accentArgb, AppIconAssets.Png(settings.AppIcon), settings.Animations);
+        ApplyFloatingShelfPreferences();
+        trayDrop?.SetPressSource(wheelController);
     }
 
     private void DisposeWheel()
@@ -98,10 +106,12 @@ public partial class App
             }
             var page = ((MainWindow)Window).WorkspacePage;
             if (action.Id == "fk-search") { app.ToggleLauncher(); return; }
+            if (action.Id == "fk-shelf") { await app.InvokeShelfAsync(ShelfCommand.Toggle); return; }
+            if (action.Id == "fk-shelf-add") { await app.InvokeShelfAsync(ShelfCommand.Collect); return; }
             if (action.Id == "fk-mem")
             {
                 if (page is not null) await page.ReleaseWorkspaceMemoryAsync();
-                else await Bootstrap.MemoryReclaimer.TrimAsync();
+                else await app.ReleaseUnusedMemoryAsync();
                 return;
             }
             if (action.Id is "fk-stage" or "fk-convert" or "fk-rename" or "fk-unlock")

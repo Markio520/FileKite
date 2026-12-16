@@ -577,7 +577,7 @@
         </ResourceDictionary>
     </ContentDialog.Resources>
 
-    <Grid x:Name="DialogLayout" Width="920" Height="604" UseLayoutRounding="True" Background="{ThemeResource WorkspaceDialogBrush}" CornerRadius="14" PreviewKeyDown="Dialog_PreviewKeyDown">
+    <Grid x:Name="DialogLayout" Width="920" Height="604" UseLayoutRounding="True" Background="{ThemeResource WorkspaceDialogBrush}" CornerRadius="14" PreviewKeyDown="Dialog_PreviewKeyDown" PreviewKeyUp="Dialog_PreviewKeyUp">
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="SidebarColumn" Width="216" />
             <ColumnDefinition Width="*" />
@@ -613,8 +613,10 @@
             </Grid>
         </Border>
         <Grid x:Name="DetailPane" Grid.Column="1" Background="{ThemeResource SettingsCanvasBrush}">
-            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-            <Border x:Name="HeadingDivider" BorderBrush="{ThemeResource SettingsCardBorderBrush}" BorderThickness="0,0,0,1" Background="{ThemeResource SettingsElevatedCardBrush}">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+            <InfoBar x:Name="MessageBar" IsOpen="False" IsClosable="True" IsIconVisible="True"
+                     AutomationProperties.LiveSetting="Polite" />
+            <Border x:Name="HeadingDivider" Grid.Row="1" BorderBrush="{ThemeResource SettingsCardBorderBrush}" BorderThickness="0,0,0,1" Background="{ThemeResource SettingsElevatedCardBrush}">
                 <StackPanel x:Name="HeadingArea" Margin="34,20,24,14" Spacing="4">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -645,11 +647,9 @@
                     <TextBox x:Name="CompactSearch" Visibility="Collapsed" FontSize="12.5" MinHeight="32" CornerRadius="8" Margin="0,4,0,2"
                              Background="{ThemeResource WorkspaceFieldBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}"
                              TextChanged="SettingsSearch_Changed" AutomationProperties.AutomationId="Settings.CompactSearch" />
-                    <InfoBar x:Name="MessageBar" IsOpen="False" IsClosable="True" IsIconVisible="True" Margin="0,3,0,0"
-                             AutomationProperties.LiveSetting="Polite" />
                 </StackPanel>
             </Border>
-            <ScrollViewer x:Name="PageScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
+            <ScrollViewer x:Name="PageScroll" Grid.Row="2" HorizontalScrollBarVisibility="Disabled"
                           HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto" VerticalScrollMode="Auto">
                 <Grid x:Name="BodyInset" Padding="34,18,34,32">
                     <StackPanel x:Name="SectionsHost" Spacing="22" />
@@ -657,7 +657,7 @@
                                HorizontalAlignment="Center" Margin="12,32" TextAlignment="Center" />
                 </Grid>
             </ScrollViewer>
-            <Border x:Name="WheelHost" Grid.RowSpan="2" Visibility="Collapsed" />
+            <Border x:Name="WheelHost" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed" />
         </Grid>
         <Grid x:Name="ConfirmationLayer" Grid.ColumnSpan="2" Background="{ThemeResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed" Padding="16" CornerRadius="14" XYFocusKeyboardNavigation="Enabled">

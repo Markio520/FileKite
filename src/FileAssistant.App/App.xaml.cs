@@ -15,6 +15,7 @@ namespace FileAssistant.App;
 /// </summary>
 public partial class App : Application
 {
+    private static Features.Workspace.WorkspaceViewModel conversionInput = null!, namingInput = null!;
     private Indexing.Windows.SharedIndexEngine? indexRuntime;
     private Mutex? instanceMutex;
     private bool closing;
@@ -41,15 +42,27 @@ public partial class App : Application
     public static Features.Workspace.WorkspaceViewModel CopyInput { get; private set; } = null!;
     public static Features.Search.SearchViewModel Search { get; private set; } = null!;
     public static Core.Engines.IFileProcessingService FileProcessing { get; private set; } = null!;
-    public static Features.Convert.ConversionViewModel Conversion { get; private set; } = null!;
-    public static Features.Organize.CopyViewModel Copy { get; private set; } = null!;
-    public static Features.CreateOrRename.NamingViewModel Naming { get; private set; } = null!;
-    public static Features.SpaceAnalysis.SpaceAnalysisViewModel Space { get; private set; } = null!;
-    public static Features.Cleanup.CleanupViewModel Cleanup { get; private set; } = null!;
+    private static Lazy<Features.Convert.ConversionViewModel> conversion = null!;
+    public static Features.Convert.ConversionViewModel Conversion => conversion.Value;
+    internal static Features.Convert.ConversionViewModel? LoadedConversion => conversion.IsValueCreated ? Conversion : null;
+    private static Lazy<Features.Organize.CopyViewModel> copy = null!;
+    public static Features.Organize.CopyViewModel Copy => copy.Value;
+    internal static Features.Organize.CopyViewModel? LoadedCopy => copy.IsValueCreated ? Copy : null;
+    private static Lazy<Features.CreateOrRename.NamingViewModel> naming = null!;
+    public static Features.CreateOrRename.NamingViewModel Naming => naming.Value;
+    internal static Features.CreateOrRename.NamingViewModel? LoadedNaming => naming.IsValueCreated ? Naming : null;
+    private static Lazy<Features.SpaceAnalysis.SpaceAnalysisViewModel> space = null!;
+    public static Features.SpaceAnalysis.SpaceAnalysisViewModel Space => space.Value;
+    internal static Features.SpaceAnalysis.SpaceAnalysisViewModel? LoadedSpace => space.IsValueCreated ? Space : null;
+    private static Lazy<Features.Cleanup.CleanupViewModel> cleanup = null!;
+    public static Features.Cleanup.CleanupViewModel Cleanup => cleanup.Value;
+    internal static Features.Cleanup.CleanupViewModel? LoadedCleanup => cleanup.IsValueCreated ? Cleanup : null;
     internal static Core.Features.Cleanup.ICleanupService FileLockService { get; private set; } = null!;
     public static Features.Outputs.OutputsViewModel Outputs { get; private set; } = null!;
     public static Features.Tasks.ProcessingJobsViewModel Jobs { get; private set; } = null!;
-    public static Features.Settings.EnginesViewModel EngineSettings { get; private set; } = null!;
+    private static Lazy<Features.Settings.EnginesViewModel> engineSettings = null!;
+    public static Features.Settings.EnginesViewModel EngineSettings => engineSettings.Value;
+    internal static Features.Settings.EnginesViewModel? LoadedEngineSettings => engineSettings.IsValueCreated ? EngineSettings : null;
     public static Features.Settings.AppearanceViewModel Appearance { get; private set; } = null!;
     internal static Features.Settings.PaneWidthPreferences PaneWidths { get; private set; } = null!;
     /// <summary>
@@ -164,15 +177,23 @@ public partial class App : Application
             placement = new(ProfileDirectory);
             await placement.RestoreAsync(Window.AppWindow);
             placement.Observe(Window.AppWindow);
-            Window.AppWindow.Changed += (w, _) => placement.Observe(w);
+            mainSuspended = BackgroundLaunch || standaloneLaunch;
+            UpdateIndexActivity();
+            Window.Activated += OnMainActivationChanged;
+            Window.AppWindow.Changed += (w, change) =>
+            {
+                placement.Observe(w);
+                if (change.DidVisibilityChange || change.DidPresenterChange || change.DidSizeChange)
+                    UpdateWindowActivity();
+            };
             InstallDesktopShell();
             collectionsLoading = LoadCollectionsStaggeredAsync(lifetime.Token);
             activationDispatch = inbox.RunAsync(DispatchExplorerAsync, lifetime.Token);
             Window.AppWindow.Closing += OnWindowClosing;
-            Window.Activated += CheckUpdateOnFirstActivation;
+            StartUpdateChecks();
             if (!standaloneLaunch && Preferences.Current.PrewarmIndex)
                 indexWarmup = WarmIndexAsync(waitForFrame: !BackgroundLaunch);
-            if (!BackgroundLaunch && !standaloneLaunch) Window.Activate();
+            if (!BackgroundLaunch && !standaloneLaunch) { Window.Activate(); CheckUpdatesWhenDue(); }
             else if (standaloneLaunch) Window.Activated += WarmAfterUnlockLaunch;
 
         }
@@ -192,7 +213,7 @@ public partial class App : Application
         await Workspace.LoadCollectionAsync();
         try { await Task.Delay(250, stop); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
-        await Task.WhenAll(CopyInput.LoadCollectionAsync(), Conversion.Input.LoadCollectionAsync(), Naming.Input.LoadCollectionAsync());
+        await Task.WhenAll(CopyInput.LoadCollectionAsync(), conversionInput.LoadCollectionAsync(), namingInput.LoadCollectionAsync());
     }
 
     private void WarmAfterUnlockLaunch(object sender, WindowActivatedEventArgs args)
@@ -207,21 +228,19 @@ public partial class App : Application
         try
         {
             await collections.WaitAsync(stop);
-            await ScheduleBackgroundTrimAsync(2000);
-            if (!warmup.IsCompleted)
-            {
-                await warmup.WaitAsync(stop);
-                await ScheduleBackgroundTrimAsync(2000);
-            }
+            // A warm start opens the saved indexes after the first frame. Reclaim only once
+            // after that work, so it doesn't immediately fault the startup pages back in.
+            await warmup.WaitAsync(stop);
+            await ScheduleBackgroundTrimAsync(2500, afterStartup: true);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
-    private async void OnWindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e)
+    private void OnWindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e)
     {
         if (closed) return;
         e.Cancel = true;
-        await RequestExitAsync(forceQuit: false);
+        DispatcherQueue.TryEnqueue(() => _ = RequestExitAsync(forceQuit: false));
     }
 
     private Task RequestExitAsync(bool forceQuit) => ExitGracefullyAsync(forceQuit, launchUpdater: null);
@@ -237,6 +256,7 @@ public partial class App : Application
         catch (Exception error) { ReportFailure(error); return; }
         finally { decidingClose = false; }
         closing = true;
+        Controls.WorkspaceToast.DismissImmediate();
         CancelBackgroundTrim();
         foreach (var window in locksmithWindows.ToArray()) window.Close();
         trayMenu?.HideForShutdown();
@@ -244,35 +264,43 @@ public partial class App : Application
         Search.Deactivate();
         Workspace.CancelLoadingCommand.Execute(null);
         CopyInput.CancelLoadingCommand.Execute(null);
-        Conversion.Input.CancelLoadingCommand.Execute(null);
-        Conversion.CancelCommand.Execute(null);
-        Copy.CancelCommand.Execute(null);
-        Naming.Input.CancelLoadingCommand.Execute(null);
-        Naming.CancelCommand.Execute(null);
+        conversionInput.CancelLoadingCommand.Execute(null);
+        LoadedConversion?.CancelCommand.Execute(null);
+        LoadedCopy?.CancelCommand.Execute(null);
+        namingInput.CancelLoadingCommand.Execute(null);
+        LoadedNaming?.CancelCommand.Execute(null);
+        // Migration owns the source/target switch. Wait for the engine's commit or rollback before exit.
+        var migrationStopping = Task.WhenAll(Jobs.Items.Where(job => job.RequiresShutdownWait && job.IsRunning)
+            .ToArray().Select(job => job.CancelAndWaitAsync()));
         var duplicatesStopping = ((MainWindow)Window).WorkspacePage?.StopDuplicatesAsync();
-        var spaceStopping = Space.StopAsync();
-        var cleanupStopping = Cleanup.StopAsync();
-        EngineSettings.CancelCommand.Execute(null);
+        var spaceStopping = LoadedSpace?.StopAsync();
+        var cleanupStopping = LoadedCleanup?.StopAsync();
+        LoadedEngineSettings?.CancelCommand.Execute(null);
         try
         {
-            if (placement is not null) await placement.SaveAsync(Window.AppWindow);
+            await SaveWindowPlacementAsync();
             Window.AppWindow.Hide();
-            var completing = new Task?[] { Conversion.RunCommand.ExecutionTask, Conversion.BuildPlanCommand.ExecutionTask,
-                Copy.RunCommand.ExecutionTask, Copy.BuildPlanCommand.ExecutionTask, Copy.WaitForIdleAsync(),
-                Naming.WaitForIdleAsync(), duplicatesStopping, spaceStopping, cleanupStopping, EngineSettings.DownloadVideoCommand.ExecutionTask,
-                EngineSettings.DownloadOfficeCommand.ExecutionTask, collectionsLoading };
+            var completing = new Task?[] { LoadedConversion?.RunCommand.ExecutionTask, LoadedConversion?.BuildPlanCommand.ExecutionTask,
+                LoadedCopy?.RunCommand.ExecutionTask, LoadedCopy?.BuildPlanCommand.ExecutionTask, LoadedCopy?.WaitForIdleAsync(),
+                LoadedNaming?.WaitForIdleAsync(), duplicatesStopping, spaceStopping, migrationStopping, cleanupStopping, LoadedEngineSettings?.DownloadVideoCommand.ExecutionTask,
+                LoadedEngineSettings?.DownloadOfficeCommand.ExecutionTask, collectionsLoading, inlineRename };
             // One failed or cancelled job must not bypass the other shutdown work and the collection flush.
             try { await Task.WhenAll(completing.OfType<Task>()); }
             catch (OperationCanceledException) { }
             catch (Exception error) { ReportFailure(error); }
-            await Task.WhenAll(Workspace.FlushCollectionAsync(), CopyInput.FlushCollectionAsync(), Conversion.Input.FlushCollectionAsync(), Naming.Input.FlushCollectionAsync());
-            if (Workspace.HasUnsavedCollection || CopyInput.HasUnsavedCollection || Conversion.Input.HasUnsavedCollection || Naming.Input.HasUnsavedCollection)
-            { ResumeAfterFailedClose(); return; }
+            await launcherPathUpdate;
+            await Task.WhenAll(Workspace.FlushCollectionAsync(), CopyInput.FlushCollectionAsync(), conversionInput.FlushCollectionAsync(), namingInput.FlushCollectionAsync());
+            if ((Workspace.HasUnsavedCollection || CopyInput.HasUnsavedCollection || conversionInput.HasUnsavedCollection || namingInput.HasUnsavedCollection) &&
+                (launchUpdater is not null || !await ConfirmExitWithUnsavedCollectionsAsync()))
+            {
+                ResumeAfterFailedClose();
+                return;
+            }
             await Search.FlushPreferencesAsync();
             await Appearance.FlushPreferencesAsync();
             await PaneWidths.FlushAsync();
             await Preferences.FlushAsync();
-            await Space.ReleaseIndexViewAsync();
+            if (LoadedSpace is { } loadedSpace) await loadedSpace.ReleaseIndexViewAsync();
             // Hand off only after settings and collections have been flushed successfully.
             launchUpdater?.Invoke();
             try
@@ -297,6 +325,7 @@ public partial class App : Application
             if (!lifetime.IsCancellationRequested) { ResumeAfterFailedClose(); return; }
         }
         launcher?.Release();
+        DisposeFloatingShelf();
         DisposeWheel();
         DisposeGlobalQuickLook();
         DisposeDoubleCtrlHook();
@@ -323,13 +352,31 @@ public partial class App : Application
         ((MainWindow)Window).WorkspacePage?.RestoreDuplicatesAfterFailedClose();
     }
 
+    internal static int IndexRevision { get; private set; }
+
+    internal Task ReleaseUnusedMemoryAsync(bool deep = false)
+    {
+        ReleaseIdleLauncher();
+        ReleaseIdleTrayMenu();
+        ((MainWindow)Window).WorkspacePage?.ReleaseIdleCache();
+        Features.Preview.FileThumbnail.ReleaseIdleCache();
+        Controls.ShellIconLoader.ReleaseCache();
+        return Bootstrap.MemoryReclaimer.TrimAsync(compactLoh: deep, trimWorkingSet: deep, token: Stopping);
+    }
+
     private void ObserveIndex(Indexing.Windows.SharedIndexEngine engine)
     {
         engine.Changed += root => DispatcherQueue.TryEnqueue(() =>
         {
             if (closing) return;
+            IndexRevision++;
             Search.IndexChanged(root);
-            Space.IndexChanged(root);
+            LoadedSpace?.IndexChanged(root);
+            trayMenu?.InvalidateIndex();
+            // An idle sync can map large pages. Small journal commits do not justify another trim.
+            if (mainSuspended && indexWarmup.IsCompleted && backgroundTrimCts is null &&
+                Bootstrap.MemoryReclaimer.ShouldReclaimAfterSync())
+                _ = ScheduleBackgroundTrimAsync(1800);
         });
     }
 
@@ -360,49 +407,84 @@ public partial class App : Application
             new Infrastructure.Persistence.JsonFileCollectionStore(Path.Combine(collectionsDirectory, "copy.json")));
         var paths = Infrastructure.Engines.EnginePaths.Installed with { Preferences = () => Preferences.Current };
         FileProcessing = new Infrastructure.Engines.LocalFileProcessingService(paths, Jobs.Slots);
-        EngineSettings = new(FileProcessing, new Infrastructure.Engines.EnginePackageInstaller(Infrastructure.Engines.EnginePaths.ExtensionsDirectory),
-            Infrastructure.Engines.EnginePackageCatalog.Ffmpeg, Infrastructure.Engines.EnginePackageCatalog.LibreOffice);
+        engineSettings = new(() =>
+        {
+            var model = new Features.Settings.EnginesViewModel(FileProcessing, new Infrastructure.Engines.EnginePackageInstaller(Infrastructure.Engines.EnginePaths.ExtensionsDirectory),
+                Infrastructure.Engines.EnginePackageCatalog.Ffmpeg, Infrastructure.Engines.EnginePackageCatalog.LibreOffice);
+            model.AvailabilityChanged += (_, _) => LoadedConversion?.RefreshCapabilities();
+            return model;
+        });
         Outputs = new(new Infrastructure.Windows.WindowsFileInteraction());
         CopyService = new(Path.Combine(profile, "CopyRecovery"));
         NamingService = new(Path.Combine(profile, "NamingRecovery"));
-        Copy = new(CopyService, CopyInput, Outputs, Jobs);
-        Conversion = new(FileProcessing, new(inputReader, Features.Workspace.WorkspaceInputPurpose.Conversion,
-            new Infrastructure.Persistence.JsonFileCollectionStore(Path.Combine(collectionsDirectory, "conversion.json"))), Outputs, Jobs, deferCapabilityProbe: true);
-        Naming = new(NamingService,
-            new(inputReader, Features.Workspace.WorkspaceInputPurpose.Rename, new Infrastructure.Persistence.JsonFileCollectionStore(Path.Combine(collectionsDirectory, "rename.json"))), Outputs, Jobs, new Infrastructure.FileSystem.DirectoryContentReader(), new Infrastructure.Windows.WindowsFileInteraction());
-        void SynchronizePathChanges(object? sender, IReadOnlyList<Core.Features.CreateOrRename.PathChange> changes)
+        copy = new(() =>
         {
-            if (changes.Count == 0) return;
-            foreach (var input in new[] { Workspace, CopyInput, Conversion.Input, Naming.Input }) input.ApplyPathChanges(changes);
-            Outputs.ApplyPathChanges(changes);
-            Search.FilePathsChanged(changes);
-            Cleanup.ApplyPathChanges(changes);
-            if (!closing) _ = Space.ApplyPathChangesAsync(changes);
+            var model = new Features.Organize.CopyViewModel(CopyService, CopyInput, Outputs, Jobs);
+            model.ApplyDefaults(null, Preferences.Current);
+            model.OutputsRequested += ShowOutputs;
+            model.PathsChanged += SynchronizePathChanges;
+            return model;
+        });
+        conversionInput = new(inputReader, Features.Workspace.WorkspaceInputPurpose.Conversion,
+            new Infrastructure.Persistence.JsonFileCollectionStore(Path.Combine(collectionsDirectory, "conversion.json")));
+        conversion = new(() =>
+        {
+            var model = new Features.Convert.ConversionViewModel(FileProcessing, conversionInput, Outputs, Jobs, deferCapabilityProbe: true);
+            model.ApplyDefaults(null, Preferences.Current);
+            model.OutputsRequested += ShowOutputs;
+            model.EngineManagementRequested += async (_, _) =>
+            {
+                if (((MainWindow)Window).WorkspacePage is { } page) await page.OpenSettingsAsync(selectEngines: true);
+            };
+            return model;
+        });
+        namingInput = new(inputReader, Features.Workspace.WorkspaceInputPurpose.Rename, new Infrastructure.Persistence.JsonFileCollectionStore(Path.Combine(collectionsDirectory, "rename.json")));
+        naming = new(() =>
+        {
+            var model = new Features.CreateOrRename.NamingViewModel(NamingService, namingInput, Outputs, Jobs, new Infrastructure.FileSystem.DirectoryContentReader(), new Infrastructure.Windows.WindowsFileInteraction());
+            model.ApplyDefaults(null, Preferences.Current);
+            model.OutputsRequested += ShowOutputs;
+            model.PathsChanged += SynchronizePathChanges;
+            model.FilesRemoved += SynchronizeRemovedPaths;
+            return model;
+        });
+        static void ShowOutputs(object? sender, int task)
+        {
+            Outputs.TaskId = task;
+            ((MainWindow)Window).WorkspacePage?.NavigateTo("outputs");
         }
-        Naming.PathsChanged += SynchronizePathChanges;
-        Copy.PathsChanged += SynchronizePathChanges;
-        Space = new(scanner, new Infrastructure.Windows.WindowsSpaceRecycler(() => WindowHandle),
-            new Infrastructure.Windows.WindowsFileInteraction(), Core.BundledLayout.AppDirectory,
-            preferences: () => Preferences.Current,
-            baselines: new Infrastructure.FileSystem.SpaceBaselineStore(Path.Combine(profile, "SpaceSnapshots")));
-        Naming.FilesRemoved += SynchronizeRemovedPaths;
-        Space.FilesRemoved += SynchronizeRemovedPaths;
+        space = new(() =>
+        {
+            var model = new Features.SpaceAnalysis.SpaceAnalysisViewModel(scanner, new Infrastructure.Windows.WindowsSpaceRecycler(() => WindowHandle),
+                new Infrastructure.Windows.WindowsFileInteraction(), Core.BundledLayout.AppDirectory,
+                preferences: () => Preferences.Current,
+                baselines: new Infrastructure.FileSystem.SpaceBaselineStore(Path.Combine(profile, "SpaceSnapshots"))) { JobQueue = Jobs };
+            model.FilesRemoved += SynchronizeRemovedPaths;
+            model.PauseLiveRefresh(mainSuspended);
+            return model;
+        });
         duplicatesRemoved += SynchronizeRemovedPaths;
         FileLockService = new Infrastructure.Cleanup.CleanupService(Path.Combine(AppContext.BaseDirectory, "FileAssistant.CleanupHost.exe"));
-        Cleanup = new(FileLockService, Jobs);
-        Cleanup.FilesRemoved += SynchronizeRemovedPaths;
-        Cleanup.SoftwareChanged += (_, _) => { if (!closing) _ = Space.RefreshAfterCleanupAsync(); Search.FilePathsChanged(); };
+        cleanup = new(() =>
+        {
+            var model = new Features.Cleanup.CleanupViewModel(FileLockService, Jobs);
+            model.ApplyDefaults(null, Preferences.Current);
+            model.FilesRemoved += SynchronizeRemovedPaths;
+            model.FilesRequested += (_, _) => ((MainWindow)Window).WorkspacePage?.NavigateTo("cleanup");
+            model.SoftwareChanged += (_, _) => { if (!closing) _ = LoadedSpace?.RefreshAfterCleanupAsync(); Search.FilePathsChanged(); };
+            return model;
+        });
         void SynchronizeRemovedPaths(object? sender, IReadOnlyList<string> removed)
         {
             if (removed.Count == 0) return;
-            var reason = ReferenceEquals(sender, Space) ? "已移入回收站，原路径已失效。" : null;
-            foreach (var input in new[] { Workspace, CopyInput, Conversion.Input, Naming.Input }) input.ApplyPathChanges([], removed, reason);
+            var reason = ReferenceEquals(sender, LoadedSpace) ? "已移入回收站，原路径已失效。" : null;
+            foreach (var input in new[] { Workspace, CopyInput, conversionInput, namingInput }) input.ApplyPathChanges([], removed, reason);
             Outputs.ApplyPathChanges([], removed);
             Search.FilePathsChanged(removed: removed);
-            if (!ReferenceEquals(sender, Cleanup)) Cleanup.ApplyPathChanges([], removed);
-            if (!closing && !ReferenceEquals(sender, Space)) _ = Space.ApplyPathChangesAsync(removed: removed);
+            UpdateLauncherPaths([], removed);
+            if (!ReferenceEquals(sender, LoadedCleanup)) LoadedCleanup?.ApplyPathChanges([], removed);
+            if (!closing && !ReferenceEquals(sender, LoadedSpace)) _ = LoadedSpace?.ApplyPathChangesAsync(removed: removed);
         }
-        EngineSettings.AvailabilityChanged += (_, _) => Conversion.RefreshCapabilities();
         Search = new(searchService, () => Workspace.SearchEntries, async files =>
             await Features.FileInput.FileCollectionDialogs.ImportAsync(Workspace, Core.Features.FileCollections.FileCollectionBundle.FromFiles(files), (Microsoft.UI.Xaml.FrameworkElement)Window.Content)
                 ?? new([], "已取消加入暂存区。"), new Infrastructure.Windows.WindowsFileInteraction(),

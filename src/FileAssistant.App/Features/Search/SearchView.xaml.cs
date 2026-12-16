@@ -12,7 +12,14 @@ namespace FileAssistant.App.Features.Search;
 
 public sealed partial class SearchView : UserControl
 {
-    private bool active;
+    private async void PresetName_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Enter) return;
+        e.Handled = true;
+        if (ViewModel.SavePresetCommand.CanExecute(null)) await ViewModel.SavePresetCommand.ExecuteAsync(null);
+    }
+
+    private bool active, composingQuery;
     private bool choosingFolder;
     private object? savedResults;
     private double savedVerticalOffset;
@@ -21,6 +28,12 @@ public sealed partial class SearchView : UserControl
     private SearchResultItem[]? indexSelection;
     private SearchResultItem? indexDetail;
     private double indexOffset;
+    private ScrollViewer? resultScroll;
+    private SearchResultItem? scrollAnchor;
+    private int anchorIndex;
+    private double priorOffset;
+    private bool restoringScroll;
+    private int activation;
     public SearchViewModel ViewModel => App.Search;
     public event EventHandler<FileInputTransferEventArgs>? FilesForConversionRequested;
     public event EventHandler<FileInputTransferEventArgs>? FilesForCopyRequested;
@@ -29,17 +42,26 @@ public sealed partial class SearchView : UserControl
     public SearchView()
     {
         InitializeComponent();
+        ResultsList.AddHandler(UIElement.DoubleTappedEvent, new DoubleTappedEventHandler(Results_DoubleTapped), true);
         Loaded += (_, _) =>
         {
+            ResultsList.ApplyTemplate();
+            resultScroll = FindScrollViewer(ResultsList);
+            if (resultScroll is not null) resultScroll.ViewChanged += ResultScrollChanged;
+            ViewModel.ReadSelection = ReadSelection;
             ViewModel.PropertyChanged += SearchState_Changed;
             ViewModel.IndexRowsChanging += SaveIndexSelection;
             ViewModel.IndexRowsChanged += RestoreIndexSelection;
             WorkspaceLocalization.LanguageChanged += SearchLanguage_Changed;
+            UpdatePresetPrompt();
             UpdateSearchChrome();
             if (active) StartLocationNavigation();
         };
         Unloaded += (_, _) =>
         {
+            if (resultScroll is not null) resultScroll.ViewChanged -= ResultScrollChanged;
+            resultScroll = null;
+            if (ViewModel.ReadSelection == ReadSelection) ViewModel.ReadSelection = null;
             ViewModel.PropertyChanged -= SearchState_Changed;
             ViewModel.IndexRowsChanging -= SaveIndexSelection;
             ViewModel.IndexRowsChanged -= RestoreIndexSelection;
@@ -48,9 +70,32 @@ public sealed partial class SearchView : UserControl
         };
     }
 
+    private IReadOnlyList<SearchResultItem> ReadSelection() => ResultsList.SelectedItems.OfType<SearchResultItem>().ToArray();
+
+    private void ResultScrollChanged(object? sender, ScrollViewerViewChangedEventArgs args)
+    {
+        if (resultScroll is not { } scroll) return;
+        var previous = priorOffset;
+        priorOffset = scroll.VerticalOffset;
+        if (!active || restoringScroll || indexSelection is not null || ViewModel.HasPageError ||
+            scroll.ScrollableHeight <= 0 || MarqueeSelection.GetIsSelecting(ResultsList)) return;
+        if (priorOffset > previous && scroll.ScrollableHeight - priorOffset <= 160 && ViewModel.CanLoadMore)
+            ViewModel.LoadMoreCommand.Execute(null);
+        else if (priorOffset < previous && priorOffset <= 160 && ViewModel.CanLoadPrevious)
+            ViewModel.LoadPreviousCommand.Execute(null);
+    }
+
     private static string T(string zh, string en) => Settings.InterfaceText.Get(zh, en);
+    private void UpdatePresetPrompt()
+    {
+        // Only the first row is UI text. The remaining rows are user-defined names.
+        ViewModel.PresetOptions[0] = new(-1, T("选择常用条件", "Choose a saved search"));
+        PresetPicker.RefreshDisplayOptions();
+    }
+
     private void SearchLanguage_Changed(object? sender, EventArgs e)
     {
+        UpdatePresetPrompt();
         if (LocationsTree.RootNodes.Count >= 2)
         {
             LocationsTree.RootNodes[0].Content = new SearchLocationNode(T("全部索引", "All indexed"), "", "\uE774", Scope: SearchScope.Everything);
@@ -61,16 +106,21 @@ public sealed partial class SearchView : UserControl
     public void Activate(bool focusQuery = true)
     {
         active = true;
+        var current = ++activation;
         ViewModel.Activate();
         StartLocationNavigation();
         if (focusQuery) QueryBox.Focus(FocusState.Programmatic);
         // Restore after the collapsed page has been measured, only for the same result collection.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (!active || !ReferenceEquals(savedResults, ViewModel.Results)) return;
+            if (!active || activation != current || !ReferenceEquals(savedResults, ViewModel.Results)) return;
             ResultsList.UpdateLayout();
-            FindScrollViewer(ResultsList)?.ChangeView(null, savedVerticalOffset, null, true);
+            restoringScroll = true;
+            priorOffset = savedVerticalOffset;
+            (resultScroll ?? FindScrollViewer(ResultsList))?.ChangeView(null, savedVerticalOffset, null, true);
             ResultsViewport.ChangeView(savedHorizontalOffset, null, null, true);
+            savedResults = null;
+            DispatcherQueue.TryEnqueue(() => restoringScroll = false);
         });
     }
     public void Deactivate()
@@ -78,7 +128,7 @@ public sealed partial class SearchView : UserControl
         if (!active) return;
         active = false;
         savedResults = ViewModel.Results;
-        savedVerticalOffset = FindScrollViewer(ResultsList)?.VerticalOffset ?? 0;
+        savedVerticalOffset = (resultScroll ?? FindScrollViewer(ResultsList))?.VerticalOffset ?? 0;
         savedHorizontalOffset = ResultsViewport.HorizontalOffset;
         ViewModel.Deactivate();
         StopLocationNavigation();
@@ -132,7 +182,10 @@ public sealed partial class SearchView : UserControl
     {
         indexSelection = ResultsList.SelectedItems.OfType<SearchResultItem>().ToArray();
         indexDetail = ViewModel.SelectedItem;
-        indexOffset = FindScrollViewer(ResultsList)?.VerticalOffset ?? 0;
+        indexOffset = resultScroll?.VerticalOffset ?? 0;
+        anchorIndex = (ResultsList.ItemsPanelRoot as ItemsStackPanel)?.FirstVisibleIndex ?? -1;
+        if (ViewModel.PreviousPageAnchor is { } ordinary) anchorIndex = Math.Max(ordinary, anchorIndex);
+        scrollAnchor = anchorIndex >= 0 && anchorIndex < ViewModel.Results.Count ? ViewModel.Results[anchorIndex] : null;
     }
 
     private void RestoreIndexSelection()
@@ -154,9 +207,23 @@ public sealed partial class SearchView : UserControl
                 if (ViewModel.SelectedItem != detail || ViewModel.SelectionCount != wanted.Count || lastSearchSelCount != wanted.Count)
                     UpdateResultSelection(detail);
             }
-            var scroll = FindScrollViewer(ResultsList);
-            if (scroll is not null && Math.Abs(scroll.VerticalOffset - indexOffset) > 0.5)
+            if (resultScroll is not { } scroll) return;
+            var next = scrollAnchor is null ? -1 : ViewModel.Results.IndexOf(scrollAnchor);
+            if (next >= 0 && next != anchorIndex && (indexOffset > 0 || ViewModel.PreviousPageAnchor.HasValue))
+            {
+                // Keep the same realized file under the pointer when recycling a page.
+                var height = ResultsList.ContainerFromIndex(anchorIndex) is ListViewItem row && row.ActualHeight > 0
+                    ? row.ActualHeight + row.Margin.Top + row.Margin.Bottom : 42;
+                indexOffset = Math.Max(0, indexOffset + (next - anchorIndex) * height);
+            }
+            scrollAnchor = null;
+            ResultsList.UpdateLayout();
+            if (Math.Abs(scroll.VerticalOffset - indexOffset) > 0.5)
+            {
+                restoringScroll = true;
                 scroll.ChangeView(null, indexOffset, null, true);
+                DispatcherQueue.TryEnqueue(() => restoringScroll = false);
+            }
         }
         finally { indexSelection = null; indexDetail = null; }
     }
@@ -194,11 +261,11 @@ public sealed partial class SearchView : UserControl
 
     private async Task OpenSearchQuickLookAsync(bool compare = false)
     {
-        var selected = SelectedSearchFiles().Where(f => !f.IsFolder).ToArray();
+        var selected = SelectedSearchFiles();
         if (selected.Length > 0) await Preview.QuickLookDialog.ShowAsync(this, selected, 0, compare: compare, contentQuery: ViewModel.PreviewContent);
     }
     private async void Add_Click(object sender, RoutedEventArgs e) => await ViewModel.AddSelectionAsync(ResultsList.SelectedItems.OfType<SearchResultItem>().ToArray());
-    private SearchFile[] SelectedSearchFiles() => ResultsList.SelectedItems.OfType<SearchResultItem>().Select(item => item.File).ToArray();
+    internal SearchFile[] SelectedSearchFiles() => ResultsList.SelectedItems.OfType<SearchResultItem>().Select(item => item.File).ToArray();
     private void ConvertSelection_Click(object sender, RoutedEventArgs e)
     { if (SelectedSearchFiles() is { Length: > 0 } files) FilesForConversionRequested?.Invoke(this, new(files)); }
     private void RenameSelection_Click(object sender, RoutedEventArgs e)
@@ -216,7 +283,16 @@ public sealed partial class SearchView : UserControl
     private void OpenSelected_Click(object sender, RoutedEventArgs e) { if (ViewModel.SelectedItem is { } item) ViewModel.OpenFile(item); }
     private void RevealSelected_Click(object sender, RoutedEventArgs e) { if (ViewModel.SelectedItem is { } item) ViewModel.OpenLocation(item); }
     private void ResultsHeader_SizeChanged(object sender, SizeChangedEventArgs e) => ResultsHeaderRow.Height = new GridLength(e.NewSize.Height);
-    private void ResultsViewport_SizeChanged(object sender, SizeChangedEventArgs e) => ViewModel.ColumnWidths.FitViewport(e.NewSize.Width);
+    private void ResultsViewport_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var width = e.NewSize.Width;
+        ViewModel.ColumnWidths.FitViewport(width);
+        IslandSecondary.Visibility = SearchSelectHint.Visibility = width < 720 ? Visibility.Collapsed : Visibility.Visible;
+        IslandMore.Visibility = width < 720 ? Visibility.Visible : Visibility.Collapsed;
+        SearchIslandSummaryText.Visibility = IslandDivider.Visibility = width < 450 ? Visibility.Collapsed : Visibility.Visible;
+        IslandPrimary.Visibility = width < 270 ? Visibility.Collapsed : Visibility.Visible;
+        MorePreview.Visibility = width < 270 ? Visibility.Visible : Visibility.Collapsed;
+    }
     private void Column_ResizeRequested(object? sender, double delta)
         => ViewModel.ColumnWidths.Resize((string)((FrameworkElement)sender!).Tag, delta);
 
@@ -245,25 +321,26 @@ public sealed partial class SearchView : UserControl
         }
         var selection = ResultsList.SelectedItems.OfType<SearchResultItem>().ToArray();
         var menu = new MenuFlyout();
-        MenuFlyoutItem Item(string text, string glyph, Action action, bool enabled = true)
+        MenuFlyoutItem Item(string text, string glyph, Action action, bool enabled = true, string keys = "")
         {
-            var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph }, IsEnabled = enabled };
-            item.Click += (_, _) => action();
+            var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph }, IsEnabled = enabled, KeyboardAcceleratorTextOverride = keys };
+            item.Click += (_, _) => { if (active && ViewModel.IsCurrentSelection(selection)) action(); };
             return item;
         }
-        menu.Items.Add(Item(target.File.IsFolder ? T("打开文件夹", "Open folder") : T("打开文件", "Open file"), "\uE8E5", () => ViewModel.OpenFile(target), selection.Length == 1));
-        menu.Items.Add(Item(T("打开所在文件夹", "Open containing folder"), "\uED25", () => ViewModel.OpenLocation(target), selection.Length == 1));
+        menu.Items.Add(Item(target.File.IsFolder ? T("打开文件夹", "Open folder") : T("打开文件", "Open file"), "\uE8E5", () => ViewModel.OpenFile(target), selection.Length == 1, "Enter"));
+        menu.Items.Add(Item(T("快速预览", "Quick Look"), "\uE890", async () => await OpenSearchQuickLookAsync(), selection.Length > 0, App.Preferences.Current.Shortcuts.QuickLook));
+        menu.Items.Add(Item(T("打开所在文件夹", "Open containing folder"), "\uED25", () => ViewModel.OpenLocation(target), selection.Length == 1, "Ctrl+Enter"));
         menu.Items.Add(Item(target.File.IsFolder ? T("在此目录查重", "Find duplicates here") : T("查找相同副本", "Find duplicate copies"), "\uE721",
             () => App.ShowDuplicates(target.File.IsFolder ? target.File.FullPath : null, target.File.IsFolder ? null : target.File.FullPath), selection.Length == 1));
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Item(T("复制完整路径", "Copy full path"), "\uE8C8", () => ViewModel.CopySelection(selection, false)));
+        menu.Items.Add(Item(T("复制完整路径", "Copy full path"), "\uE8C8", () => ViewModel.CopySelection(selection, false), keys: "Ctrl+C"));
         menu.Items.Add(Item(T("复制文件名", "Copy file name"), "\uE8A5", () => ViewModel.CopySelection(selection, true)));
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Item(T("加入暂存区", "Add to Staging"), "\uE710", async () => await ViewModel.AddSelectionAsync(selection), ViewModel.CanAdd));
+        menu.Items.Add(Item(T("加入暂存区", "Add to Staging"), "\uE710", async () => await ViewModel.AddSelectionAsync(selection), ViewModel.CanAdd, "Ctrl+S"));
         menu.Items.Add(Item(T("用于格式转换", "Send to Convert"), "\uE8AB", () => FilesForConversionRequested?.Invoke(this, new(selection.Select(item => item.File).ToArray()))));
         menu.Items.Add(Item(T("用于批量改名", "Send to Rename"), "\uE70F", () => FilesForNamingRequested?.Invoke(this, new(selection.Select(item => item.File).ToArray()))));
         menu.Items.Add(Item(T("用于复制与整理", "Send to Copy & organize"), "\uE8C8", () => FilesForCopyRequested?.Invoke(this, new(selection.Select(item => item.File).ToArray()))));
-        menu.Items.Add(Item(T("加入清理清单", "Add to Cleanup"), "\uE74D", () => App.Cleanup.AddPaths(selection.Select(item => item.File.FullPath), navigate: true), !App.Cleanup.IsBusy));
+        menu.Items.Add(Item(T("加入清理清单", "Add to Cleanup"), "\uE74D", () => App.Cleanup.AddPaths(selection.Select(item => item.File.FullPath), navigate: true), App.LoadedCleanup?.IsBusy != true));
         if (pointer) menu.ShowAt(ResultsList, new FlyoutShowOptions { Position = position });
         else menu.ShowAt(container ?? (FrameworkElement)ResultsList);
         e.Handled = true;
@@ -274,12 +351,20 @@ public sealed partial class SearchView : UserControl
         if (!ViewModel.CanUseResults || ResultContainer(e.OriginalSource)?.Content is not SearchResultItem item) return;
         e.Handled = true;
         if (item.File.IsFolder) ViewModel.OpenFile(item);
-        else await FileActivation.OpenAsync(this, item.File);
+        else await FileActivation.OpenAsync(this, item.File, ViewModel.PreviewContent);
     }
     private void Open_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
     {
         if (ResultsList.SelectedItems.Count == 1 && ViewModel.SelectedItem is { } item) ViewModel.OpenFile(item);
         e.Handled = true;
+    }
+    private async void ResultAction_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
+    {
+        if (!active || !ViewModel.CanUseResults || ResultsList.SelectedItems.Count == 0) return;
+        e.Handled = true;
+        if (sender.Key == Windows.System.VirtualKey.C) ViewModel.CopySelection(ReadSelection(), false);
+        else if (sender.Key == Windows.System.VirtualKey.S) await ViewModel.AddSelectionAsync(ReadSelection());
+        else if (ResultsList.SelectedItems.Count == 1 && ViewModel.SelectedItem is { } item) ViewModel.OpenLocation(item);
     }
     private void SortHeader_Click(object sender, RoutedEventArgs e) => ViewModel.SortBy((SearchSort)int.Parse((string)((Button)sender).Tag));
     private void ClearDate_Click(object sender, RoutedEventArgs e)
@@ -290,6 +375,34 @@ public sealed partial class SearchView : UserControl
     private void SelectAll_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { ResultsList.SelectAll(); args.Handled = true; }
     private void Refresh_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     { if (ViewModel.RefreshCommand.CanExecute(null)) ViewModel.RefreshCommand.Execute(null); RefreshLocations(); args.Handled = true; }
-    private void Query_CompositionStarted(TextBox sender, TextCompositionStartedEventArgs args) => ViewModel.SetInputComposition(true);
-    private void Query_CompositionEnded(TextBox sender, TextCompositionEndedEventArgs args) => ViewModel.SetInputComposition(false);
+    private void Results_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Escape || composingQuery) return;
+        if (ViewModel.IsBusy) ViewModel.CancelCommand.Execute(null);
+        else ResultsList.SelectedItems.Clear();
+        QueryBox.Focus(FocusState.Keyboard);
+        e.Handled = true;
+    }
+
+    private void Query_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (composingQuery) return;
+        if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            Results_PreviewKeyDown(sender, e);
+            return;
+        }
+        if (e.Key != Windows.System.VirtualKey.Down || !ViewModel.CanUseResults || ResultsList.Items.Count == 0) return;
+        e.Handled = true;
+        if (ResultsList.SelectedIndex < 0) ResultsList.SelectedIndex = 0;
+        var item = ResultsList.SelectedItem;
+        ResultsList.ScrollIntoView(item);
+        ResultsList.UpdateLayout();
+        if (ResultsList.ContainerFromItem(item) is ListViewItem row) row.Focus(FocusState.Keyboard);
+        else ResultsList.Focus(FocusState.Keyboard);
+    }
+
+    private void Query_CompositionStarted(TextBox sender, TextCompositionStartedEventArgs args) =>
+        ViewModel.SetInputComposition(composingQuery = true);
+    private void Query_CompositionEnded(TextBox sender, TextCompositionEndedEventArgs args) => ViewModel.SetInputComposition(composingQuery = false);
 }

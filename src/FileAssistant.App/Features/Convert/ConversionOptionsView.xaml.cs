@@ -22,6 +22,11 @@ public sealed partial class ConversionOptionsView : UserControl
     public event EventHandler<FileInputTransferEventArgs>? FilesForNamingRequested;
     public event EventHandler<FileInputTransferEventArgs>? FilesForCopyRequested;
 
+    private void SelectType_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ConversionTypeChoice choice }) ViewModel.SelectType(choice);
+    }
+
     public ConversionOptionsView()
     {
         InitializeComponent();
@@ -31,7 +36,7 @@ public sealed partial class ConversionOptionsView : UserControl
             isBlocked: () => ViewModel is null || ViewModel.IsBusy || ViewModel.BuildPlanCommand.IsRunning,
             executeAsync: async () =>
             {
-                if (ViewModel is { CanBuildPlan: true })
+                if (ViewModel is { CanBuildPlan: true, ShowSettings: true, Plan: null })
                     await ViewModel.BuildPlanCommand.ExecuteAsync(null);
             });
         Loaded += (_, _) => { WorkspaceMotion.AttachButtonsInSubtree(this, 0.97f); AttachPreviewModel(); };

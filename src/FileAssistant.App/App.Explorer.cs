@@ -20,7 +20,11 @@ public partial class App
                 {
                     var window = new Features.Locksmith.LocksmithWindow(request.Paths, FileLockService);
                     locksmithWindows.Add(window);
-                    window.Closed += (_, _) => locksmithWindows.Remove(window);
+                    window.Closed += (_, _) =>
+                    {
+                        locksmithWindows.Remove(window);
+                        if (locksmithWindows.Count == 0) _ = ScheduleBackgroundTrimAsync(1200);
+                    };
                     window.Activate();
                     return;
                 }
@@ -42,5 +46,6 @@ public partial class App
     }
 
     private static void SetExplorerMenu(AppSettings settings) =>
-        ExplorerMenuRegistration.Apply(settings.ExplorerMenu, Environment.ProcessPath!, Core.AppProfile.OverrideDirectory, settings.ExplorerItems);
+        ExplorerMenuRegistration.Apply(settings.ExplorerMenu, Environment.ProcessPath!, Core.AppProfile.OverrideDirectory, settings.ExplorerItems,
+            (zh, en) => Features.Settings.InterfaceText.Get(zh, en, settings.Language));
 }

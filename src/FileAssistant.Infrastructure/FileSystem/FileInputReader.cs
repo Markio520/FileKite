@@ -7,10 +7,12 @@ namespace FileAssistant.Infrastructure.FileSystem;
 /// <summary>Read references and metadata only; never expand a folder or modify its contents.</summary>
 public sealed class FileInputReader : IFileInputReader
 {
+    public bool LocalOnly { get; init; }
+
     public Task<FileImportReport> ReadAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
         => Task.Run(() => Read(paths, cancellationToken), cancellationToken);
 
-    private static FileImportReport Read(IReadOnlyList<string> paths, CancellationToken token)
+    private FileImportReport Read(IReadOnlyList<string> paths, CancellationToken token)
     {
         var items = new List<FileImportItem>(paths.Count);
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -32,6 +34,12 @@ public sealed class FileInputReader : IFileInputReader
                     continue;
                 }
                 path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+                if (LocalOnly && (Path.GetPathRoot(path) is not { Length: 3 } root ||
+                    !char.IsAsciiLetter(root[0]) || new DriveInfo(root).DriveType == DriveType.Network))
+                {
+                    items.Add(new(path, FileImportStatus.Unsupported, "文件筐只接受本地文件或文件夹。"));
+                    continue;
+                }
                 if (!known.Add(path))
                 {
                     items.Add(new(path, FileImportStatus.Duplicate, "本次输入中已包含此路径。"));

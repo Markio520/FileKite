@@ -8,6 +8,76 @@ namespace FileAssistant.App.Tests;
 
 public sealed class LauncherSearchTests
 {
+    [Theory]
+    [InlineData("10-2", false)]
+    [InlineData("  =10-2", true)]
+    public void Only_explicit_calculations_replace_file_search(string input, bool exclusive)
+    {
+        var result = LauncherQuickInput.TryEvaluate(input);
+        Assert.NotNull(result);
+        Assert.Equal("8", result.Value);
+        Assert.Equal(exclusive, result.IsExclusive(input));
+    }
+
+    [Fact]
+    public void Launcher_scope_preserves_raw_terms_and_offsets_follow_visible_rows()
+    {
+        Assert.Equal(":c abc def", LauncherSearch.ReplacePrefix(":doc abc def", null));
+        Assert.Equal(":img abc def", LauncherSearch.ReplacePrefix("：c abc def", LauncherFilter.Images));
+        Assert.Equal("abc", LauncherSearch.ReplacePrefix("abc", LauncherFilter.Images));
+        Assert.Equal("Ctrl+1", LauncherSearch.SlotLabel(0));
+        Assert.Equal("Ctrl+2", LauncherSearch.SlotLabel(0, afterQuickRow: true));
+        Assert.Equal("Ctrl+9", LauncherSearch.SlotLabel(7, afterQuickRow: true));
+        Assert.Equal("", LauncherSearch.SlotLabel(8, afterQuickRow: true));
+        Assert.Equal("", LauncherSearch.SlotLabel(9));
+        Assert.Equal(9, LauncherSearch.NextFavorite(6, 8, 10, 1));
+        Assert.Equal(-1, LauncherSearch.NextFavorite(9, 8, 10, 1));
+        Assert.False(LauncherSearch.IsProgram("file.txt"));
+        Assert.True(LauncherSearch.IsProgram("APP.EXE"));
+    }
+
+    [Fact]
+    public async Task Delayed_shortcuts_do_not_block_pinned_hits_or_replace_the_final_page()
+    {
+        var folder = Directory.CreateTempSubdirectory("fk-launcher-slow-");
+        try
+        {
+            var file = Path.Join(folder.FullName, "pinned-probe.txt");
+            await File.WriteAllTextAsync(file, "probe");
+            var search = new LauncherSearch(new Index(), new Store(), f => new(f));
+            await search.ChangeAsync(file, true);
+            var ready = new TaskCompletionSource<LauncherItem[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var wait = new TaskCompletionSource<LauncherItem[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var query = search.QueryAsync("probe", LauncherFilter.All, [], new(), rows => ready.TrySetResult(rows),
+                default, discovery: wait.Task);
+            Assert.Equal(file, Assert.Single(await ready.Task.WaitAsync(TimeSpan.FromSeconds(5))).Path);
+            Assert.False(query.IsCompleted);
+            wait.SetResult([new(new(Path.Join(folder.FullName, "shortcut-probe.lnk"), false, null, null))]);
+            var result = await query;
+            Assert.Equal(2, result.Items.Length);
+            Assert.Equal(file, result.Items[0].Path);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task Directory_move_and_removal_remap_pins_without_matching_sibling_prefixes()
+    {
+        var store = new Store();
+        var service = new LauncherSearch(new Index(), store, f => new(f));
+        await service.LoadAsync();
+        await service.ChangeAsync(@"D:\test\a.exe", true);
+        await service.ChangeAsync(@"D:\testing\b.exe", true);
+        await service.ApplyPathChangesAsync([new(@"D:\test", @"D:\测试 📂", true)], []);
+        Assert.False(service.IsPinned(@"D:\test\a.exe"));
+        Assert.True(service.IsPinned(@"D:\测试 📂\a.exe"));
+        await service.ApplyPathChangesAsync([], [@"D:\测试 📂"]);
+        var restored = new LauncherSearch(new Index(), store, f => new(f));
+        await restored.LoadAsync();
+        Assert.False(restored.IsPinned(@"D:\测试 📂\a.exe"));
+        Assert.True(restored.IsPinned(@"D:\testing\b.exe"));
+    }
+
     [Fact]
     public async Task PinAndUsePersistAcrossReopenAndAreMergedBeyondTheIndexPage()
     {

@@ -123,8 +123,11 @@ public sealed partial class NamingCreationPreviewView : UserControl
         if (!IsLoaded) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            var target = rows.LastOrDefault(x => string.IsNullOrWhiteSpace(x.Text)) ?? rows.LastOrDefault();
-            target?.Input.Focus(FocusState.Programmatic);
+            var target = rows.LastOrDefault(x => x.Indent == 0 && string.IsNullOrWhiteSpace(x.Text))
+                ?? AddRowVisual(0, "", ViewModel.IsFileCreation, insertAt: -1, focus: false);
+            target.ManualIsFile = ViewModel.IsFileCreation;
+            RefreshAllRowAppearances();
+            target.Input.Focus(FocusState.Programmatic);
         });
     }
 
@@ -599,7 +602,7 @@ public sealed partial class NamingCreationPreviewView : UserControl
         }
         all.AddRange(overflowLines);
         var error = ViewModel.SyncOutlineDrafts(all);
-        OutlineErrorBanner.Text = error;
+        OutlineErrorBanner.Text = WorkspaceLocalization.Translate(error);
         OutlineErrorBanner.Visibility = string.IsNullOrEmpty(error) ? Visibility.Collapsed : Visibility.Visible;
         UpdateOutlineSummary();
     }

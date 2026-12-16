@@ -17,12 +17,14 @@ public partial class SearchViewModel
     private bool loadingPreferences;
     private bool preferencesDirty;
     public ObservableCollection<SelectionOption> PresetOptions { get; } = [new(-1, "选择常用条件")];
-    [ObservableProperty] public partial bool ShowDetails { get; set; } = true;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowSelectionDetails))] public partial bool ShowDetails { get; set; } = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanRemovePreset))] public partial int PresetIndex { get; set; } = -1;
-    [ObservableProperty] public partial string PresetName { get; set; } = string.Empty;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanOverwritePreset))] public partial string PresetName { get; set; } = string.Empty;
     [ObservableProperty] public partial string PresetMessage { get; set; } = string.Empty;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasPreferencesError))] public partial string PreferencesError { get; set; } = string.Empty;
     public bool HasPreferencesError => PreferencesError.Length > 0;
+    public bool CanOverwritePreset => FindPreset(PresetName.Trim()) >= 0;
+    private int FindPreset(string name) => presets.FindIndex(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
     public bool CanRemovePreset => PresetIndex >= 0 && PresetIndex < presets.Count;
 
     public IReadOnlyList<SavedSearch> ExportPresets() => presets.ToArray();
@@ -123,19 +125,25 @@ public partial class SearchViewModel
         if (active && !composing) _ = RunAsync(false, true);
     }
 
-    [RelayCommand] private async Task SavePresetAsync()
+    [RelayCommand] private Task SavePresetAsync() => StorePresetAsync(overwrite: false);
+    [RelayCommand] private Task OverwritePresetAsync() => StorePresetAsync(overwrite: true);
+
+    private async Task StorePresetAsync(bool overwrite)
     {
         var name = PresetName.Trim();
         if (name.Length is 0 or > 60) { PresetMessage = "请输入 1–60 个字符的条件名称。"; return; }
-        if (presets.Any(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)))
-        { PresetMessage = "已有同名条件，请换一个名称，或先移除原条件。"; return; }
+        var existing = FindPreset(name);
+        if (existing >= 0 && !overwrite)
+        { PresetMessage = "已有同名条件。可点击“覆盖保存”更新，或更换名称另存。"; return; }
+        if (overwrite && existing < 0) return;
         if (!HasSearchSource) { PresetMessage = "请先填写搜索文件夹路径。"; return; }
         if (Request() is not { } request) { PresetMessage = FilterError; return; }
         try { _ = SearchRules.Compile(request); }
         catch (SearchException e) { PresetMessage = e.Message; return; }
-        presets.Add(new(name, CaptureConditions()));
+        if (existing >= 0) presets[existing] = new(name, CaptureConditions());
+        else presets.Add(new(name, CaptureConditions()));
         RebuildPresetOptions();
-        updatingConditions = true; PresetIndex = presets.Count - 1; updatingConditions = false;
+        updatingConditions = true; PresetIndex = existing >= 0 ? existing : presets.Count - 1; updatingConditions = false;
         preferencesDirty = true;
         await SavePreferencesAsync();
         PresetMessage = HasPreferencesError ? "已保留在本次运行中，请重试保存。" : $"已保存“{name}”。";
@@ -155,10 +163,10 @@ public partial class SearchViewModel
     private void RebuildPresetOptions()
     {
         PresetIndex = -1;
-        PresetOptions.Clear();
-        PresetOptions.Add(new(-1, "选择常用条件"));
+        while (PresetOptions.Count > 1) PresetOptions.RemoveAt(PresetOptions.Count - 1);
         for (var index = 0; index < presets.Count; index++) PresetOptions.Add(new(index, presets[index].Name));
         OnPropertyChanged(nameof(CanRemovePreset));
+        OnPropertyChanged(nameof(CanOverwritePreset));
     }
 
     public async Task LoadPreferencesAsync()

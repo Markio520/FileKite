@@ -68,7 +68,7 @@ public partial class App
                 var nextPath = files[initialIndex].FullPath;
                 if (!string.Equals(nextPath, existing.CurrentFilePath, StringComparison.OrdinalIgnoreCase))
                 {
-                    existing.UpdateFiles(files, initialIndex);
+                    existing.UpdateFiles(files, initialIndex, foreground);
                     existing.BringToFront();
                 }
                 else
@@ -109,7 +109,7 @@ public partial class App
                     _ = ScheduleBackgroundTrimAsync(1800);
                 };
             }
-            globalQuickLook.ShowPreview(files, initialIndex);
+            globalQuickLook.ShowPreview(files, initialIndex, foreground);
             globalQuickLookHook?.SetPreviewWindow(globalQuickLook.Hwnd);
         }
         catch (Exception error)

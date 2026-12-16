@@ -19,6 +19,16 @@ public sealed partial class CopyTargetFoldersView : UserControl
         InitializeComponent();
     }
 
+    private void ExpandGroups_Click(object sender, RoutedEventArgs e)
+    {
+        var expand = sender is Button { Tag: "expand" };
+        foreach (var group in ViewModel.TargetFolderGroups.Where(group => group.HasChildren))
+        {
+            group.IsExpanded = expand;
+            ViewModel.RecordGroupExpansion(group);
+        }
+    }
+
     private void GroupHeader_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: CopyTargetFolderGroup group } && group.HasChildren)

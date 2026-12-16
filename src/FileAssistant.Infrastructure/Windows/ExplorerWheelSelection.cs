@@ -14,14 +14,14 @@ public static class ExplorerWheelSelection
 
     public static string[] Read(nint foreground) => ReadWithViewOrder(foreground, includeViewOrder: false).Selected;
 
-    public static (string[] Selected, string[] ViewOrder) ReadWithViewOrder(nint foreground, bool includeViewOrder = true, bool onlyWhenSelected = true)
+    public static (string[] Selected, string[] ViewOrder) ReadWithViewOrder(nint foreground, bool includeViewOrder = true, bool onlyWhenSelected = true, bool includeDesktop = true)
     {
         if (foreground == 0) return ([], []);
         var name = new StringBuilder(64);
         if (GetClassName(foreground, name, name.Capacity) == 0) return ([], []);
         var cls = name.ToString();
         bool desktop = cls is "Progman" or "WorkerW";
-        if (!desktop && cls is not ("CabinetWClass" or "ExploreWClass")) return ([], []);
+        if (desktop ? !includeDesktop : cls is not ("CabinetWClass" or "ExploreWClass")) return ([], []);
         return ReadExplorerWithViewOrderCore(foreground, desktop, includeViewOrder, onlyWhenSelected);
     }
 

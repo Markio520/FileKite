@@ -38,7 +38,7 @@ internal sealed class FileCleanupEngine
             progress?.Report(new("正在检查文件", i, selected.Length, selected[i]));
             try { roots.Add(Inspect(selected[i], token)); }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex) { issues.Add(new(selected[i], ex.Message)); }
+            catch (Exception ex) { issues.Add(new(selected[i], Describe(ex))); }
         }
         return new(roots, issues, DateTimeOffset.UtcNow);
     }
@@ -427,9 +427,23 @@ internal sealed class FileCleanupEngine
         catch (DirectoryNotFoundException) { return true; }
     }
 
-    internal static string Describe(Exception error) => error is Win32Exception { NativeErrorCode: 5 } || error is UnauthorizedAccessException
-        ? "权限不足。可勾选管理员权限与自动接管所有权后重试。" : error is Win32Exception { NativeErrorCode: 32 or 33 }
-        ? "文件被程序占用。请先关闭占用程序，或登记「重启时删除」。" : error.Message;
+    internal static string Describe(Exception error)
+    {
+        var code = error switch
+        {
+            UnauthorizedAccessException => 5,
+            Win32Exception windows => windows.NativeErrorCode,
+            IOException io when (uint)io.HResult >> 16 == 0x8007 => io.HResult & 0xffff,
+            _ => 0
+        };
+        return code switch
+        {
+            5 => "权限不足。请核对访问权限，必要时以管理员权限重新检查。",
+            32 or 33 => "文件被程序占用。请先保存工作并关闭占用程序，再重新检查。",
+            2 or 3 => "文件或目录已移动或不存在，请重新检查路径。",
+            _ => error.Message
+        };
+    }
 
     private sealed class HandleSet : IDisposable
     {

@@ -45,6 +45,9 @@ internal sealed class GlobalQuickLookWindow : Window
     private readonly TextBlock titleText;
     private readonly TextBlock pathText;
     private readonly Image imageView;
+    private readonly ScrollViewer zoomViewer;
+    private readonly Button retry;
+    private readonly StackPanel switchHints = new() { Orientation = Orientation.Horizontal, Spacing = 5 };
     private readonly ScrollViewer textScroll;
     private readonly RichTextBlock textBlock;
     private string currentTextContent = string.Empty;
@@ -180,6 +183,9 @@ internal sealed class GlobalQuickLookWindow : Window
         fallbackCard.Children.Add(fallbackIcon);
         fallbackCard.Children.Add(fallbackTitle);
         fallbackCard.Children.Add(fallbackDetail);
+        retry = new Button { HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+        BindClick(retry, () => _ = LoadCurrentAsync(), () => QuickLookShared.RetryLabel);
+        fallbackCard.Children.Add(retry);
 
         loadingRing = new ProgressRing { Width = 34, Height = 34, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsActive = false };
 
@@ -191,7 +197,8 @@ internal sealed class GlobalQuickLookWindow : Window
             Padding = new Thickness(10)
         };
         var stageGrid = new Grid();
-        stageGrid.Children.Add(imageView);
+        zoomViewer = QuickLookShared.ZoomViewer(imageView);
+        stageGrid.Children.Add(zoomViewer);
         stageGrid.Children.Add(textScroll);
         stageGrid.Children.Add(mediaHost);
         stageGrid.Children.Add(fallbackCard);
@@ -290,7 +297,7 @@ internal sealed class GlobalQuickLookWindow : Window
         Closed += OnClosed;
     }
 
-    public void ShowPreview(IReadOnlyList<SearchFile> nextFiles, int nextIndex)
+    public void ShowPreview(IReadOnlyList<SearchFile> nextFiles, int nextIndex, nint foreground)
     {
         if (closed || releasing) return;
         var settings = App.Preferences.Current;
@@ -317,16 +324,17 @@ internal sealed class GlobalQuickLookWindow : Window
         if (presenter.State != OverlappedPresenterState.Restored) presenter.Restore();
         pinBtn.IsChecked = presenter.IsAlwaysOnTop = true;
         stageBtn.IsEnabled = true;
-        PositionCentered();
+        retry.Content = QuickLookShared.RetryLabel;
         IsShown = true;
-        UpdateFiles(nextFiles, nextIndex);
+        UpdateFiles(nextFiles, nextIndex, foreground);
         AppWindow.Show();
         BringToFront();
     }
 
-    public void UpdateFiles(IReadOnlyList<SearchFile> nextFiles, int nextIndex)
+    public void UpdateFiles(IReadOnlyList<SearchFile> nextFiles, int nextIndex, nint foreground)
     {
         if (!IsShown) return;
+        PositionCentered(foreground);
         files.Clear();
         files.AddRange(nextFiles);
         index = Math.Clamp(nextIndex, 0, Math.Max(0, files.Count - 1));
@@ -373,9 +381,10 @@ internal sealed class GlobalQuickLookWindow : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
         AddKeycap(row, "Space");
         AddHintText(row, () => InterfaceText.Get("关闭 ·", "Close ·"));
-        AddKeycap(row, "←");
-        AddKeycap(row, "→");
-        AddHintText(row, () => InterfaceText.Get("切换 ·", "Switch ·"));
+        row.Children.Add(switchHints);
+        AddKeycap(switchHints, "←");
+        AddKeycap(switchHints, "→");
+        AddHintText(switchHints, () => InterfaceText.Get("切换 ·", "Switch ·"));
         AddKeycap(row, "Enter");
         AddHintText(row, () => InterfaceText.Get("打开", "Open"));
         return row;
@@ -511,9 +520,10 @@ internal sealed class GlobalQuickLookWindow : Window
         keycapHints.Visibility = Visibility.Visible;
     }
 
-    private void PositionCentered()
+    private void PositionCentered(nint foreground)
     {
-        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+        var target = foreground == 0 ? AppWindow.Id : Microsoft.UI.Win32Interop.GetWindowIdFromWindow(foreground);
+        var area = DisplayArea.GetFromWindowId(target, DisplayAreaFallback.Nearest);
         var work = area.WorkArea;
         var monitor = Microsoft.UI.Win32Interop.GetMonitorFromDisplayId(area.DisplayId);
         double scale = NativeWindowChrome.GetScaleForMonitor(monitor, Hwnd);
@@ -547,12 +557,18 @@ internal sealed class GlobalQuickLookWindow : Window
             e.Handled = true;
             ClosePreview();
         }
-        else if (e.Key is VirtualKey.Left or VirtualKey.Up)
+        else if (e.Key == VirtualKey.F5)
+        {
+            e.Handled = true;
+            _ = LoadCurrentAsync();
+        }
+        else if (QuickLookShared.HandlesNavigation(e.OriginalSource, e.Key == VirtualKey.Enter)) return;
+        else if (e.Key == VirtualKey.Left)
         {
             e.Handled = true;
             Step(-1);
         }
-        else if (e.Key is VirtualKey.Right or VirtualKey.Down)
+        else if (e.Key == VirtualKey.Right)
         {
             e.Handled = true;
             Step(1);
@@ -570,20 +586,31 @@ internal sealed class GlobalQuickLookWindow : Window
         int next = Math.Clamp(index + delta, 0, files.Count - 1);
         if (next == index) return;
         index = next;
+        displayVersion++;
+        stageBtn.IsEnabled = true;
         _ = LoadCurrentAsync();
     }
 
     private void OpenCurrent()
     {
         if (files.Count == 0) return;
-        new WindowsFileInteraction().Open(files[index]);
-        ClosePreview();
+        try
+        {
+            new WindowsFileInteraction().Open(files[index]);
+            ClosePreview();
+        }
+        catch (Exception error) { ShowToast(error.Message); }
     }
 
     private void RevealCurrent()
     {
         if (files.Count == 0) return;
-        new WindowsFileInteraction().Reveal(files[index]);
+        try
+        {
+            new WindowsFileInteraction().Reveal(files[index]);
+            ClosePreview();
+        }
+        catch (Exception error) { ShowToast(error.Message); }
     }
 
     private void CopyTextContent()
@@ -607,8 +634,8 @@ internal sealed class GlobalQuickLookWindow : Window
         try
         {
             stageBtn.IsEnabled = false;
-            var msg = await App.StageFromLauncherAsync(files[index].FullPath);
-            if (displayVersion == version) ShowToast(string.IsNullOrWhiteSpace(msg) ? InterfaceText.Get("已加入暂存区 ✓", "Added to Staging ✓") : msg);
+            var report = await App.StageFromLauncherAsync(files[index].FullPath);
+            if (displayVersion == version) ShowToast(App.StageFeedback(report));
         }
         catch (Exception error)
         {
@@ -634,7 +661,7 @@ internal sealed class GlobalQuickLookWindow : Window
         CleanupMedia();
 
         imageView.Source = null;
-        imageView.Visibility = Visibility.Collapsed;
+        retry.Visibility = zoomViewer.Visibility = imageView.Visibility = Visibility.Collapsed;
         currentTextContent = string.Empty;
         textBlock.Blocks.Clear();
         textScroll.Visibility = Visibility.Collapsed;
@@ -653,7 +680,7 @@ internal sealed class GlobalQuickLookWindow : Window
         metaPillText.Text = QuickLookShared.FormatMetaText(file, separator: " · ");
         ToolTipService.SetToolTip(metaPill, file.FullPath);
 
-        pagerCapsule.Visibility = files.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        switchHints.Visibility = pagerCapsule.Visibility = files.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         counterText.Text = $"{index + 1} / {files.Count}";
         prevBtn.IsEnabled = index > 0;
         nextBtn.IsEnabled = index < files.Count - 1;
@@ -672,6 +699,8 @@ internal sealed class GlobalQuickLookWindow : Window
             if (IsShown) loadingRing.IsActive = false;
         }
 
+        try { await Task.Delay(65, token); }
+        catch (OperationCanceledException) { CompleteLoad(); return; }
         if (file.IsFolder)
         {
             loadingRing.IsActive = true;
@@ -687,7 +716,7 @@ internal sealed class GlobalQuickLookWindow : Window
             catch (OperationCanceledException) { }
             catch (Exception error)
             {
-                if (IsShown && !token.IsCancellationRequested) ShowFallback("\uE8B7", file.Name, error.Message);
+                if (IsShown && !token.IsCancellationRequested) ShowFallback("\uE8B7", file.Name, error.Message, failed: true);
             }
             finally { CompleteLoad(); }
             return;
@@ -708,7 +737,7 @@ internal sealed class GlobalQuickLookWindow : Window
                     VerticalAlignment.Stretch,
                     DispatcherQueue,
                     isAlive: () => IsShown && !token.IsCancellationRequested,
-                    onFailed: msg => ShowFallback("\uE8A5", file.Name, msg));
+                    onFailed: msg => ShowFallback("\uE8A5", file.Name, msg, failed: true));
                 return;
             }
 
@@ -717,22 +746,24 @@ internal sealed class GlobalQuickLookWindow : Window
                 ? Task.Run(() => PngImageSizing.TryReadSourceImageDimensions(file.FullPath, out int sw, out int sh) ? (sw, sh) : (0, 0), token)
                 : Task.FromResult((0, 0));
 
-            var result = await App.FileProcessing.PreviewAsync(file.FullPath, 1280, token);
+            var edge = PngImageSizing.DisplayEdge(root.ActualWidth, root.ActualHeight, root.XamlRoot?.RasterizationScale ?? 1, 1280);
+            var result = await App.FileProcessing.PreviewAsync(file.FullPath, edge, token);
             token.ThrowIfCancellationRequested();
             if (!IsShown) return;
 
             if (result.Png is { } png)
             {
                 var (srcW, srcH) = await sourceDimsTask;
-                var (bmp, sizing) = await PngImageSizing.DecodeBitmapAsync(png, 1280, token);
+                var (bmp, sizing) = await PngImageSizing.DecodeBitmapAsync(png, edge, token);
                 if (!IsShown || token.IsCancellationRequested) return;
                 imageView.Source = bmp;
-                imageView.Visibility = Visibility.Visible;
+                imageView.Visibility = zoomViewer.Visibility = Visibility.Visible;
+                zoomViewer.ChangeView(0, 0, 1, disableAnimation: true);
 
                 int dispW = srcW > 0 ? srcW : sizing.Width;
                 int dispH = srcH > 0 ? srcH : sizing.Height;
-                if (isImage && dispW > 0 && dispH > 0)
-                    metaPillText.Text = QuickLookShared.FormatMetaText(file, $"{dispW} × {dispH}", " · ");
+                metaPillText.Text = QuickLookShared.FormatMetaText(file,
+                    QuickLookShared.ImageMeta(result.Message, isImage ? dispW : 0, isImage ? dispH : 0), " · ");
             }
             else if (result.Kind == PreviewKind.Text)
             {
@@ -741,6 +772,7 @@ internal sealed class GlobalQuickLookWindow : Window
                 currentTextContent = result.Text ?? string.Empty;
                 CodeSyntaxHighlighter.Populate(textBlock, currentTextContent, file.FullPath, activeTheme, 12.5);
                 textScroll.Visibility = Visibility.Visible;
+                textScroll.Focus(FocusState.Programmatic);
                 textScroll.ChangeView(null, 0, null, disableAnimation: true);
                 copyTextBtn.Visibility = string.IsNullOrEmpty(currentTextContent) ? Visibility.Collapsed : Visibility.Visible;
             }
@@ -754,7 +786,7 @@ internal sealed class GlobalQuickLookWindow : Window
         catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            if (IsShown && !token.IsCancellationRequested) ShowFallback("\uE8A5", file.Name, error.Message);
+            if (IsShown && !token.IsCancellationRequested) ShowFallback("\uE8A5", file.Name, error.Message, failed: true);
         }
         finally
         {
@@ -762,11 +794,13 @@ internal sealed class GlobalQuickLookWindow : Window
         }
     }
 
-    private void ShowFallback(string glyph, string title, string detail)
+    private void ShowFallback(string glyph, string title, string detail, bool failed = false)
     {
         fallbackIcon.Glyph = glyph;
         fallbackTitle.Text = title;
+        if (failed) CleanupMedia();
         fallbackDetail.Text = detail;
+        retry.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
         fallbackCard.Visibility = Visibility.Visible;
     }
 
@@ -780,7 +814,7 @@ internal sealed class GlobalQuickLookWindow : Window
         loadCts = null;
         CleanupMedia();
         imageView.Source = null;
-        imageView.Visibility = textScroll.Visibility = fallbackCard.Visibility = Visibility.Collapsed;
+        zoomViewer.Visibility = imageView.Visibility = textScroll.Visibility = fallbackCard.Visibility = Visibility.Collapsed;
         textBlock.Blocks.Clear();
         currentTextContent = string.Empty;
         files = [];

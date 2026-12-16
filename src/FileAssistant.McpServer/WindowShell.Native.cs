@@ -66,6 +66,11 @@ internal sealed partial class WindowShell
         [DllImport("user32")] internal static extern nint BeginPaint(nint hwnd, out Paint paint);
         [DllImport("user32")] internal static extern bool EndPaint(nint hwnd, ref Paint paint);
         [DllImport("user32")] internal static extern int FillRect(nint dc, ref Rect rect, nint brush);
+        [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int DrawTextW(nint dc, string text, int length, ref Rect rect, uint flags);
+        [DllImport("gdi32")] internal static extern int SetBkMode(nint dc, int mode);
+        [DllImport("gdi32")] internal static extern uint SetTextColor(nint dc, uint color);
+        [DllImport("gdi32")] internal static extern nint GetStockObject(int index);
+        [DllImport("gdi32")] internal static extern nint SelectObject(nint dc, nint item);
         [DllImport("gdi32")] internal static extern bool DeleteObject(nint obj);
         [DllImport("gdi32")] internal static extern nint CreateSolidBrush(uint color);
         [DllImport("user32", SetLastError = true)] internal static extern bool OpenClipboard(nint hwnd);

@@ -10,14 +10,14 @@ namespace FileAssistant.App.Features.FileInput;
 
 internal static class FileActivation
 {
-    public static async Task OpenAsync(FrameworkElement owner, SearchFile file)
+    public static async Task OpenAsync(FrameworkElement owner, SearchFile file, ContentPreviewQuery? contentQuery = null)
     {
         try
         {
             var shell = new WindowsFileInteraction();
             switch (App.Preferences.Current.DoubleClick)
             {
-                case FileDoubleClick.Preview: await QuickLookDialog.ShowAsync(owner, [file]); break;
+                case FileDoubleClick.Preview: await QuickLookDialog.ShowAsync(owner, [file], contentQuery: contentQuery); break;
                 case FileDoubleClick.Reveal: shell.Reveal(file); break;
                 default: shell.Open(file); break;
             }

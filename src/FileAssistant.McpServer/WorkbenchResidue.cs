@@ -6,9 +6,9 @@ namespace FileAssistant.McpServer;
 
 public sealed partial class PathEvidence
 {
-    internal static object ScanResidues(string[] roots, CancellationToken token)
+    internal static object ScanResidues(string[] roots, CancellationToken token, bool refresh = false)
     {
-        var inventory = ReadInventory();
+        var inventory = ReadInventory(refresh);
         var warnings = new List<string>();
         if (inventory.Warning is { } warning) warnings.Add(warning);
         var items = new List<object>();
@@ -48,6 +48,13 @@ public sealed partial class PathEvidence
                 status = "possibleResidue";
                 ownership = JsonSerializer.SerializeToElement(new { status, evidencePath = Path.Combine(path, marker),
                     evidence = "Uninstaller metadata exists without a matching registration. Uninstallation is unverified.", matches = Array.Empty<object>() });
+            }
+            if (status == "possibleResidue" && inventory.Entries.Any(i => i.Location != null && CleanupPathPolicy.Within(i.Location, path)))
+            {
+                status = "registeredInstall";
+                ownership = JsonSerializer.SerializeToElement(new { status, matches = inventory.Entries
+                    .Where(i => i.Location != null && CleanupPathPolicy.Within(i.Location, path)).Take(8)
+                    .Select(i => new { name = i.Name, evidencePath = i.Location }) });
             }
             if (!selected && status is "noRegisteredMatch" or "unknown") return;
             items.Add(new { path, name = Path.GetFileName(path), kind = data.Stamp.IsDirectory ? "directory" : "file",

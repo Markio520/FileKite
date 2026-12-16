@@ -18,7 +18,16 @@ namespace FileAssistant.Infrastructure.Engines;
 public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecutionSlots? slots = null,
     Action<string, FileAssistant.Core.Features.Organize.FileStamp>? convertedOutput = null) : IFileProcessingService
 {
-    private readonly SemaphoreSlim previewGate = new(2, 2);
+    private const int PreviewConcurrency = 2;
+    private readonly SemaphoreSlim previewGate = new(PreviewConcurrency, PreviewConcurrency);
+    private readonly SemaphoreSlim clearGate = new(1, 1);
+    // The same cache key must not dispatch two native renders. Stripes are
+    // bounded even for an arbitrarily long sequence of different thumbnails.
+    private readonly SemaphoreSlim[] previewKeys = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly object cacheBudget = new();
+    private int cacheCount = -1;
+    private long cacheBytes;
+    private long cacheCheckedAt;
     private readonly BatchExecutionSlots executionSlots = slots ?? new(1);
     private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -95,46 +104,53 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
                     FfmpegEngine.Extensions.Contains(extension) ? PreviewKind.Video :
                     (ConversionCapabilities.IsImage(path) || isDesign) ? PreviewKind.Image : PreviewKind.Unsupported;
                 if (kind == PreviewKind.Unsupported) return new PreviewResult(kind, Message: "暂不支持此格式的内容预览。");
-                Directory.CreateDirectory(paths.CacheDirectory);
                 var key = System.Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{stamp.Path}|{stamp.Length}|{stamp.ModifiedUtcTicks}|{maximumEdge}|preview-v1")));
                 var cache = Path.Combine(paths.CacheDirectory, key + ".png");
+                byte[]? rendered = null;
                 if (!File.Exists(cache))
                 {
-                    // Gate only heavy native decoding/rendering; disk-cache hits read lock-free in parallel.
-                    await previewGate.WaitAsync(token);
+                    var stripe = previewKeys[key[0] & 15];
+                    await stripe.WaitAsync(token);
                     try
                     {
                         if (!File.Exists(cache))
                         {
-                            var temporary = Path.Combine(paths.CacheDirectory, Guid.NewGuid().ToString("N") + ".png");
+                            await previewGate.WaitAsync(token);
                             try
                             {
-                                if (kind == PreviewKind.Video)
-                                    await new FfmpegEngine(paths.FfmpegExecutable).PreviewAsync(path, temporary, maximumEdge, token);
-                                else
+                                Directory.CreateDirectory(paths.CacheDirectory);
+                                var temporary = Path.Combine(paths.CacheDirectory, Guid.NewGuid().ToString("N") + ".png");
+                                try
                                 {
-                                    byte[] png;
-                                    if (kind == PreviewKind.Pdf)
+                                    if (kind == PreviewKind.Video)
+                                        await new FfmpegEngine(paths.FfmpegExecutable).PreviewAsync(path, temporary, maximumEdge, token);
+                                    else
                                     {
-                                        using var image = PdfiumEngine.Render(path, 0, 150, maximumEdge, token);
-                                        png = image.ToByteArray(MagickFormat.Png);
+                                        byte[] png;
+                                        if (kind == PreviewKind.Pdf)
+                                        {
+                                            using var image = PdfiumEngine.Render(path, 0, 150, maximumEdge, token);
+                                            png = image.ToByteArray(MagickFormat.Png);
+                                        }
+                                        else if (extension.Equals(".ai", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            png = RenderIllustratorPreview(path, maximumEdge, token);
+                                        }
+                                        else png = MagickImageEngine.Preview(path, maximumEdge, token);
+                                        token.ThrowIfCancellationRequested();
+                                        await File.WriteAllBytesAsync(temporary, png, token);
+                                        rendered = png;
                                     }
-                                    else if (extension.Equals(".ai", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        png = RenderIllustratorPreview(path, maximumEdge, token);
-                                    }
-                                    else png = MagickImageEngine.Preview(path, maximumEdge, token);
-                                    token.ThrowIfCancellationRequested();
-                                    await File.WriteAllBytesAsync(temporary, png, token);
+                                    Verify(stamp); token.ThrowIfCancellationRequested();
+                                    File.Move(temporary, cache, overwrite: true);
+                                    AccountPreview(cache, rendered?.Length);
                                 }
-                                Verify(stamp); token.ThrowIfCancellationRequested();
-                                File.Move(temporary, cache, overwrite: true);
-                                TrimCache();
+                                finally { DeleteTemporary(temporary); }
                             }
-                            finally { DeleteTemporary(temporary); }
+                            finally { previewGate.Release(); }
                         }
                     }
-                    finally { previewGate.Release(); }
+                    finally { stripe.Release(); }
                 }
                 token.ThrowIfCancellationRequested();
                 Verify(stamp);
@@ -147,7 +163,7 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
                     _ when extension.Equals(".ai", StringComparison.OrdinalIgnoreCase) => "AI 预览",
                     _ => null
                 };
-                return new PreviewResult(kind, Png: await File.ReadAllBytesAsync(cache, token), Message: previewMessage);
+                return new PreviewResult(kind, Png: rendered ?? await File.ReadAllBytesAsync(cache, token), Message: previewMessage);
             }, token);
         }
         catch (Exception error) when (error is not OperationCanceledException)
@@ -173,11 +189,17 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
 
     public async Task ClearPreviewCacheAsync(CancellationToken token)
     {
-        await previewGate.WaitAsync(token).ConfigureAwait(false);
+        // Serialize clear requests before acquiring all render permits. Otherwise
+        // two concurrent clears could each hold one permit and wait forever.
+        await clearGate.WaitAsync(token).ConfigureAwait(false);
+        var acquired = 0;
         try
         {
+            for (; acquired < PreviewConcurrency; acquired++)
+                await previewGate.WaitAsync(token).ConfigureAwait(false);
             await Task.Run(() =>
             {
+                lock (cacheBudget) cacheCount = -1;
                 CopyFileSystem.CheckPath(paths.CacheDirectory);
                 if (!Directory.Exists(paths.CacheDirectory)) return;
                 foreach (var image in new DirectoryInfo(paths.CacheDirectory).EnumerateFiles("*.png", SearchOption.TopDirectoryOnly))
@@ -189,7 +211,11 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
                 }
             }, token).ConfigureAwait(false);
         }
-        finally { previewGate.Release(); }
+        finally
+        {
+            if (acquired > 0) previewGate.Release(acquired);
+            clearGate.Release();
+        }
     }
 
     public Task<ConversionPlan> CreatePlanAsync(ConversionRequest request, CancellationToken token)
@@ -257,6 +283,12 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
             var completed = 0;
             var total = plan.ReadyCount;
             var progressGate = new object();
+            var active = new Dictionary<int, string>();
+            void Update()
+            {
+                var message = active.Count == 0 ? $"已处理 {completed:N0}/{total:N0} 项" : $"正在转换 {active.Values.First()}";
+                progress?.Report(new(completed, total, message));
+            }
             // The shared budget can change while these workers wait. Ordered results match the approved plan.
             var options = new ParallelOptions { MaxDegreeOfParallelism = slots is null ? 1 : 8 };
             await Parallel.ForEachAsync(Enumerable.Range(0, plan.Items.Count), options, async (index, _) =>
@@ -266,7 +298,7 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
                 try
                 {
                     using var slot = await executionSlots.EnterAsync(token);
-                    lock (progressGate) progress?.Report(new(completed, total, $"正在转换 {item.SourceLabel}"));
+                    lock (progressGate) { active[index] = item.SourceLabel; Update(); }
                     results[index] = await ConvertItemAsync(item, plan, sources, plannedOutputs, media, office, token);
                 }
                 catch (OperationCanceledException) { results[index] = new(item, null, "已取消，尚未完成。"); }
@@ -274,7 +306,8 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
                 lock (progressGate)
                 {
                     completed++;
-                    progress?.Report(new(completed, total, results[index].Message));
+                    active.Remove(index);
+                    Update();
                 }
             });
             return new ConversionReport(results, token.IsCancellationRequested);
@@ -416,13 +449,33 @@ public sealed class LocalFileProcessingService(EnginePaths paths, BatchExecution
     };
     private static void DeleteTemporary(string path)
     { try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
-    private void TrimCache()
+    private void AccountPreview(string cache, int? length)
     {
-        long bytes = 0; var count = 0;
-        foreach (var file in new DirectoryInfo(paths.CacheDirectory).EnumerateFiles("*.png").OrderByDescending(file => file.LastWriteTimeUtc))
+        const int maxCount = 200;
+        const long maxBytes = 256L * 1024 * 1024;
+        lock (cacheBudget)
         {
-            bytes += file.Length; count++;
-            if (count > 200 || bytes > 256L * 1024 * 1024) DeleteTemporary(file.FullName);
+            try
+            {
+                cacheBytes += length ?? new FileInfo(cache).Length;
+                // Amortize the directory sort. Leave headroom after eviction, and
+                // periodically take other processes' inserts/deletes into account.
+                if (cacheCount >= 0 && ++cacheCount <= maxCount && cacheBytes <= maxBytes &&
+                    Environment.TickCount64 - cacheCheckedAt < 60_000) return;
+                cacheCount = 0;
+                cacheBytes = 0;
+                cacheCheckedAt = Environment.TickCount64;
+                foreach (var file in new DirectoryInfo(paths.CacheDirectory).EnumerateFiles("*.png")
+                    .Where(file => file.Name.Length == 68 && file.Name.AsSpan(0, 64).IndexOfAnyExcept("0123456789ABCDEF") < 0 &&
+                        (file.Attributes & FileAttributes.ReparsePoint) == 0)
+                    .OrderByDescending(file => file.LastWriteTimeUtc))
+                {
+                    if (cacheCount >= 176 || cacheBytes + file.Length > maxBytes * 7 / 8)
+                        DeleteTemporary(file.FullName);
+                    else { cacheBytes += file.Length; cacheCount++; }
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { cacheCount = -1; }
         }
     }
 }

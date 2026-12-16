@@ -37,6 +37,7 @@ public sealed class FolderMigrationStore
     {
         lock (gate)
         {
+            using var writer = new Persistence.ProfileWriteLock(filePath);
             var list = ReadLocked().Where(r => !string.Equals(r.Id, record.Id, StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(r.SourcePath, record.SourcePath, StringComparison.OrdinalIgnoreCase)).ToList();
             list.Insert(0, record);
@@ -48,6 +49,7 @@ public sealed class FolderMigrationStore
     {
         lock (gate)
         {
+            using var writer = new Persistence.ProfileWriteLock(filePath);
             var current = ReadLocked();
             var next = current.Where(r => !string.Equals(r.Id, id, StringComparison.OrdinalIgnoreCase)).ToList();
             if (next.Count == current.Length) return false;

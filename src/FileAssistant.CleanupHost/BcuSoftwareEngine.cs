@@ -322,7 +322,7 @@ internal sealed partial class BcuSoftwareEngine
                         var id = RegistryCleanup.Hash(new { type, path = path.ToUpperInvariant(), value });
                         if (candidates.TryGetValue(id, out var previous) && previous.Confidence >= confidence) continue;
                         candidates[id] = new(id, type, path, value, confidence, scanner.CategoryName,
-                            RegistryCleanup.Fingerprint(type, path, value, token), selected.Id);
+                            RegistryCleanup.Fingerprint(type, path, value, token, out var bytes), selected.Id) { LogicalBytes = bytes };
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception error) { warnings.Add(path + "：" + error.Message); }

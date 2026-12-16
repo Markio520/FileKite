@@ -10,11 +10,61 @@ namespace FileAssistant.McpServer;
 
 internal sealed partial class WorkbenchTools
 {
-    private readonly DuplicateScanner duplicates = new(exactCachePath: Path.Combine(profile, "duplicate-hashes.v1.bin"));
     private const int MaximumDuplicateReviewEntries = 100_000;
     private readonly Dictionary<(string Roots, long MinimumBytes), DuplicateGroup[]> duplicateReviews = new();
     private sealed record LockScan(string Id, string[] Paths, CleanupLock[] Owners);
     private LockScan? lockScan;
+
+    private (string Id, HashSet<string> Paths)? residueScan;
+
+    private string? residuePreviewId;
+
+    public bool CancelReview(string id)
+    {
+        lock (gate)
+        {
+            if (current?.Id == id && !current.Executed) current.Invalidated("cancelled", "The preview was cancelled.");
+            else if (shredReview?.Id == id) shredReview = null;
+            else if (migrationReview?.Id == id) migrationReview = null;
+            else if (lockScan?.Id == id) lockScan = null;
+            else if (residueScan?.Id == id)
+            {
+                residueScan = null;
+                if (residuePreviewId != null) evidence.CancelRecycle(residuePreviewId);
+                residuePreviewId = null;
+            }
+            else return evidence.CancelRecycle(id);
+            return true;
+        }
+    }
+
+    private object Residues(string[] paths, CancellationToken token)
+    {
+        var data = JsonSerializer.SerializeToElement(PathEvidence.ScanResidues(paths, token), McpSession.Json);
+        if (residuePreviewId != null) evidence.CancelRecycle(residuePreviewId);
+        residuePreviewId = null;
+        residueScan = (data.GetProperty("scanId").GetString()!, data.GetProperty("items").EnumerateArray()
+            .Where(i => i.GetProperty("status").GetString() is "possibleResidue" or "registeredInstall" or "possibleProductData").Select(i => i.GetProperty("path").GetString()!).ToHashSet(PathsComparer));
+        return data;
+    }
+
+    private object CleanResidue(JsonElement args, CancellationToken token)
+    {
+        var paths = ToolService.GetPaths(args).Select(CleanupPathPolicy.Normalize).ToArray();
+        if (residueScan is not { } review || review.Id != Str(args, "scanId") || !paths.All(review.Paths.Contains))
+            throw new ArgumentException("Only remnants identified in the reviewed scan can be selected.");
+        var fresh = JsonSerializer.SerializeToElement(PathEvidence.ScanResidues(paths, token, refresh: true), McpSession.Json);
+        var eligible = fresh.GetProperty("items").EnumerateArray().Where(i => i.GetProperty("status").GetString() == "possibleResidue")
+            .Select(i => i.GetProperty("path").GetString()!).ToHashSet(PathsComparer);
+        if (!paths.All(eligible.Contains)) throw new IOException("此位置仍有软件登记或缺少卸载残留证据。请在软件卸载后重新核对。");
+        if (Confirmed(args) && (residuePreviewId == null || Str(args, "previewId") != residuePreviewId))
+            throw new ArgumentException("Preview this residue selection again.");
+        using var guard = GuardRecycle(paths);
+        if (!Confirmed(args) && residuePreviewId != null) evidence.CancelRecycle(residuePreviewId);
+        var receipt = evidence.Recycle(paths, Confirmed(args), token, Str(args, "previewId"));
+        residuePreviewId = Confirmed(args) ? null : receipt.PreviewId;
+        return receipt;
+    }
 
     private object Scan(JsonElement args, CancellationToken token)
     {
@@ -22,7 +72,7 @@ internal sealed partial class WorkbenchTools
         return Str(args, "kind") switch
         {
             "duplicates" => ScanDuplicates(paths, args.TryGetProperty("minBytes", out var n) ? n.GetInt64() : 102_400, token),
-            "residue" => PathEvidence.ScanResidues(paths, token),
+            "residue" => Residues(paths, token),
             "locks" => ScanLocks(paths, token),
             _ => throw new ArgumentException("Unknown cleanup scan kind.")
         };
@@ -123,6 +173,8 @@ internal sealed partial class WorkbenchTools
             }
         }
         bool adaptive = roots.Length == 1 && DuplicateScanner.LocalNtfsRoot(roots[0]) is not null;
+        // Keep the reviewed groups for this connection, not the scanner's in-memory hash cache.
+        var duplicates = new DuplicateScanner(exactCachePath: Path.Combine(profile, "duplicate-hashes.v1.bin"));
         var report = duplicates.ScanAsync(candidates, DuplicateMode.Exact, 100, null, null, budget.Token, adaptiveReads: adaptive).GetAwaiter().GetResult();
         var groups = report.Groups.Take(100).ToArray();
         if (groups.Length < report.Groups.Count) warnings.Add($"Showing 100 of {report.Groups.Count} groups. Narrow the scope to see more.");
@@ -135,7 +187,7 @@ internal sealed partial class WorkbenchTools
                 items = new[] { group.Files.First(f => f.Path == keep) }.Concat(group.Files.Where(f => f.Path != keep)).Take(100)
                     .Select(f => DuplicateRow(f, keep)).ToArray() };
         }).ToArray();
-        return new { kind = "duplicates", scanId = Guid.NewGuid().ToString("N"), groups = rows, items = Array.Empty<object>(), report.Candidates,
+        return new { kind = "duplicates", scanId = Guid.NewGuid().ToString("N"), groups = rows, totalGroups = report.Groups.Count, minBytes, items = Array.Empty<object>(), report.Candidates,
             skipped = skipped + report.Skipped, warnings };
     }
 

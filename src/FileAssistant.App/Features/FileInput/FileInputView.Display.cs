@@ -29,6 +29,9 @@ public sealed partial class FileInputView
         userFoldersOpen = null;
         LoadPaneWidths(displayModel.Purpose);
         displayModel.PropertyChanged += DisplayModelChanged;
+        displayModel.ReferencesRemoved += ShowRemoval;
+        Controls.WorkspaceLocalization.LanguageChanged += UpdateFeedbackLabels;
+        UpdateFeedbackLabels(null, EventArgs.Empty);
         displayModel.VisibleFilesRefreshed += RestoreVisibleSelection;
         lastVisibleCount = displayModel.VisibleFiles.Count;
         lastIslandSelectionCount = displayModel.SelectionCount;
@@ -41,11 +44,15 @@ public sealed partial class FileInputView
     private void DetachDisplayModel()
     {
         if (displayModel is not null) { displayModel.PropertyChanged -= DisplayModelChanged; displayModel.VisibleFilesRefreshed -= RestoreVisibleSelection; }
+        if (displayModel is not null) displayModel.ReferencesRemoved -= ShowRemoval;
+        Controls.WorkspaceLocalization.LanguageChanged -= UpdateFeedbackLabels;
         displayModel = null;
     }
 
     private void DisplayModelChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(WorkspaceViewModel.InvalidCount) or nameof(WorkspaceViewModel.CanRetrySave)) UpdateFeedbackLabels(sender, EventArgs.Empty);
+        if (e.PropertyName == nameof(WorkspaceViewModel.ImportReport)) ShowImportIssues();
         if (e.PropertyName == nameof(WorkspaceViewModel.SelectedRows)) RestoreVisibleSelection(sender, EventArgs.Empty);
         if (e.PropertyName == nameof(WorkspaceViewModel.ShowFloatingIsland))
             Controls.WorkspaceMotion.AnimateSpringIsland(FloatingActionIsland, ViewModel.ShowFloatingIsland);
@@ -123,6 +130,7 @@ public sealed partial class FileInputView
         try
         {
             showTiles = tiles;
+            TileSortButton.Visibility = tiles ? Visibility.Visible : Visibility.Collapsed;
             FilesHeader.Visibility = tiles ? Visibility.Collapsed : Visibility.Visible;
             FilesHeaderRow.Height = tiles ? new GridLength(0) : GridLength.Auto;
             FilesViewport.HorizontalScrollMode = tiles ? ScrollMode.Disabled : ScrollMode.Enabled;
@@ -136,6 +144,82 @@ public sealed partial class FileInputView
         }
         finally { switchingView = false; }
         DispatcherQueue.TryEnqueue(UpdateTileWidth);
+    }
+
+    private bool tileHeightPending;
+    private void TileEditor_Loaded(object sender, RoutedEventArgs e)
+    {
+        var editor = (TextBox)sender;
+        if (editor.GetValue(EditorCallbackProperty) is null)
+            editor.SetValue(EditorCallbackProperty, editor.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => QueueTileHeight()));
+        QueueTileHeight();
+    }
+
+    private static readonly DependencyProperty EditorCallbackProperty = DependencyProperty.RegisterAttached(
+        "EditorCallback", typeof(object), typeof(FileInputView), new PropertyMetadata(null));
+
+    private void TileEditor_Unloaded(object sender, RoutedEventArgs e)
+    {
+        var editor = (TextBox)sender;
+        if (editor.GetValue(EditorCallbackProperty) is not long token) return;
+        editor.UnregisterPropertyChangedCallback(VisibilityProperty, token);
+        editor.ClearValue(EditorCallbackProperty);
+    }
+
+    private void QueueTileHeight()
+    {
+        if (tileHeightPending || !showTiles) return;
+        tileHeightPending = DispatcherQueue.TryEnqueue(() =>
+        {
+            tileHeightPending = false;
+            UpdateTileWidth();
+        });
+    }
+
+    private void TileSort_Opening(object sender, object args)
+    {
+        var menu = (MenuFlyout)sender;
+        menu.Items.Clear();
+        void Add(WorkspaceSortField field, string label)
+        {
+            var current = ViewModel.SortField == field;
+            var item = new MenuFlyoutItem
+            {
+                Text = label + (current ? field == WorkspaceSortField.Default ? " ✓" : ViewModel.SortDescending ? " ↓" : " ↑" : ""),
+                Style = (Style)Application.Current.Resources["ActionDropDownItemStyle"]
+            };
+            item.Click += (_, _) => ViewModel.ToggleSort(field);
+            menu.Items.Add(item);
+        }
+        Add(WorkspaceSortField.Default, T("默认顺序", "Default order"));
+        Add(WorkspaceSortField.Name, T("文件名", "Name"));
+        Add(WorkspaceSortField.Type, T("类型", "Type"));
+        Add(WorkspaceSortField.Size, T("大小", "Size"));
+    }
+
+    private void UpdateIslandWidth(double width)
+    {
+        bool compact = width < (Settings.InterfaceText.IsEnglish ? 800 : 640);
+        IslandSecondary.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        IslandOverflow.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        IslandSummaryText.MaxWidth = compact ? Math.Clamp(width - 250, 40, 230) : 190;
+    }
+
+    private void IslandOverflow_Opening(object sender, object args)
+    {
+        var menu = (MenuFlyout)sender;
+        menu.Items.Clear();
+        void Add(string text, RoutedEventHandler click, bool enabled)
+        {
+            var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled, Style = (Style)Application.Current.Resources["ActionDropDownItemStyle"] };
+            item.Click += click;
+            menu.Items.Add(item);
+        }
+        Add(T("快速预览", "Quick Look"), QuickLook_Click, ViewModel.CanPreviewSelection);
+        if (ViewModel.IsFunctionInput) Add(T("加入暂存", "Add to staging"), AddToStaging_Click, ViewModel.CanExportSelection);
+        if (ViewModel.IsNotConversionInput) Add(T("转格式", "Convert"), ConvertSelected_Click, ViewModel.CanExportSelection);
+        if (ViewModel.IsNotRenameInput) Add(T("批量改名", "Batch rename"), RenameSelected_Click, ViewModel.CanExportSelection);
+        if (ViewModel.IsNotCopyInput) Add(T("复制整理", "Copy and organize"), SendSelected_Click, ViewModel.CanExportSelection);
     }
 
     private void FileList_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateTileWidth();

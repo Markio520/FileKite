@@ -16,6 +16,7 @@ public sealed partial class NamingOptionsView : UserControl
         InitializeComponent();
         Loaded += (_, _) =>
         {
+            if (ViewModel.IsCreate) FindName(nameof(CreationSettings));
             Controls.WorkspaceMotion.AttachButtonsInSubtree(this, 0.968f);
             Controls.WorkspaceMotion.AlignSingleLineInputs(this);
             ViewModel.PropertyChanged += SettingsChanged;
@@ -45,6 +46,14 @@ public sealed partial class NamingOptionsView : UserControl
         ViewModel.SelectUniformSubMode(action);
         button.IsChecked = true;
         DispatcherQueue.TryEnqueue(() => Controls.WorkspaceMotion.AlignSingleLineInputs(this));
+    }
+
+    private void ToggleCreationTuning_Click(object sender, RoutedEventArgs e)
+    {
+        var open = CreationTuningBody.Visibility != Visibility.Visible;
+        CreationTuningBody.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        CreationTuningChevron.Glyph = open ? "\uE70D" : "\uE76C";
+        if (open) Controls.WorkspaceMotion.AlignSingleLineInputs(CreationTuningBody);
     }
 
     private void ToggleNumberingTuning_Click(object sender, RoutedEventArgs e)
@@ -128,6 +137,9 @@ public sealed partial class NamingOptionsView : UserControl
 
     private void SettingsChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(NamingViewModel.ModeValue) && ViewModel.IsCreate && CreationSettings is null &&
+            FindName(nameof(CreationSettings)) is FrameworkElement creation)
+            Controls.WorkspaceMotion.AttachButtonsInSubtree(creation, 0.968f);
         if (e.PropertyName is not (nameof(NamingViewModel.PanelValue) or nameof(NamingViewModel.MoreSection) or nameof(NamingViewModel.IsExecuting) or nameof(NamingViewModel.ModeValue))) return;
         DispatcherQueue.TryEnqueue(() =>
         {

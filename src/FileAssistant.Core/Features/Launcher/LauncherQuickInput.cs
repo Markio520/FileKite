@@ -9,7 +9,11 @@ public sealed record LauncherQuickResult(
     LauncherQuickKind Kind,
     string ExpressionOrPath,
     string Value,
-    bool IsFolder = false);
+    bool IsFolder = false)
+{
+    public bool IsExclusive(string input) =>
+        Kind == LauncherQuickKind.Calculator && input.TrimStart().StartsWith('=');
+}
 
 public static partial class LauncherQuickInput
 {

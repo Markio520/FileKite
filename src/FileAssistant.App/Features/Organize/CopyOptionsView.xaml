@@ -670,6 +670,10 @@
                                     Click="Decide_Click"
                                     HorizontalAlignment="Stretch"
                                     IsEnabled="{x:Bind ViewModel.CanApproveOverwrite, Mode=OneWay}" />
+                                <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch"
+                                    controls:WorkspaceLocalization.Content="剩余全部编号保留" Command="{x:Bind ViewModel.NumberRemainingCommand}" />
+                                <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" HorizontalAlignment="Stretch"
+                                    controls:WorkspaceLocalization.Content="跳过剩余同名项" Command="{x:Bind ViewModel.SkipPendingCommand}" />
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -768,19 +772,21 @@
                 </StackPanel>
 
                 <!-- Progress Panel -->
-                <controls:BatchProgressCard
-                    Visibility="{x:Bind ViewModel.ShowProgress, Mode=OneWay}"
-                    controls:WorkspaceLocalization.Text="正在复制与整理…"
+                <controls:BatchProgressCard x:Name="ExecutionProgressCard"
+                    x:Load="{x:Bind ViewModel.ShowProgress, Mode=OneWay}"
+                    Title="{x:Bind ViewModel.PanelTitle, Mode=OneWay}"
+                    IsIndeterminate="{x:Bind ViewModel.ActiveJob.IsIndeterminate, Mode=OneWay}"
                     Progress="{x:Bind ViewModel.ActiveJob.Progress, Mode=OneWay}"
                     Status="{x:Bind ViewModel.ActiveJob.Status, Mode=OneWay}"
                     controls:WorkspaceLocalization.Name="处理进度" />
 
                 <!-- Results Panel -->
-                <Border Visibility="{x:Bind ViewModel.ShowResults, Mode=OneWay}">
+                <Border x:Name="ExecutionResultCard" x:Load="{x:Bind ViewModel.ShowResults, Mode=OneWay}">
                     <StackPanel Spacing="10">
-                        <controls:BatchResultHeader Summary="{x:Bind ViewModel.ResultSummary, Mode=OneWay}" />
+                        <controls:BatchResultHeader Interrupted="{x:Bind ViewModel.ActiveJob.IsInterrupted, Mode=OneWay}" Summary="{x:Bind ViewModel.ResultSummary, Mode=OneWay}" />
                         <TextBlock
-                            Text="{x:Bind ViewModel.ResultFeedback, Mode=OneWay}"
+                            controls:WorkspaceLocalization.Text="{x:Bind ViewModel.ResultFeedback, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.HasResultFeedback, Mode=OneWay}"
                             TextWrapping="Wrap"
                             FontSize="12.5"
                             AutomationProperties.LiveSetting="Polite" />
@@ -804,6 +810,7 @@
                                 </Flyout>
                             </Button.Flyout>
                         </Button>
+                        <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="定位首个输出文件" Visibility="{x:Bind ViewModel.HasOutputs, Mode=OneWay}" Command="{x:Bind ViewModel.RevealOutputCommand}" />
                         <controls:BatchOutputHandoffCard
                             Visibility="{x:Bind ViewModel.HasOutputs, Mode=OneWay}"
                             PrimaryGlyph="&#xE8AC;"
@@ -831,10 +838,7 @@
                             Command="{x:Bind ViewModel.RetryCommand}"
                             Visibility="{x:Bind ViewModel.CanRetry, Mode=OneWay}"
                             HorizontalAlignment="Left" />
-                        <ProgressBar
-                            IsIndeterminate="True"
-                            Visibility="{x:Bind ViewModel.IsScanning, Mode=OneWay}"
-                            controls:WorkspaceLocalization.Name="正在检查未完成项" />
+                        <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="撤回本次" Command="{x:Bind ViewModel.UndoThisMoveCommand}" Visibility="{x:Bind ViewModel.CanUndoThisMove, Mode=OneWay}" HorizontalAlignment="Stretch" />
                     </StackPanel>
                 </Border>
 
@@ -906,7 +910,7 @@
                                 VerticalAlignment="Center" />
                             <TextBlock
                                 Grid.Column="1"
-                                Text="{x:Bind ViewModel.HiddenSelectionWarningText, Mode=OneWay}"
+                                controls:WorkspaceLocalization.Text="{x:Bind ViewModel.HiddenSelectionWarningText, Mode=OneWay}"
                                 FontSize="11"
                                 TextWrapping="Wrap"
                                 Foreground="{ThemeResource SystemFillColorCautionBrush}"
@@ -947,6 +951,7 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock
                                 controls:WorkspaceLocalization.Text="{x:Bind ViewModel.FooterScope, Mode=OneWay}"
@@ -956,10 +961,14 @@
                                 TextTrimming="CharacterEllipsis"
                                 ToolTipService.ToolTip="{x:Bind ViewModel.ScopeSummary, Mode=OneWay}"
                                 AutomationProperties.LiveSetting="Polite" />
+                            <Button Grid.Column="1" Style="{StaticResource WorkspaceToolbarButtonStyle}"
+                                controls:WorkspaceLocalization.Content="{x:Bind ViewModel.PauseLabel, Mode=OneWay}"
+                                controls:WorkspaceLocalization.Tip="在安全的读写边界暂停或继续"
+                                Command="{x:Bind ViewModel.TogglePauseCommand}" />
                             <Button
                                 controls:WorkspaceLocalization.Content="{x:Bind ViewModel.CancelActionText, Mode=OneWay}"
                                 Command="{x:Bind ViewModel.CancelCommand}"
-                                Grid.Column="1"
+                                Grid.Column="2"
                                 Style="{StaticResource OpActionStyle}" />
                         </Grid>
                         <Grid ColumnSpacing="6" Visibility="{x:Bind ViewModel.ShowResults, Mode=OneWay}">

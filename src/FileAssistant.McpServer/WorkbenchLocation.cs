@@ -16,14 +16,17 @@ internal sealed record WorkbenchLocation(string Module, string Tab, string? Path
         tab = (module, tab) switch
         {
             ("space", null or "space") => "space",
+            ("space", "growth" or "migrate") => tab,
             ("space", "large") => "large",
             ("search", null or "search") => "search",
             ("staging", null or "staging") => "staging",
             ("batch", null or "rename") => "rename",
+            ("batch", "create") => "create",
             ("batch", "convert") => "convert",
             ("batch", "organize" or "copy") => "organize",
             ("cleanup", null or "duplicates") => "duplicates",
             ("cleanup", "residue" or "residual") => "residue",
+            ("cleanup", "shred" or "recycle") => tab,
             ("cleanup", "locks" or "unlock") => "locks",
             _ => throw new ArgumentException("Unknown module or tab for this workbench view.")
         };

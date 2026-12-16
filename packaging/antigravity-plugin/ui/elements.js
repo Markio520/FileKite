@@ -48,6 +48,15 @@ const ICONS = {
         ["path", { d: "M12 17v5" }],
         ["path", { d: "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" }],
     ],
+    maximize: [["rect", { x: "5", y: "5", width: "14", height: "14", rx: "1" }]],
+    restore: [
+        ["rect", { x: "4", y: "8", width: "12", height: "12", rx: "1" }],
+        ["path", { d: "M8 8V4h12v12h-4" }],
+    ],
+    preview: [
+        ["path", { d: "M2 12Q12 -3 22 12Q12 27 2 12Z" }],
+        ["circle", { cx: "12", cy: "12", r: "3" }],
+    ],
     minimize: [
         ["path", { d: "M5 12h14" }],
     ],
@@ -329,6 +338,26 @@ export function dialog(title, ...items) {
     return d;
 }
 
+// A singleton dialog can reopen before its previous queued close event is delivered.
+export function onDialogClosed(dialog, content, callback) {
+    function closed() {
+        if (dialog.open && content.isConnected) return;
+        dialog.removeEventListener("close", closed);
+        callback();
+    }
+    dialog.addEventListener("close", closed);
+}
+
+export function recoveryHeadline(replyReason) {
+    if (replyReason === "nonblocking_open")
+        return tr("独立模式 · 指令已保存，可复制口令交给 AI", "獨立模式 · 指令已儲存，可複製口令交給 AI", "Independent mode · Command saved. Copy the code to share it with AI.");
+    if (replyReason === "reply_already_delivered")
+        return tr("本轮对话已交付上一条指令，新指令已本地暂存", "本輪對話已交付上一條指令，新指令已本機暫存", "Previous reply delivered. New command saved locally.");
+    if (replyReason === "request_cancelled")
+        return tr("原对话请求已取消或超时，指令已本地暂存", "原對話請求已取消或逾時，指令已本機暫存", "Original request timed out or was cancelled. Command saved locally.");
+    return tr("指令已保存在本机", "指令已儲存在本機", "Command saved locally.");
+}
+
 export function showRecoveryBar(recoveryCall, onCopy, onDismiss, reason = "") {
     const bar = $("recovery-bar");
     if (!bar) return;
@@ -349,12 +378,7 @@ export function showRecoveryBar(recoveryCall, onCopy, onDismiss, reason = "") {
         tr("关闭", "關閉", "Dismiss"),
     );
     closeBtn.append(svgIcon("close", 13));
-    const headline =
-        reason === "reply_already_delivered"
-            ? tr("本轮对话已交付上一条指令，新指令已本地暂存", "本輪對話已交付上一條指令，新指令已本機暫存", "Previous reply already delivered; new command saved locally")
-            : reason === "request_cancelled"
-              ? tr("原对话请求已取消或超时，指令已本地暂存", "原對話請求已取消或逾時，指令已本機暫存", "Original request timed out or cancelled; command saved locally")
-              : tr("当前对话连接已超时，指令已本地暂存", "目前對話連線已逾時，指令已本機暫存", "Session timed out; command saved locally");
+    const headline = recoveryHeadline(reason);
     const textWrap = el(
         "div",
         "recovery-text",

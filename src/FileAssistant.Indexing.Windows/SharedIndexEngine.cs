@@ -35,10 +35,37 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
     private TaskCompletionSource firstVolume = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string[] online = [];
     private Task? initialization, monitor, closing;
+    private Task? resumedSync;
+    private const int BackgroundInterval = 60_000;
+    private long nextBacklogCheck;
+    private long nextBackgroundPass;
+    private long interactiveUntil;
+    private bool inBackground, monitorDeferred;
     private long lastForegroundUse = Environment.TickCount64;
     private bool storagePrepared;
     /// <summary>Enable housekeeping for the application's dedicated Indexes directory.</summary>
     public bool MaintainIndexStorage { get; init; }
+    /// <summary>Coalesce journal reads while the desktop is hidden. Foreground queries catch up on demand.</summary>
+    public bool IsInBackground
+    {
+        get { lock (sync) return inBackground; }
+        set
+        {
+            lock (sync)
+            {
+                if (inBackground == value) return;
+                if (!value && interactiveUntil == 0 && CanDeferMonitorLocked())
+                    monitorDeferred = true;
+                inBackground = value;
+                if (value)
+                {
+                    nextBackgroundPass = Environment.TickCount64 + BackgroundInterval;
+                    nextBacklogCheck = Environment.TickCount64 + 20_000;
+                    interactiveUntil = 0;
+                }
+            }
+        }
+    }
     /// <summary>Minimum idle duration since last foreground use before background index storage compaction runs.</summary>
     public TimeSpan IdleMaintenanceDelay { get; init; } = TimeSpan.FromSeconds(15);
     private readonly Dictionary<TrackedLocation, Task> spaceUpdates = [];
@@ -147,6 +174,9 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
 
     public void ReleaseIdleMemory()
     {
+        TrackedLocation[] scopes;
+        lock (sync) scopes = locations.Values.ToArray();
+        foreach (var scope in scopes) scope.Store.ReleaseQueryCaches();
         try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); } catch { }
         try { _ = sqlite3_release_memory(int.MaxValue); } catch { }
     }
@@ -220,6 +250,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         if (request.Scope == SearchScope.Batch)
             return await Task.Run(() => LocalSearchFiles.Filter(batch, request, "文件暂存区", token), token).ConfigureAwait(false);
         await RefreshChangedPathsAsync(token, waitForWriter: false).ConfigureAwait(false);
+        await ResumeMonitorAsync(token).ConfigureAwait(false);
         if (request.Scope == SearchScope.Folder)
             return await SearchFolderAsync(request, progress, token).ConfigureAwait(false);
         await WaitForVolumesAsync(progress, token, request.AllowPartialIndex).ConfigureAwait(false);
@@ -243,6 +274,29 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
             throw new SearchException(string.IsNullOrEmpty(notice) ? "没有可查询的在线磁盘。" : notice);
         var page = await Task.Run(() => IndexedFileSearch.Query(available.Select(s => s.Store), request, token, notice, null, progress), token).ConfigureAwait(false);
         return page with { IsPartialIndex = incomplete || page.IsPartialIndex };
+    }
+
+    private bool CanDeferMonitorLocked() =>
+        globalRequested && initialization is { IsCompletedSuccessfully: true } && online.Length > 0 &&
+        online.All(path => readyVolumes.Contains(path) && locations[path].CanDeferMonitor) &&
+        locations.Values.All(scope => !IsSelected(scope.Root) || online.Any(root => IndexStore.Within(scope.Root, root)));
+
+    private Task ResumeMonitorAsync(CancellationToken token)
+    {
+        lock (sync)
+        {
+            // A launcher can be active while the main window stays in the tray. Share one
+            // catch-up between keystrokes; canceling a stale query must not cancel the writer.
+            // A launcher may open before the first scheduled monitor tick.
+            bool catchUp = monitorDeferred || inBackground && interactiveUntil == 0 && CanDeferMonitorLocked();
+            interactiveUntil = Environment.TickCount64 + 6_000;
+            if (catchUp && !disposed)
+            {
+                monitorDeferred = false;
+                resumedSync = RefreshVolumesAsync(shutdown);
+            }
+            return resumedSync is { IsCompleted: false } pending ? pending.WaitAsync(token) : Task.CompletedTask;
+        }
     }
 
     /// <summary>Also used by explicit refresh and deterministic acceptance tests.</summary>
@@ -305,7 +359,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         get { lock (sync) return UpdatingLocked(); }
     }
 
-    private bool UpdatingLocked() => lastProgress != null || initialization is { IsCompleted: false } || volumeRun != null ||
+    private bool UpdatingLocked() => lastProgress != null || initialization is { IsCompleted: false } || resumedSync is { IsCompleted: false } || volumeRun != null ||
         spaceUpdates.Values.Any(task => !task.IsCompleted) || locations.Values.Any(scope => scope.IsWriting);
 
     public (long Items, int Ready, int Selected, bool Updating) GetStatus()
@@ -379,16 +433,14 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
 
         if (previous.Length != 0 && !previous.SequenceEqual(active, StringComparer.OrdinalIgnoreCase))
             Changed?.Invoke(string.Empty);
-        // Independent fixed volumes may enumerate concurrently. In particular a large data
-        // volume must not keep Desktop, Documents and the Start menu waiting on the system disk.
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var ordered = active.OrderByDescending(p => File.Exists(catalog.ForRoot(p).DatabasePath))
             .ThenByDescending(p => IndexStore.Within(profile, p)).ToArray();
-        // Serialize volume builds (system/profile volume first) so multi-drive machines never saturate disk I/O or double peak RAM.
-        var workers = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 1 };
+        // Already serialized to avoid competing for disk bandwidth and peak writer memory.
         var fastScanner = fast ? explicitScanner.ForVolumeBatch() : null;
-        await Parallel.ForEachAsync(ordered, workers, async (path, run) =>
+        foreach (var path in ordered)
         {
+            token.ThrowIfCancellationRequested();
             var scope = Location(path);
             var progress = new InlineProgress<SpaceScanProgress>(p =>
             {
@@ -405,13 +457,13 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
             if (rebuild || fast)
             {
                 bool accelerate = fastScanner is { PermissionDeclined: false } && FastSpaceScanner.IsNtfsRoot(path);
-                await scope.UpdateAsync(accelerate ? fastScanner! : ordinary, progress, run, force: true, preferPrecision: accelerate,
+                await scope.UpdateAsync(accelerate ? fastScanner! : ordinary, progress, token, force: true, preferPrecision: accelerate,
                     publish: () => MarkAvailable(scope, changed: true)).ConfigureAwait(false);
                 MarkAvailable(scope, changed: true);
                 ReleaseIdleMemory();
             }
-            else await UpdateSafeAsync(scope, progress, run, stream: true).ConfigureAwait(false);
-        }).ConfigureAwait(false);
+            else await UpdateSafeAsync(scope, progress, token, stream: true).ConfigureAwait(false);
+        }
 
         lock (sync) lastProgress = null;
         StartMonitor();
@@ -482,6 +534,7 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
     private async Task MonitorAsync(CancellationToken token)
     {
         using var timer = new PeriodicTimer(interval);
+        long lastReleasedFor = -1;
         try
         {
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
@@ -491,14 +544,40 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
                 {
                     // The normal volume pass also reconciles the journal or watcher; retry the explicit paths on the next tick.
                 }
-                bool global;
+                Task? backgroundPass = null;
+                TrackedLocation[]? check = null;
                 lock (sync)
-                    global = globalRequested && initialization is not { IsCompleted: false };
-                if (global)
+                {
+                    var tick = Environment.TickCount64;
+                    if (inBackground && tick >= interactiveUntil && tick < nextBackgroundPass && CanDeferMonitorLocked())
+                    {
+                        monitorDeferred = true;
+                        if (tick < nextBacklogCheck) continue;
+                        nextBacklogCheck = tick + 20_000;
+                        check = online.Select(path => locations[path]).ToArray();
+                    }
+                }
+                // A burst (e.g. extracting a directory tree) deserves an earlier
+                // pass. Checking the USN watermark needs no SQLite connections.
+                if (check != null && !check.Any(scope => scope.HasJournalBacklog())) continue;
+                lock (sync)
+                {
+                    bool global = globalRequested && initialization is not { IsCompleted: false };
+                    var now = Environment.TickCount64;
+                    if (global)
+                    {
+                        backgroundPass = RefreshVolumesAsync(token);
+                        if (monitorDeferred) resumedSync = backgroundPass;
+                        monitorDeferred = false;
+                        nextBackgroundPass = now + BackgroundInterval;
+                        nextBacklogCheck = now + 20_000;
+                    }
+                }
+                if (backgroundPass != null)
                 {
                     try
                     {
-                        await RefreshVolumesAsync(token).ConfigureAwait(false);
+                        await backgroundPass.ConfigureAwait(false);
                     }
                     catch (IOException)
                     {
@@ -518,7 +597,8 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
                         await UpdateSafeAsync(scope, null, token).ConfigureAwait(false);
 
                 var idleThresholdMs = (long)Math.Max(0, IdleMaintenanceDelay.TotalMilliseconds);
-                var idleElapsedMs = Environment.TickCount64 - Volatile.Read(ref lastForegroundUse);
+                var foreground = Volatile.Read(ref lastForegroundUse);
+                var idleElapsedMs = Environment.TickCount64 - foreground;
                 if (MaintainIndexStorage && idleElapsedMs >= idleThresholdMs)
                 {
                     TrackedLocation[] idle;
@@ -529,9 +609,10 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
                         scope.CompactWhenIdle(token);
                     }
                 }
-                if (idleElapsedMs >= 15_000)
+                if (idleElapsedMs >= 15_000 && foreground != lastReleasedFor)
                 {
                     ReleaseIdleMemory();
+                    lastReleasedFor = foreground;
                 }
             }
         }
@@ -631,7 +712,8 @@ public sealed partial class SharedIndexEngine : IFileSearch, ILiveSpaceScanner, 
         {
             if (closing != null) return new(closing);
             disposed = true;
-            Task[] active = [.. spaceUpdates.Values, initialization ?? Task.CompletedTask, monitor ?? Task.CompletedTask];
+            Task[] active = [.. spaceUpdates.Values, initialization ?? Task.CompletedTask, monitor ?? Task.CompletedTask,
+                resumedSync ?? Task.CompletedTask];
             var cancellation = lifetime.CancelAsync();
             closing = Task.Run(() => CloseAsync(active, cancellation));
             return new(closing);

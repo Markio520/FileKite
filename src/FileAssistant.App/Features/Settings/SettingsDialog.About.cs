@@ -75,11 +75,24 @@ public sealed partial class SettingsDialog
             });
             check.Style = LocalStyle("SettingPrimaryButton");
 
-            var changelogBtn = ActionButton(T("更新公告", "Release notes"), async () =>
+            var notes = Label("", "SettingCaption");
+            notes.Visibility = Visibility.Collapsed;
+            notes.TextWrapping = TextWrapping.Wrap;
+            notes.IsTextSelectionEnabled = true;
+            notes.Margin = new Thickness(12, 6, 12, 8);
+            Button changelogBtn = null!;
+            changelogBtn = ActionButton(T("更新公告", "Release notes"), () =>
             {
-                var currentVer = Version.TryParse(SettingsOperations.AppVersion, out var parsed) ? parsed : new Version(1, 2, 0);
-                var previewRelease = new Core.Settings.PublishedRelease(currentVer, new Uri(SettingsOperations.ReleasesUrl), "");
-                await ShowReleaseAsync(previewRelease);
+                var expanded = notes.Visibility != Visibility.Visible;
+                if (expanded)
+                {
+                    var version = Version.Parse(SettingsOperations.AppVersion);
+                    notes.Text = App.FormatReleaseNotes(new(version, new Uri(SettingsOperations.ReleasesUrl), ""))
+                        .Replace("### ", "").Replace("- ", "• ");
+                }
+                notes.Visibility = Visible(expanded);
+                changelogBtn.Content = expanded ? T("收起公告", "Hide notes") : T("更新公告", "Release notes");
+                return Task.CompletedTask;
             });
 
             var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
@@ -104,19 +117,19 @@ public sealed partial class SettingsDialog
                 Child = Pair(Leading(iconFrame, titles), headerActions, 420)
             };
             cards.Children.Add(hero);
+            cards.Children.Add(notes);
 
             cards.Children.Add(BentoGroup(g =>
             {
                 g.SwitchRow(T("启动时自动检查更新提醒", "Check for updates at startup"), s => s.CheckUpdatesAtStartup, (s, v) => s with { CheckUpdatesAtStartup = v },
-                    T("首次打开主窗口时检查 GitHub 正式版，离线时不提示", "Checks GitHub when the main window first opens. No reminder while offline."), "\uE895");
+                    T("首次打开主窗口及驻留期间每 12 小时检查 GitHub 正式版", "Checks GitHub when the main window opens and every 12 hours while running."), "\uE895");
                 g.SwitchRow(T("允许在应用内安装更新", "Allow in-app updates"), s => s.AllowInAppUpdates, (s, v) => s with { AllowInAppUpdates = v },
                     T("点击「立即更新」后下载并校验正式版，任务结束后重启纸鸢", "Choose Update now to download and verify a release. FileKite restarts when your tasks are finished."), "\uE896");
                 var silentUpdateTitle = T("检测到新版本时后台静默下载", "Download updates silently in the background");
                 var silentUpdateSwitch = Switch(silentUpdateTitle, s => s.AutoDownloadUpdates, (s, v) => s with { AutoDownloadUpdates = v });
-                Bind(s => silentUpdateSwitch.IsEnabled = s.AllowInAppUpdates);
-                g.Row(silentUpdateTitle, silentUpdateSwitch,
-                    T("发现正式版后自动在后台下载并校验，就绪后再提示一键安装并重启", "Automatically downloads and verifies new releases in the background, then prompts to install and restart."),
-                    "\uE753", 210);
+                ShowRowWhen(g.Row(silentUpdateTitle, silentUpdateSwitch,
+                    T("显示更新公告后，在后台下载并校验，完成后可安装并重启", "Downloads and verifies the release in the background when its announcement opens."),
+                    "\uE753", 210), s => s.AllowInAppUpdates);
             }));
 
             cards.Children.Add(BentoGroup(g =>

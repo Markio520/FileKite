@@ -71,6 +71,7 @@ public sealed partial class FileInputView : UserControl
     private FileInputColumnWidths ColumnWidths => (FileInputColumnWidths)Resources["FileColumns"];
     private void FilesViewport_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        UpdateIslandWidth(e.NewSize.Width);
         ColumnWidths.FitViewport(e.NewSize.Width);
         if (!showTiles) TableContent.MinWidth = ColumnWidths.MinimumTableWidth;
         UpdateTileWidth();
@@ -112,10 +113,18 @@ public sealed partial class FileInputView : UserControl
         {
             var paths = await FileInputSources.ReadAsync(Clipboard.GetContent());
             if (!AcceptsFileInput || !target.CanReceiveFiles) return;
-            if (paths.Count == 0) target.InputFeedback = "剪贴板中没有可添加的文件。请复制文件，或每行一个完整文件路径。";
+            if (paths.Count == 0)
+            {
+                target.InputFeedback = T("剪贴板中没有可添加的文件。请复制文件，或每行一个完整文件路径。", "Copy files or paste one full path per line.");
+                WorkspaceToast.Show(XamlRoot, ActualTheme, T("剪贴板中没有文件", "No files on the clipboard"), target.InputFeedback, InfoBarSeverity.Warning);
+            }
             else await target.ImportPathsAsync(paths, destination);
         }
-        catch (Exception) { target.InputFeedback = "无法读取剪贴板，请重新复制文件后重试。"; }
+        catch (Exception)
+        {
+            target.InputFeedback = T("无法读取剪贴板，请重新复制文件后重试。", "Cannot read the clipboard. Copy the files again.");
+            WorkspaceToast.Show(XamlRoot, ActualTheme, "", target.InputFeedback, InfoBarSeverity.Error);
+        }
     }
 
     private async void Input_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -274,7 +283,12 @@ public sealed partial class FileInputView : UserControl
                     Padding = new Thickness(6),
                     Child = new ListView
                     {
-                        ItemsSource = ViewModel.ImportReport.Items,
+                        ItemsSource = ViewModel.ImportReport.Items.OrderBy(item => item.Status switch
+                        {
+                            Core.Features.FileInput.FileImportStatus.Added => 2,
+                            Core.Features.FileInput.FileImportStatus.Duplicate => 1,
+                            _ => 0
+                        }).ToArray(),
                         SelectionMode = ListViewSelectionMode.None,
                         MaxHeight = 280,
                         ItemTemplate = (DataTemplate)Resources["ImportResultTemplate"]
@@ -308,10 +322,10 @@ public sealed partial class FileInputView : UserControl
             current ?? FileList.SelectedItems.OfType<WorkspaceFile>().FirstOrDefault());
     }
     private async void Remove_Click(object sender, RoutedEventArgs e) => await RemoveSelectionAsync();
-    private async void RemoveIslandSelection_Click(object sender, RoutedEventArgs e) => await RemoveItemsAsync(ViewModel.SelectedRows);
+    private async void RemoveIslandSelection_Click(object sender, RoutedEventArgs e) => await RemoveSelectionAsync();
     private async void Remove_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { if (EditingText()) return; args.Handled = true; await RemoveSelectionAsync(); }
     private void SelectAll_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { if (EditingText()) return; FileList.SelectAll(); args.Handled = true; }
-    private Task RemoveSelectionAsync() => RemoveItemsAsync(FileList.SelectedItems.OfType<WorkspaceFile>().ToArray());
+    private Task RemoveSelectionAsync() => RemoveItemsAsync(ViewModel.SelectedRows);
 
     private async Task RemoveItemsAsync(IReadOnlyList<WorkspaceFile> items)
     {
@@ -319,13 +333,17 @@ public sealed partial class FileInputView : UserControl
         choosing = true;
         try
         {
-            if (App.Preferences.Current.ConfirmNonemptyGroup && items.Any(item => item.FolderId is { } id && ViewModel.FolderHasContents(id)))
+            var hidden = Math.Max(0, items.Count - ViewModel.VisibleSelectedCount);
+            if (hidden > 0 || App.Preferences.Current.ConfirmNonemptyGroup && items.Any(item => item.FolderId is { } id && ViewModel.FolderHasContents(id)))
             {
                 var count = ViewModel.ExportItems(items).Files.Count;
                 var confirmed = await BentoDialog.ConfirmAsync(this, new BentoConfirmOptions
                 {
-                    Title = Settings.InterfaceText.Get("从列表移除文件夹及内容？", "Remove folders and contents from list?"),
-                    Subtitle = Settings.InterfaceText.Get(
+                    Title = hidden > 0 ? T($"移出全部 {items.Count:N0} 个勾选项？", $"Remove all {items.Count:N0} selected items?") : Settings.InterfaceText.Get("从列表移除文件夹及内容？", "Remove folders and contents from list?"),
+                    Subtitle = hidden > 0 ? T(
+                        $"其中 {hidden:N0} 项当前不可见。将移出所选引用及分组内容，原文件保留。可撤销。",
+                        $"{hidden:N0} selected items are hidden. This removes references and group contents from the list. Originals are kept and you can undo.")
+                        : Settings.InterfaceText.Get(
                         $"将移出所选文件夹及其中 {count:N0} 项。原文件和其他功能中的列表保留，可撤销本次操作。",
                         $"Removes selected folders and {count:N0} items from this list. Disk files remain untouched and you can undo."),
                     Glyph = "\uE74D",

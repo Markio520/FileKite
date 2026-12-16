@@ -13,6 +13,134 @@ namespace FileAssistant.App.Tests;
 
 public sealed class FileCollectionWorkflowTests
 {
+    [Fact]
+    public async Task Large_import_deduplicates_and_undo_keeps_newer_reference_checks()
+    {
+        var files = Enumerable.Range(0, 1500).Select(i => File(i + ".txt").FullPath).ToArray();
+        var vm = new WorkspaceViewModel(new Reader { Missing = files[12] });
+        var group = vm.CreateFolder("recent");
+        vm.EnterFolder(group);
+        var report = await vm.ImportPathsAsync([.. files, .. files[..10]]);
+        Assert.Equal(1499, report.Added);
+        Assert.Equal(10, report.Duplicates);
+        vm.AddSearchFiles([File("12.txt")]);
+        vm.RemoveFromList([vm.VisibleFiles[0]]);
+        await vm.RefreshReferencesAsync();
+        vm.ShowInvalidReferences(true);
+        Assert.Equal(group, vm.CurrentFolderId);
+        Assert.Single(vm.VisibleFiles);
+        vm.ShowInvalidReferences(false);
+        vm.UndoCommand.Execute(null);
+        Assert.Equal(1500, vm.VisibleFiles.Count);
+        Assert.Equal(1, vm.InvalidCount);
+    }
+
+    [Fact]
+    public void Remove_missing_ignores_current_filter_and_stale_toast_cannot_undo_another_action()
+    {
+        var vm = new WorkspaceViewModel();
+        vm.AddSearchFiles([File("keep"), File("missing1")]);
+        var group = vm.CreateFolder("group");
+        vm.EnterFolder(group);
+        vm.AddSearchFiles([File("missing2")]);
+        vm.ApplyPathChanges([], [File("missing1").FullPath, File("missing2").FullPath]);
+        vm.GoUp();
+        vm.ShowInvalidReferences(true);
+        vm.SearchText = "missing1";
+        Assert.Single(vm.VisibleFiles);
+        vm.RemoveInvalidReferences();
+        Assert.False(vm.InvalidOnly);
+        Assert.Equal("keep", Assert.Single(vm.SearchEntries).Name);
+        var revision = vm.UndoRevision;
+        Assert.True(vm.TryUndoRemoval(revision));
+        Assert.Equal(2, vm.InvalidCount);
+        var rows = vm.ResolveEffectiveFiles();
+        Assert.Equal(2, rows.Count(row => row.ReferenceError != null && row.EntryId != null));
+        vm.ClearCommand.Execute(null);
+        Assert.False(vm.TryUndoRemoval(revision));
+        Assert.True(vm.TryUndoRemoval(vm.UndoRevision));
+        Assert.Equal(3, vm.SearchEntries.Count);
+    }
+
+    [Fact]
+    public void Selected_parent_is_retained_until_a_nested_file_is_excluded()
+    {
+        var vm = new WorkspaceViewModel();
+        var parent = vm.CreateFolder("parent");
+        var child = vm.CreateFolder("child", parent);
+        vm.EnterFolder(parent);
+        vm.AddSearchFiles([File("keep")]);
+        vm.EnterFolder(child);
+        vm.AddSearchFiles([File("a"), File("b")]);
+        vm.EnterFolder(Guid.Empty);
+        var selection = new CollectionSourceSelection(vm.CollectionSnapshot);
+        selection.UpdateVisible(vm.VisibleFiles, vm.VisibleFiles);
+        Assert.True(selection.BrowseInto(child));
+        Assert.Equal(2, selection.Bundle.Folders.Count);
+        vm.EnterFolder(child);
+        Assert.All(vm.VisibleFiles, row => Assert.True(selection.Contains(row)));
+        selection.UpdateVisible(vm.VisibleFiles, vm.VisibleFiles.Where(row => row.Name == "a"));
+        Assert.False(selection.BrowseInto(parent));
+        Assert.Equal(["a", "keep"], selection.Bundle.Files.Select(file => file.Name).Order());
+    }
+
+    [Fact]
+    public void Reordering_multiple_references_keeps_ids_and_can_be_undone()
+    {
+        var vm = new WorkspaceViewModel();
+        vm.AddSearchFiles([File("a"), File("b"), File("c"), File("d")]);
+        var selected = new[] { vm.VisibleFiles[1], vm.VisibleFiles[3] };
+        vm.SetSelection(selected);
+        vm.ReorderRows(selected, vm.VisibleFiles[0].EntryId!.Value, false);
+        Assert.Equal(["b", "d", "a", "c"], vm.VisibleFiles.Select(row => row.Name));
+        Assert.Equal(2, vm.VisibleSelectedCount);
+        vm.UndoCommand.Execute(null);
+        Assert.Equal(["a", "b", "c", "d"], vm.VisibleFiles.Select(row => row.Name));
+        vm.ToggleSort(WorkspaceSortField.Name);
+        Assert.False(vm.CanReorder);
+    }
+
+    [Fact]
+    public void Missing_references_are_visible_across_groups_and_recent_removals_track_rename()
+    {
+        var vm = new WorkspaceViewModel();
+        var group = vm.CreateFolder("test");
+        vm.EnterFolder(group);
+        vm.AddSearchFiles([File("a"), File("b")]);
+        vm.ApplyPathChanges([], [File("b").FullPath]);
+        vm.GoUp();
+        vm.ShowInvalidReferences(true);
+        Assert.Equal("b", Assert.Single(vm.VisibleFiles).Name);
+        vm.RemoveFromList(vm.VisibleFiles.ToArray());
+        Assert.False(vm.InvalidOnly);
+        Assert.True(vm.CanUndoRemoval);
+        vm.ApplyPathChanges([new(File("b").FullPath, File("c").FullPath, false)]);
+        Assert.Equal(File("c").FullPath, Assert.Single(vm.RecentlyRemoved));
+        vm.UndoCommand.Execute(null);
+        Assert.Empty(vm.RecentlyRemoved);
+        vm.EnterFolder(group);
+        Assert.Equal(["a", "c"], vm.VisibleFiles.Select(row => row.Name));
+    }
+
+    [Fact]
+    public void Moving_large_groups_deduplicates_destination_without_dropping_sibling_references()
+    {
+        var vm = new WorkspaceViewModel();
+        var source = vm.CreateFolder("one");
+        var target = vm.CreateFolder("two", Guid.Empty);
+        var rows = Enumerable.Range(0, 4000).Select(i => File(i + ".txt")).ToArray();
+        vm.EnterFolder(target);
+        vm.AddSearchFiles(rows[..2000]);
+        vm.EnterFolder(source);
+        vm.AddSearchFiles(rows);
+        vm.MoveItemsTo(vm.VisibleFiles.ToArray(), target);
+        Assert.Empty(vm.VisibleFiles);
+        vm.EnterFolder(target);
+        Assert.Equal(rows.Select(f => f.FullPath), vm.VisibleFiles.Select(file => file.FullPath));
+        vm.UndoCommand.Execute(null);
+        Assert.Equal(6000, vm.ReferenceEntries.Count);
+    }
+
     private static SearchFile File(string name) => new(@"C:\fixtures\" + name, false, 10, null);
     [Fact]
     public void Folder_drag_payload_can_nest_and_promote_a_subtree_without_changing_its_references()
@@ -358,7 +486,7 @@ public sealed class FileCollectionWorkflowTests
         var selection = new CollectionSourceSelection(vm.CollectionSnapshot);
         selection.UpdateVisible(vm.VisibleFiles, vm.VisibleFiles.Where(row => row.FolderId != empty));
         Assert.Equal(2, selection.Count); Assert.Single(selection.Bundle.Files);
-        selection.BrowseInto(a); Assert.Single(selection.Bundle.Files); Assert.Equal(1, selection.Count);
+        Assert.True(selection.BrowseInto(a)); Assert.Single(selection.Bundle.Files); Assert.Equal(2, selection.Count);
         selection.Clear(); selection.UpdateVisible(vm.VisibleFiles, vm.VisibleFiles.Where(row => row.FolderId == empty));
         Assert.True(selection.Bundle.HasItems); Assert.Empty(selection.Bundle.Files);
     }
@@ -384,7 +512,10 @@ public sealed class FileCollectionWorkflowTests
         var selection = new CollectionSourceSelection(vm.CollectionSnapshot);
         selection.UpdateVisible(vm.VisibleFiles, vm.VisibleFiles);
         Assert.Equal(2, selection.Count); Assert.Equal(2, selection.Bundle.Files.Count);
-        selection.BrowseInto(folder); vm.EnterFolder(folder);
+        Assert.True(selection.BrowseInto(folder)); vm.EnterFolder(folder);
+        Assert.Equal(2, selection.Bundle.Files.Count);
+        Assert.True(selection.Contains(Assert.Single(vm.VisibleFiles)));
+        selection.UpdateVisible(vm.VisibleFiles, []);
         Assert.Equal(File("outside.png").FullPath, Assert.Single(selection.Bundle.Files).FullPath);
         selection.UpdateVisible(vm.VisibleFiles, vm.VisibleFiles);
         vm.GoUp();

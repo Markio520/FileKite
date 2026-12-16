@@ -126,6 +126,18 @@ public sealed class GlobalQuickLookHook : IDisposable
         return IsAllowedFileListFocusClass(rootClass, focusClass);
     }
 
+    internal static uint ThreadAt(RadialWheelWin32.Point point) =>
+        GetWindowThreadProcessId(WindowFromPoint(point), out _);
+
+    // DoDragDrop holds mouse capture on an OLE window during the drag loop.
+    // The actual payload is still checked by the target's StorageItems handler.
+    internal static bool HasOleDragCapture(uint threadId)
+    {
+        var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+        return GetGUIThreadInfo(threadId, ref info) && info.HwndCapture != 0 &&
+            GetWindowClass(info.HwndCapture) == "CLIPBRDWNDCLASS";
+    }
+
     internal static bool IsShellFileWindowClass(string className) =>
         className is "Progman" or "WorkerW" or "CabinetWClass" or "ExploreWClass";
 
@@ -185,6 +197,8 @@ public sealed class GlobalQuickLookHook : IDisposable
     private static extern nint GetModuleHandleW(string? lpModuleName);
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(RadialWheelWin32.Point point);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
     [DllImport("user32.dll")]

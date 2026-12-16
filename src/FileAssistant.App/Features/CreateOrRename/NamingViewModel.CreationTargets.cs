@@ -62,7 +62,7 @@ public partial class NamingViewModel
             if (selected.Count > 100000) throw new IOException("目录数量过多，请缩小范围。");
             IsSelectingTargets = false;
             if (selected.Count > 0) { IsChoosingCreationTargets = true; SelectCreationParents(selected, browse: false); }
-            Feedback = selected.Count == 0 ? "此处没有可选的子文件夹。" : $"已选中 {selected.Count} 个文件夹；右侧填写的内容将添加到每一处。";
+            Feedback = selected.Count == 0 ? "此处没有可选的子文件夹。" : CreationHeading;
         }
         catch (OperationCanceledException) { if (version == revision) Feedback = "已取消选择，原有效勾选保留。"; }
         catch (Exception error) { if (version == revision) Feedback = (changed ? "选择未完成，已清理失效位置；请检查访问权限：" : "未更改勾选，请缩小范围或检查访问权限：") + error.Message; }

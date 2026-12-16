@@ -1,4 +1,3 @@
-using System.Text;
 using FileAssistant.Core.Abstractions;
 
 namespace FileAssistant.Infrastructure.Persistence;
@@ -12,5 +11,16 @@ public sealed class JsonSettingsStore(string path) : ISettingsStore
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    public Task WriteAsync(string contents) => AtomicFile.WriteTextAsync(path, contents);
+    public async Task WriteAsync(string contents)
+    {
+        var target = Path.GetFullPath(path);
+        try { await AtomicFile.WriteTextAsync(target, contents).ConfigureAwait(false); }
+        catch (UnauthorizedAccessException error) { throw new SettingsFileWriteDeniedException(target, error); }
+    }
+}
+
+public sealed class SettingsFileWriteDeniedException(string filePath, UnauthorizedAccessException inner)
+    : UnauthorizedAccessException(inner.Message, inner)
+{
+    public string FilePath { get; } = filePath;
 }

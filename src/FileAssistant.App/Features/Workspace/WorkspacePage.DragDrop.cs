@@ -20,6 +20,7 @@ public sealed partial class WorkspacePage
             return;
         }
         e.AcceptedOperation = DataPackageOperation.Copy;
+        if (target == "cleanup" && RejectBusyCleanup(e)) return;
         var label = target switch
         {
             "convert" => InterfaceText.Get("加入格式转换并打开", "Add to Convert & open"),
@@ -63,7 +64,7 @@ public sealed partial class WorkspacePage
         try
         {
             var paths = await FileInputSources.ReadAsync(e.DataView);
-            if (paths.Count == 0) return;
+            if (paths.Count == 0 || target == "cleanup" && RejectBusyCleanup(e)) return;
             e.AcceptedOperation = DataPackageOperation.Copy;
             WorkspaceMotion.PlayPopBounce(button, 1.09f);
             switch (target)

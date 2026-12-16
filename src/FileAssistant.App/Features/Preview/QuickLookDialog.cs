@@ -107,7 +107,8 @@ internal static class QuickLookDialog
             var copyTextBtn = MakeTopIconBtn("\uE8C8", InterfaceText.Get("复制文本内容", "Copy text content"));
             copyTextBtn.Visibility = Visibility.Collapsed;
             var openBtn = MakeTopIconBtn("\uE8A7", InterfaceText.Get("默认程序打开（Enter）", "Open with default app (Enter)"));
-            var revealBtn = MakeTopIconBtn("\uED25", InterfaceText.Get("在资源管理器中定位", "Reveal in File Explorer"));
+            var stageBtn = MakeTopIconBtn("\uE8F7", InterfaceText.Get("加入纸鸢暂存区", "Add to FileKite Staging"));
+            var revealBtn = MakeTopIconBtn("\uE838", InterfaceText.Get("在资源管理器中定位", "Reveal in File Explorer"));
             var closeBtn = MakeTopIconBtn("\uE711", InterfaceText.Get("关闭预览（Esc / Space）", "Close preview (Esc / Space)"));
 
             var baseImage = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -222,10 +223,23 @@ internal static class QuickLookDialog
                 Padding = new Thickness(12)
             };
             var stageGrid = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
-            stageGrid.Children.Add(imageStage);
+            stageGrid.IsTabStop = true;
+            var zoomViewer = QuickLookShared.ZoomViewer(imageStage);
+            stageGrid.Children.Add(zoomViewer);
             stageGrid.Children.Add(mediaHost);
             stageGrid.Children.Add(textScroll);
-            stageGrid.Children.Add(statusText);
+            var retry = new Button { Content = QuickLookShared.RetryLabel, HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+            var status = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 10 };
+            status.Children.Add(statusText);
+            status.Children.Add(retry);
+            stageGrid.Children.Add(status);
+            void LoadFailed(string message)
+            {
+                CleanupMedia();
+                zoomViewer.Visibility = Visibility.Collapsed;
+                statusText.Text = message;
+                retry.Visibility = Visibility.Visible;
+            }
             stageGrid.Children.Add(ring);
             viewportBorder.Child = stageGrid;
 
@@ -243,6 +257,7 @@ internal static class QuickLookDialog
             topActions.Children.Add(copyTextBtn);
             topActions.Children.Add(openBtn);
             topActions.Children.Add(revealBtn);
+            topActions.Children.Add(stageBtn);
             topActions.Children.Add(new Border { Width = 1, Height = 16, Margin = new Thickness(4, 0, 4, 0), Background = borderBrush, VerticalAlignment = VerticalAlignment.Center });
             topActions.Children.Add(closeBtn);
             Grid.SetColumn(topActions, 1);
@@ -259,6 +274,7 @@ internal static class QuickLookDialog
             {
                 FontSize = 11.5,
                 Foreground = secondaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
             Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(metaPillText, FontNumeralAlignment.Tabular);
@@ -383,7 +399,6 @@ internal static class QuickLookDialog
                 currentStageMaxHeight = Math.Max(180, h - (compareBar.Visibility == Visibility.Visible ? 210 : 148));
                 baseImage.MaxHeight = currentStageMaxHeight;
                 compareOverlayImage.MaxHeight = currentStageMaxHeight;
-                imageStage.MaxHeight = currentStageMaxHeight + 8;
                 media?.SetMaxHeight(currentStageMaxHeight);
                 textScroll.MaxHeight = currentStageMaxHeight;
                 viewportBorder.MinHeight = Math.Min(240, currentStageMaxHeight);
@@ -432,7 +447,7 @@ internal static class QuickLookDialog
                 textBlock.TextHighlighters.Clear();
                 textBlock.Blocks.Clear();
                 copyTextBtn.Visibility = Visibility.Collapsed;
-                imageStage.Visibility = Visibility.Collapsed;
+                retry.Visibility = zoomViewer.Visibility = Visibility.Collapsed;
                 textScroll.Visibility = Visibility.Collapsed;
                 compareBar.Visibility = Visibility.Collapsed;
                 curtainLine.Visibility = Visibility.Collapsed;
@@ -448,6 +463,8 @@ internal static class QuickLookDialog
                 compareOverlayImage.Source = null;
                 statusText.Text = string.Empty;
 
+                try { await Task.Delay(65, token); }
+                catch (OperationCanceledException) { return; }
                 if (file.IsFolder)
                 {
                     ring.IsActive = true;
@@ -458,7 +475,7 @@ internal static class QuickLookDialog
                             statusText.Text = summary;
                     }
                     catch (OperationCanceledException) { }
-                    catch (Exception ex) { if (dialogOpen && !token.IsCancellationRequested) statusText.Text = ex.Message; }
+                    catch (Exception ex) { if (dialogOpen && !token.IsCancellationRequested) LoadFailed(ex.Message); }
                     finally { if (!token.IsCancellationRequested) ring.IsActive = false; }
                     return;
                 }
@@ -478,7 +495,7 @@ internal static class QuickLookDialog
                             VerticalAlignment.Center,
                             owner.DispatcherQueue,
                             isAlive: () => dialogOpen && !token.IsCancellationRequested,
-                            onFailed: msg => statusText.Text = msg);
+                            onFailed: LoadFailed);
                         return;
                     }
 
@@ -487,25 +504,23 @@ internal static class QuickLookDialog
                         ? Task.Run(() => PngImageSizing.TryReadSourceImageDimensions(file.FullPath, out int sw, out int sh) ? (sw, sh) : (0, 0), token)
                         : Task.FromResult((0, 0));
 
+                    var edge = PngImageSizing.DisplayEdge(dialog.ActualWidth, currentStageMaxHeight, xamlRoot.RasterizationScale, 960);
                     var matchText = await SearchTextPreview.ReadAsync(file, contentQuery, token);
                     var result = matchText is not null
                         ? new PreviewResult(PreviewKind.Text, Text: matchText, Message: InterfaceText.Get("正文命中附近", "Text around the first match"))
-                        : await App.FileProcessing.PreviewAsync(file.FullPath, 960, token);
+                        : await App.FileProcessing.PreviewAsync(file.FullPath, edge, token);
                     token.ThrowIfCancellationRequested();
                     if (!dialogOpen) return;
 
                     if (result.Png is { } png)
                     {
                         var (sw, sh) = await sourceDimsTask;
-                        var (bmp, target) = await PngImageSizing.DecodeBitmapAsync(png, 1280, token);
-                        if (!dialogOpen) return;
-                        if (sw > 0 && sh > 0)
-                            UpdateHeaderMeta($"{sw} × {sh}");
-                        else if (target.Width > 0 && target.Height > 0)
-                            UpdateHeaderMeta($"{target.Width} × {target.Height}");
-
+                        var (bmp, target) = await PngImageSizing.DecodeBitmapAsync(png, edge, token);
+                        if (!dialogOpen || token.IsCancellationRequested) return;
+                        UpdateHeaderMeta(QuickLookShared.ImageMeta(result.Message, sw > 0 ? sw : target.Width, sh > 0 ? sh : target.Height));
                         baseImage.Source = bmp;
-                        imageStage.Visibility = Visibility.Visible;
+                        imageStage.Visibility = zoomViewer.Visibility = Visibility.Visible;
+                        zoomViewer.ChangeView(0, 0, 1, disableAnimation: true);
                         WorkspaceMotion.AnimateFadeIn(imageStage, 180);
 
                         var ext = Path.GetExtension(file.Name).ToLowerInvariant();
@@ -514,7 +529,7 @@ internal static class QuickLookDialog
                             var (format, quality) = conversion ?? (ConversionTarget.WebP, App.Preferences.Current.ImageQuality);
                             var sample = await Infrastructure.Engines.PreviewComparison.EncodeAsync(png, format, quality, token);
                             var (after, _) = await PngImageSizing.DecodeBitmapAsync(sample.DecodedPng, 1280, token);
-                            if (!dialogOpen) return;
+                            if (!dialogOpen || token.IsCancellationRequested) return;
 
                             compareOverlayImage.Opacity = 1;
                             compareOverlayImage.Source = after;
@@ -545,17 +560,40 @@ internal static class QuickLookDialog
                     }
                 }
                 catch (OperationCanceledException) { }
-                catch (Exception ex) { if (dialogOpen && !token.IsCancellationRequested) statusText.Text = ex.Message; }
+                catch (Exception ex) { if (dialogOpen && !token.IsCancellationRequested) LoadFailed(ex.Message); }
                 finally { if (!token.IsCancellationRequested) ring.IsActive = false; }
             }
 
+            retry.Click += async (_, _) => await LoadCurrentAsync();
+            stageBtn.Click += async (_, _) =>
+            {
+                var request = cts;
+                stageBtn.IsEnabled = false;
+                string message;
+                try { message = App.StageFeedback(await App.StageFromLauncherAsync(files[index].FullPath)); }
+                catch (Exception ex) { message = ex.Message; }
+                if (!dialogOpen) return;
+                stageBtn.IsEnabled = true;
+                if (request != cts) return;
+                var previous = metaPillText.Text;
+                stageBtn.IsEnabled = false;
+                metaPillText.Text = message;
+                await Task.Delay(2000);
+                if (!dialogOpen) return;
+                stageBtn.IsEnabled = true;
+                if (request == cts && metaPillText.Text == message) metaPillText.Text = previous;
+            };
             copyTextBtn.Click += (_, _) =>
             {
                 if (string.IsNullOrEmpty(currentTextContent)) return;
-                var pkg = new DataPackage();
-                pkg.SetText(currentTextContent);
-                Clipboard.SetContent(pkg);
-                WorkspaceMotion.FlashCopied(copyTextBtn);
+                try
+                {
+                    var pkg = new DataPackage();
+                    pkg.SetText(currentTextContent);
+                    Clipboard.SetContent(pkg);
+                    WorkspaceMotion.FlashCopied(copyTextBtn);
+                }
+                catch (Exception error) { statusText.Text = error.Message; }
             };
             openBtn.Click += (_, _) =>
             {
@@ -573,19 +611,13 @@ internal static class QuickLookDialog
             nextBtn.Click += async (_, _) => { if (dialogOpen && index < files.Count - 1) { index++; await LoadCurrentAsync(); } };
             closeBtn.Click += (_, _) => { if (dialogOpen) dialog.Hide(); };
 
-            dialog.PreviewKeyDown += (_, e) =>
-            {
-                if (e.Key == VirtualKey.Escape && dialogOpen)
-                {
-                    e.Handled = true;
-                    dialog.Hide();
-                }
-            };
-
-            rootGrid.KeyDown += async (_, e) =>
+            dialog.PreviewKeyDown += async (_, e) =>
             {
                 if (!dialogOpen) return;
-                if (IsPreviewShortcut(e.OriginalKey)) { e.Handled = true; dialog.Hide(); }
+                if (e.Key is VirtualKey.Escape or VirtualKey.Space || IsPreviewShortcut(e.OriginalKey))
+                { e.Handled = true; dialog.Hide(); }
+                else if (e.Key == VirtualKey.F5) { e.Handled = true; await LoadCurrentAsync(); }
+                else if (QuickLookShared.HandlesNavigation(e.OriginalSource, e.Key == VirtualKey.Enter)) return;
                 else if (e.Key == VirtualKey.Enter)
                 {
                     e.Handled = true;
@@ -599,12 +631,17 @@ internal static class QuickLookDialog
             dialog.Opened += (_, _) =>
             {
                 dialogOpen = true;
+                stageGrid.Focus(FocusState.Programmatic);
                 _ = LoadCurrentAsync();
             };
             dialog.Closing += (_, _) =>
             {
                 dialogOpen = false;
                 cts?.Cancel();
+                baseImage.Source = compareOverlayImage.Source = null;
+                textBlock.TextHighlighters.Clear();
+                textBlock.Blocks.Clear();
+                currentTextContent = string.Empty;
                 CleanupMedia();
             };
             dialog.Closed += (_, _) =>

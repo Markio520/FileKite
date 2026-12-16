@@ -61,6 +61,16 @@ public partial class WorkspaceViewModel
         }
     }
     public IReadOnlyList<SearchFile> EffectiveEntries => SelectionCount > 0 ? SelectedEntries : ScopeEntries;
+    public IReadOnlyList<WorkspaceFile> ResolveEffectiveFiles() =>
+        (SelectionCount > 0 ? collection.ResolveSelection(SelectedFolderIds, SelectedEntryIds) : collection.Resolve(CurrentFolderId))
+        .Select(EntryRow).ToArray();
+
+    public void RemoveInvalidReferences()
+    {
+        if (!InvalidOnly || IsLoading) return;
+        RemoveFromList(collection.Entries.Where(entry => entry.Error != null).Select(EntryRow));
+    }
+
     public IReadOnlyList<FolderBreadcrumb> Breadcrumbs => collection.Ancestors(CurrentFolderId).Select(id =>
         new FolderBreadcrumb(id, id == Guid.Empty ? AllFilesLabel : collection.Folders.First(folder => folder.Id == id).Name)).ToArray();
     public IReadOnlyList<FolderChoice> FolderChoices => new[] { new FolderChoice(Guid.Empty, Title) }
@@ -82,6 +92,19 @@ public partial class WorkspaceViewModel
     public bool HasFooterMessage => HasInputFeedback || HasPersistenceMessage || HasUndo;
     public bool HasUnsavedCollection => saveEnabled && dirtyVersion != savedVersion;
     public FileCollectionSnapshot CollectionSnapshot => collection.Snapshot(CurrentFolderId);
+    internal IReadOnlyList<CollectionEntry> ReferenceEntries => collection.Entries;
+
+    internal void RemoveReferencesByPath(IReadOnlyList<string> paths)
+    {
+        var matching = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ids = collection.Entries.Where(entry => matching.Contains(entry.File.FullPath)).Select(entry => entry.Id).ToArray();
+        if (ids.Length == 0) return;
+        var before = CollectionSnapshot;
+        collection.Remove([], ids);
+        RememberChange(before, "移出文件");
+        CollectionChanged();
+    }
+
     public void ApplyPathChanges(IReadOnlyList<FileAssistant.Core.Features.CreateOrRename.PathChange> changes,
         IReadOnlyList<string>? removed = null, string? removalReason = null)
     {
@@ -92,6 +115,8 @@ public partial class WorkspaceViewModel
             return;
         }
         var previous = CollectionSnapshot;
+        if (RecentlyRemoved.Count != 0)
+            RecentlyRemoved = RecentlyRemoved.Select(Core.Features.CreateOrRename.NamingRulesEngine.CreatePathMapper(changes)).ToArray();
         var current = FileCollection.Remap(previous, changes, removed ?? [], removalReason);
         if (undoSnapshot is { } before) undoSnapshot = FileCollection.Remap(before, changes, removed ?? [], removalReason);
         if (ReferenceEquals(current, previous)) return;
@@ -132,6 +157,18 @@ public partial class WorkspaceViewModel
             }
             yield break;
         }
+        if (InvalidOnly)
+        {
+            currentRowCount = collection.Entries.Count;
+            foreach (var entry in collection.Entries)
+            {
+                if (entry.Error == null || !TextMatches(entry.File.Name, entry.File.Directory)) continue;
+                if (FilterIndex != (int)SearchKind.All && !typeFilter.Matches(entry.File)) continue;
+                if (!renderedRows.TryGetValue(entry.Id, out var row)) renderedRows.Add(entry.Id, row = EntryRow(entry));
+                yield return row;
+            }
+            yield break;
+        }
         foreach (var folder in collection.Folders)
         {
             if (folder.ParentId != CurrentFolderId) continue;
@@ -153,12 +190,49 @@ public partial class WorkspaceViewModel
         }
     }
     private bool HasCurrentItems => currentRowCount > 0;
-    private void CollectionChanged(bool persist = true, bool entriesChanged = true)
+    public bool InvalidOnly { get; private set; }
+    public int InvalidCount { get; private set; }
+
+    private (string Query, int Filter, IReadOnlyList<WorkspaceFile> Selection)? beforeInvalid;
+
+    public void ShowInvalidReferences(bool show)
+    {
+        if (IsLoading || !IsStaging) return;
+        if (show == InvalidOnly || show && InvalidCount == 0) return;
+        if (show) beforeInvalid = (SearchText, FilterIndex, SelectedRows);
+        InvalidOnly = show;
+        SearchText = show ? string.Empty : beforeInvalid?.Query ?? string.Empty;
+        FilterIndex = show ? 0 : beforeInvalid?.Filter ?? 0;
+        OnPropertyChanged(nameof(InvalidOnly));
+        ApplyFilters();
+        if (!show && beforeInvalid is { } saved)
+        {
+            beforeInvalid = null;
+            SetSelection(saved.Selection);
+        }
+    }
+
+    internal bool CanReorder => IsStaging && CanEditList && !InvalidOnly &&
+        SortField == WorkspaceSortField.Default && FilterIndex == 0 && string.IsNullOrWhiteSpace(SearchText);
+
+    internal void ReorderRows(IReadOnlyList<WorkspaceFile> items, Guid anchor, bool after)
+    {
+        if (!CanReorder || items.Any(row => row.EntryId == null || row.OwnerFolderId != CurrentFolderId)) return;
+        var before = CollectionSnapshot;
+        if (!collection.Reorder(CurrentFolderId, items.Select(row => row.EntryId!.Value), anchor, after)) return;
+        RememberChange(before, "调整顺序");
+        CollectionChanged(preserveSelection: true);
+    }
+    private void CollectionChanged(bool persist = true, bool entriesChanged = true, bool preserveSelection = false)
     {
         if (!collection.HasFolder(CurrentFolderId)) CurrentFolderId = Guid.Empty;
-        renderedRows = [];
+        beforeInvalid = null;
+        if (!preserveSelection) renderedRows = [];
         if (entriesChanged)
         {
+            InvalidCount = collection.Entries.Count(e => e.Error != null);
+            if (InvalidCount == 0) InvalidOnly = false;
+            OnPropertyChanged(nameof(InvalidCount));
             allEntries = null;
             folderEntries = null;
             folderTotals = null;
@@ -167,7 +241,8 @@ public partial class WorkspaceViewModel
             if (collection.Entries.Count > 0 || collection.Folders.Count > 0) sampleFiles.Clear();
         }
         CollectionRevision++;
-        ApplyFilters();
+        OnPropertyChanged(nameof(InvalidOnly));
+        ApplyFilters(preserveSelection);
         foreach (var property in new[] { nameof(SearchEntries), nameof(ScopeEntries), nameof(EffectiveEntries), nameof(CollectionRevision),
             nameof(CurrentFolderId), nameof(CurrentFolderName), nameof(CurrentFolderPath), nameof(CanGoUp), nameof(Breadcrumbs), nameof(FolderChoices), nameof(EmptyTitle) })
             OnPropertyChanged(property);
@@ -184,7 +259,8 @@ public partial class WorkspaceViewModel
     public void DissolveFolder(Guid id) { var before = CollectionSnapshot; collection.Dissolve(id); RememberChange(before, "解散文件夹"); CollectionChanged(); }
     public void EnterFolder(Guid id)
     {
-        if (IsLoading || !collection.HasFolder(id) || CurrentFolderId == id) return;
+        if (IsLoading || !collection.HasFolder(id) || CurrentFolderId == id && !InvalidOnly) return;
+        InvalidOnly = false;
         CurrentFolderId = id; SearchText = string.Empty; FilterIndex = 0; HasError = false;
         CollectionChanged(entriesChanged: false);
     }
@@ -211,6 +287,8 @@ public partial class WorkspaceViewModel
     public void InitializeCollection(FileCollectionSnapshot snapshot)
     {
         collection = FileCollection.Restore(snapshot);
+        RecentlyRemoved = [];
+        InvalidOnly = false;
         undoSnapshot = null; undoAction = string.Empty; NotifyUndoState();
         CurrentFolderId = collection.HasFolder(snapshot.CurrentFolderId) ? snapshot.CurrentFolderId : Guid.Empty;
         sampleFiles.Clear(); CollectionChanged(persist: false);
@@ -246,6 +324,7 @@ public partial class WorkspaceViewModel
             if (items.Any(item => item.Status is FileImportStatus.Unavailable or FileImportStatus.Unsupported)) summary += $" · 失效或不支持 {items.Count(item => item.Status is FileImportStatus.Unavailable or FileImportStatus.Unsupported):N0} 项";
             ImportReport = new(items, summary);
             InputFeedback = ImportReport.Summary;
+            InvalidOnly = false;
             CurrentFolderId = destination; sampleFiles.Clear(); CollectionChanged();
             return ImportReport;
         }
@@ -275,7 +354,12 @@ public partial class WorkspaceViewModel
             var updates = report.Items.ToDictionary(item => item.Path, item =>
                 (item.File ?? originals![item.Path],
                 item.Status == FileImportStatus.Ready ? null : (string?)"失效：" + item.Reason), StringComparer.OrdinalIgnoreCase);
-            collection.UpdateReferences(updates); CollectionChanged();
+            if (undoSnapshot is { } undo)
+                undoSnapshot = undo with { Entries = undo.Entries.Select(entry =>
+                    updates.TryGetValue(entry.File.FullPath, out var update)
+                        ? entry with { File = update.Item1, Error = update.Item2 } : entry).ToArray() };
+            collection.UpdateReferences(updates);
+            CollectionChanged();
             InputFeedback = $"检查完成 · {updates.Values.Count(item => item.Item2 is not null):N0} 个失效路径，引用保留。";
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }

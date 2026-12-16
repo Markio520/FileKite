@@ -66,7 +66,7 @@ public sealed class DesktopIntegrationTests
         try
         {
             Assert.True(RegisterHotKey(hwnd, 300, modifiers, f22));
-            var initial = new ShortcutBindings(ToggleWindow: "Ctrl+Alt+Shift+F23", GlobalSearch: "Ctrl+Alt+Shift+F24");
+            var initial = new ShortcutBindings(ToggleWindow: "Ctrl+Alt+Shift+F23", GlobalSearch: "Ctrl+Alt+Shift+F24", FloatingShelf: "");
             using (var shell = new DesktopShell(hwnd, initial, "FileAssistant test"))
             {
                 Assert.Empty(shell.Warnings);
@@ -89,6 +89,61 @@ public sealed class DesktopIntegrationTests
                 Assert.False(RegisterHotKey(hwnd, 301, modifiers, f24));
             }
             Assert.True(RegisterHotKey(hwnd, 301, modifiers, f23));
+        }
+        finally
+        {
+            UnregisterHotKey(hwnd, 300);
+            UnregisterHotKey(hwnd, 301);
+            DestroyWindow(hwnd);
+        }
+    }
+
+    [Fact]
+    public void Shelf_hotkey_dispatch_tracks_enablement_focus_recording_and_registration_conflicts()
+    {
+        var hwnd = CreateWindowEx(0, "STATIC", "", 0, 0, 0, 0, 0, new(-3), 0, 0, 0);
+        Assert.NotEqual(0, hwnd);
+        const uint modifiers = 1 | 2 | 4, f20 = 0x83, f21 = 0x84;
+        const ShortcutAction shelf = ShortcutAction.FloatingShelf;
+        void SendShelf() => SendMessage(hwnd, 0x0312, (int)shelf + 101, 0);
+        try
+        {
+            var bindings = new ShortcutBindings(ToggleWindow: "Ctrl+Alt+Shift+F18", GlobalSearch: "Ctrl+Alt+Shift+F19",
+                FloatingShelf: "Ctrl+Alt+Shift+F20");
+            using (var shell = new DesktopShell(hwnd, bindings, "Shelf test", shelfEnabled: false))
+            {
+                var received = new List<ShortcutAction>();
+                shell.Hotkey += received.Add;
+                Assert.True(RegisterHotKey(hwnd, 300, modifiers, f20));
+                shell.SetShelfEnabled(true);
+                Assert.Contains(shelf, shell.Warnings.Keys);
+                SendShelf();
+                Assert.Empty(received);
+                Assert.True(UnregisterHotKey(hwnd, 300));
+                shell.ChangeHotkeys(bindings, retryUnavailable: true);
+                Assert.Empty(shell.Warnings);
+                SendShelf();
+                Assert.Equal(shelf, Assert.Single(received));
+                received.Clear();
+
+                Assert.True(RegisterHotKey(hwnd, 300, modifiers, f21));
+                Assert.Throws<InvalidOperationException>(() => shell.ChangeHotkeys(bindings.With(shelf, "Ctrl+Alt+Shift+F21")));
+                Assert.False(RegisterHotKey(hwnd, 301, modifiers, f20));
+                shell.SuspendHotkeys(FocusPauseReason.Fullscreen);
+                Assert.True(RegisterHotKey(hwnd, 301, modifiers, f20));
+                shell.SuspendHotkeys();
+                shell.ResumeHotkeys(resumeFocus: true);
+                SendShelf();
+                Assert.Empty(received);
+                Assert.True(UnregisterHotKey(hwnd, 301));
+                shell.ResumeHotkeys();
+                SendShelf();
+                Assert.Equal(shelf, Assert.Single(received));
+                shell.SetShelfEnabled(false);
+                SendShelf();
+                Assert.Single(received);
+                Assert.True(RegisterHotKey(hwnd, 301, modifiers, f20));
+            }
         }
         finally
         {

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using FileAssistant.Core.Features.CreateOrRename;
 using FileAssistant.Core.Abstractions;
 using FileAssistant.Core.Features.Launcher;
 using FileAssistant.Core.Features.Search;
@@ -11,6 +12,7 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
 {
     private readonly SemaphoreSlim writes = new(1, 1);
     private LauncherUse[] history = [];
+    private bool loaded;
     public bool IsPinned(string path) => history.Any(v => v.Pinned && v.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
 
     public async Task LoadAsync()
@@ -18,19 +20,51 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
         await writes.WaitAsync();
         try
         {
+            if (loaded) return;
             if (await store.ReadAsync() is { } json)
                 history = (JsonSerializer.Deserialize<LauncherUse[]>(json) ?? []).Where(v => v is not null && !string.IsNullOrWhiteSpace(v.Path))
                     .DistinctBy(v => v.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+            loaded = true;
         }
         finally { writes.Release(); }
     }
 
     internal static readonly string[] ProgramExtensions = [".exe", ".lnk", ".bat", ".cmd", ".msi"];
 
+    internal static bool IsProgram(string path) =>
+        ProgramExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    internal static string SlotLabel(int index, bool pinned = false, bool afterQuickRow = false)
+    {
+        int slot = index + (afterQuickRow ? 2 : 1);
+        return slot is >= 1 and <= 9 ? (pinned ? "Alt+" : "Ctrl+") + slot : "";
+    }
+
+    internal static int NextFavorite(int current, int columns, int count, int direction)
+    {
+        int row = current / columns + direction;
+        return row < 0 || row * columns >= count ? -1 : Math.Min(count - 1, current + direction * columns);
+    }
+
+    internal static string ReplacePrefix(string text, LauncherFilter? scope)
+    {
+        var trimmed = text.TrimStart();
+        var parsed = LauncherCatalog.ParsePrefixedQuery(LauncherFilter.All, text);
+        if (parsed.PrefixTag is null && scope.HasValue) return text;
+        if (parsed.PrefixTag is not null)
+            trimmed = trimmed[trimmed.TakeWhile(ch => !char.IsWhiteSpace(ch)).Count()..].TrimStart();
+        var prefix = scope switch
+        {
+            null => ":c", LauncherFilter.Applications => ":app", LauncherFilter.Documents => ":doc",
+            LauncherFilter.Images => ":img", LauncherFilter.Media => ":vid", LauncherFilter.Archives => ":zip",
+            LauncherFilter.Folders => ":dir", _ => ":all"
+        };
+        return $"{prefix} {trimmed}";
+    }
+
     internal async Task<int> AddProgramsAsync(IEnumerable<string> paths)
     {
-        var valid = paths.Where(p => Path.IsPathFullyQualified(p) && ProgramExtensions.Contains(Path.GetExtension(p),
-            StringComparer.OrdinalIgnoreCase) && File.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var valid = paths.Where(p => Path.IsPathFullyQualified(p) && IsProgram(p) && File.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         await writes.WaitAsync();
         try
         {
@@ -52,7 +86,7 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
         {
             var favorites = new List<LauncherItem>();
             var pinned = new Dictionary<string, LauncherItem>(StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in saved.Where(v => v.Pinned && ProgramExtensions.Contains(Path.GetExtension(v.Path), StringComparer.OrdinalIgnoreCase)))
+            foreach (var entry in saved.Where(v => v.Pinned && IsProgram(v.Path)))
             {
                 token.ThrowIfCancellationRequested();
                 if (!File.Exists(entry.Path)) continue;
@@ -75,6 +109,25 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
             }
             return (favorites.ToArray(), recent.ToArray());
         }, token);
+    }
+
+    internal async Task ApplyPathChangesAsync(IReadOnlyList<PathChange> changes, IReadOnlyList<string> removed)
+    {
+        await LoadAsync();
+        await writes.WaitAsync();
+        try
+        {
+            if (history.Length == 0) return;
+            var map = NamingRulesEngine.CreatePathMapper(changes);
+            var deleted = removed.Select(Path.TrimEndingDirectorySeparator).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var next = history.Select(item => item with { Path = map(item.Path) })
+                .Where(item => !Core.Features.FileCollections.FileCollection.IsRemoved(item.Path, deleted))
+                .DistinctBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (next.SequenceEqual(history)) return;
+            await store.WriteAsync(JsonSerializer.Serialize(next));
+            history = next;
+        }
+        finally { writes.Release(); }
     }
 
     public async Task ChangeAsync(string path, bool pin)
@@ -103,8 +156,8 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
     }
 
     public async Task<(LauncherItem[] Items, bool Partial)> QueryAsync(string text, LauncherFilter filter,
-        IReadOnlyList<LauncherItem> shortcuts, AppSettings settings, Action<LauncherItem[]> localResults, CancellationToken token,
-        IProgress<SearchProgress>? progress = null)
+        IReadOnlyList<LauncherItem> shortcuts, AppSettings settings, Action<LauncherItem[]>? localResults, CancellationToken token,
+        IProgress<SearchProgress>? progress = null, Task<LauncherItem[]>? discovery = null)
     {
         var parsed = LauncherCatalog.ParsePrefixedQuery(filter, text);
         var request = LauncherCatalog.Request(filter, text) with
@@ -115,7 +168,7 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
             ContentLimitMB = settings.ContentLimitMB
         };
         var previous = history;
-        var local = await Task.Run(() =>
+        LauncherItem[] Match(IEnumerable<LauncherItem> candidates)
         {
 #if WINDOWS
             var evaluate = SearchRules.Compile(request, contentMatcher: Indexing.LocalSearchFiles.ContentMatcher(request, token));
@@ -123,18 +176,37 @@ internal sealed class LauncherSearch(IFileSearch index, ISettingsStore store, Fu
             var evaluate = SearchRules.Compile(request);
 #endif
             var excluded = new SearchDirectoryFilter(request.ExcludedDirectories);
-            var saved = previous.Select(v => new SearchFile(v.Path, Directory.Exists(v.Path), null, null))
-                .Where(f => f.IsFolder || File.Exists(f.FullPath)).Select(resolve);
-            return saved.Concat(shortcuts).Where(i =>
+            return candidates.Where(i =>
             {
                 token.ThrowIfCancellationRequested();
                 return !excluded.Excludes(i.Path) && (evaluate.Matches(i.File) || i.Target is { } target && evaluate.Matches(new(target, false, null, null)));
             }).ToArray();
+        }
+
+        var local = await Task.Run(() =>
+        {
+            var saved = previous.Select(v =>
+            {
+                token.ThrowIfCancellationRequested();
+                return new SearchFile(v.Path, Directory.Exists(v.Path), null, null);
+            }).Where(f => f.IsFolder || File.Exists(f.FullPath)).Select(resolve);
+            return Match(saved.Concat(shortcuts));
         }, token);
         token.ThrowIfCancellationRequested();
-        if (local.Length > 0) localResults(LauncherCatalog.Rank(local, previous, DateTimeOffset.UtcNow, parsed.Text));
+        if (local.Length > 0) localResults?.Invoke(LauncherCatalog.Rank(local, previous, DateTimeOffset.UtcNow, parsed.Text));
         var page = await index.SearchAsync(request, [], progress, token);
-        return (await Task.Run(() => LauncherCatalog.Rank(local.Concat(page.Items.Select(resolve)),
-            previous, DateTimeOffset.UtcNow, parsed.Text), token), page.IsPartialIndex);
+        if (discovery == null)
+            return (await Task.Run(() => LauncherCatalog.Rank(local.Concat(page.Items.Select(resolve)),
+                previous, DateTimeOffset.UtcNow, parsed.Text), token), page.IsPartialIndex);
+        var indexed = await Task.Run(() => page.Items.Select(resolve).ToArray(), token);
+        token.ThrowIfCancellationRequested();
+        // Start-menu enumeration can be slow on a cold desktop. It must not
+        // hold back pinned matches or a completed index page.
+        if (!discovery.IsCompleted && indexed.Length != 0)
+            localResults?.Invoke(LauncherCatalog.Rank(local.Concat(indexed), previous, DateTimeOffset.UtcNow, parsed.Text));
+        var links = await discovery.WaitAsync(token);
+        var combined = await Task.Run(() => LauncherCatalog.Rank(local.Concat(Match(links)).Concat(indexed),
+            previous, DateTimeOffset.UtcNow, parsed.Text), token);
+        return (combined, page.IsPartialIndex);
     }
 }

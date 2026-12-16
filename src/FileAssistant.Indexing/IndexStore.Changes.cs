@@ -9,6 +9,8 @@ public interface IIndexFileSystem
     SpaceEntry? Read(string path);
     SpaceEntry? ReadTrustedParentChild(string path) => Read(path);
     IEnumerable<ListedSpaceFile> Names(string directory);
+    IEnumerable<ListedSpaceFile> Names(string directory, Func<ReadOnlySpan<char>, ulong, ulong, bool> include) =>
+        Names(directory).Where(item => include(item.Name, item.Low, item.High));
     IEnumerable<string> HardLinks(string path);
     void CheckDirectoryAncestors(string directory) { }
     // Return true only when the stored spelling and the current directory entry agree exactly.
@@ -27,27 +29,55 @@ public sealed partial class IndexStore
         {
             using (var boost = db.CreateCommand())
             {
-                boost.CommandText = "PRAGMA cache_size=-16384;";
+                // Use the system file cache for sparse lookups. Only a large catch-up batch
+                // benefits from a bulk writer cache; normal journal ticks touch few pages.
+                boost.CommandText = records.Count + notifications.Count >= 512
+                    ? "PRAGMA cache_size=-8192;" : "PRAGMA cache_size=-1024;";
+                // The change sets and trigger scratch tables live for just this patch.
+                // Keep their per-statement journals off disk without changing the main WAL.
+                boost.CommandText += " PRAGMA temp_store=MEMORY;";
+                if (Environment.Is64BitProcess && path.Length >= 3 && path[1] == ':' && path[2] == '\\')
+                    boost.CommandText += " PRAGMA mmap_size=1073741824;";
                 boost.ExecuteNonQuery();
             }
             using var tx = db.BeginTransaction();
             bool compact = CheckVersion(db, tx) == SchemaVersion;
-            var info = ReadInfo(db, tx) ?? throw new InvalidDataException("索引尚未建立。");
-            if (info.Generation != expected.Generation)
+            using var generation = Command(db, tx, "SELECT generation FROM scan WHERE id=1");
+            if (generation.ExecuteScalar() is not string actual)
+                throw new InvalidDataException("索引尚未建立。");
+            if (actual != expected.Generation)
                 throw new IndexGenerationChangedException();
+            // Idle checkpoints only advance the durable cursor. No reconciliation
+            // objects, trigger tables or generation changes are needed.
+            if (records.Count == 0 && notifications.Count == 0)
+            {
+                if (checkpointIdle && end is { } position)
+                {
+                    Run(db, tx, "UPDATE live_state SET journal=$p0,next=$p1 WHERE id=1", unchecked((long)position.JournalId), position.Next);
+                    token.ThrowIfCancellationRequested();
+                    tx.Commit();
+                }
+                return expected;
+            }
             using var patch = new LivePatch(db, tx, root, excludedDirectory, files, token, compact);
             patch.Collect(records, notifications);
             var changed = patch.Reconcile();
             if (!changed && !checkpointIdle)
-                return info;
+                return expected;
             if (end is { } cursor)
                 Run(db, tx, "UPDATE live_state SET journal=$p0,next=$p1 WHERE id=1", unchecked((long)cursor.JournalId), cursor.Next);
             if (changed)
             {
                 patch.Publish();
-                // Rebuild compact name pages once a burst settles, or immediately if dirty backlog exceeds 65k rows.
-                var threshold = rebuildNamePages ? 8191 : 65535;
-                using var dirty = Command(db, tx, "SELECT 1 FROM live_dirty LIMIT 1 OFFSET $p0", threshold);
+            }
+            if (changed && patch.NamesChanged)
+            {
+                // Queries merge live_dirty with the packed pages. Scale the merge window for
+                // large volumes so a small backlog need not rewrite the whole name index.
+                // Do not lower the limit on the first tiny change after a large
+                // warm-start replay. That would immediately repack the entire volume.
+                var threshold = rebuildNamePages ? Math.Clamp(expected.Files / 8, 32768, 65536) : 98304;
+                using var dirty = Command(db, tx, "SELECT 1 FROM live_dirty LIMIT 1 OFFSET $p0", threshold - 1);
                 if (dirty.ExecuteScalar() is not null)
                 {
                     Run(db, tx, "DELETE FROM name_pages");
@@ -56,14 +86,19 @@ public sealed partial class IndexStore
                 }
             }
 
-            var result = ReadInfo(db, tx)!;
+            // A journal patch never replaces the volume, notices or issue samples.
+            // Avoid parsing the same (sometimes large) diagnostic JSON on every tick.
+            var result = expected;
+            if (changed)
+            {
+                using var metadata = Command(db, tx, "SELECT generation,updated,files,folders,bytes FROM scan WHERE id=1");
+                using var row = metadata.ExecuteReader();
+                if (!row.Read()) throw new InvalidDataException("索引尚未建立。");
+                result = expected with { Generation = row.GetString(0), Updated = DateTimeOffset.FromUnixTimeMilliseconds(row.GetInt64(1)),
+                    Files = row.GetInt32(2), Folders = row.GetInt32(3), CountedBytes = row.GetInt64(4) };
+            }
             token.ThrowIfCancellationRequested();
             tx.Commit();
-            using (var shrink = db.CreateCommand())
-            {
-                shrink.CommandText = "PRAGMA shrink_memory;";
-                shrink.ExecuteNonQuery();
-            }
             return result;
         }
         catch (SqliteException) when (token.IsCancellationRequested)
@@ -85,6 +120,10 @@ public sealed partial class IndexStore
         private SqliteCommand? dirIdCmd, entryByIdCmd, deleteCmd, updateDirCmd, updateFileCmd, lookupChildCmd, insertEntryCmd, insertDirCmd;
         private int next;
         private bool changed;
+        public bool NamesChanged { get; private set; }
+        // For ordinary file edits, apply byte deltas to the ancestor chain. Any branch,
+        // hard-link or flag change falls back to the existing complete reconciliation.
+        private Dictionary<int, (long Logical, long Counted)>? deltas = [];
 
         public void Dispose()
         {
@@ -330,10 +369,17 @@ public sealed partial class IndexStore
                     {
                         current.Clear();
                         known = ReadKnownChildren(parent.Value, pair.Value);
-                        foreach (var name in source.Names(pair.Key))
+                        var names = pair.Value.Names.GetAlternateLookup<ReadOnlySpan<char>>();
+                        var ids = pair.Value.Ids;
+                        bool Include(ReadOnlySpan<char> name, ulong low, ulong high)
                         {
                             token.ThrowIfCancellationRequested();
-                            if (!ValidName(name.Name) || !(pair.Value.Names.Contains(name.Name) || pair.Value.Ids.Contains((name.Low, name.High)) || name.Low == 0 && name.High == 0 && pair.Value.Ids.Count != 0))
+                            return names.Contains(name) || ids.Contains((low, high)) || low == 0 && high == 0 && ids.Count != 0;
+                        }
+                        foreach (var name in source.Names(pair.Key, Include))
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (!ValidName(name.Name))
                                 continue;
                             var path = Path.Join(pair.Key, name.Name);
                             if (!InScope(path))
@@ -379,7 +425,7 @@ public sealed partial class IndexStore
 
                 foreach (var(name, old)in known)
                     if (!current.TryGetValue(name, out var value) || !SameEntry(old.Entry, value))
-                        Remove(old.Id, old.Entry.IsDirectory);
+                        Remove(old.Id, old.Entry);
                 foreach (var(name, value)in current)
                 {
                     var old = known.GetValueOrDefault(name);
@@ -417,7 +463,7 @@ public sealed partial class IndexStore
                 }
                 catch (Exception ex) when (Missing(ex))
                 {
-                    Remove(pending.Id, true);
+                    Remove(pending.Id, null);
                 }
                 catch (SpaceTraversalBoundaryException ex) when (IsNestedBoundary(ex))
                 {
@@ -470,9 +516,20 @@ public sealed partial class IndexStore
                 }
                 if (leaf is { IsSkipped: false, IsCloud: false } current && !current.Stamp.IsReparsePoint)
                     observedBoundaries.Remove(path); // Replaced again; enumerate the now-local directory normally.
-                Remove(id, true);
+                Remove(id, prior);
                 if (leaf is { } item) Add(item with { Parent = prior.Parent, Name = prior.Name }, path);
             }
+        }
+
+        private bool UseNameLookups(int parent, Targets group)
+        {
+            int count = group.Names.Count;
+            if (count > 128 || group.Ids.Contains(default)) return false;
+            if (count <= 16) return true;
+            // Probe at most 1,024 parent-index keys. Avoid materializing a large
+            // directory for a sparse batch, but keep dense changes on one scan.
+            using var probe = Cmd("SELECT 1 FROM entries WHERE parent=$p0 LIMIT 1 OFFSET $p1", parent, count * 8 - 1);
+            return probe.ExecuteScalar() != null;
         }
 
         private Dictionary<string, (int Id, SpaceEntry Entry)> ReadKnownChildren(int parent, Targets group)
@@ -481,13 +538,14 @@ public sealed partial class IndexStore
             // The identity join already added every indexed alias to Names. A small set can be
             // resolved through the name index, including case-distinct siblings; absent IDs
             // with redacted names require no sibling rows from SQLite.
-            if (group.Names.Count <= 16 && !group.Ids.Contains(default))
+            if (UseNameLookups(parent, group))
             {
                 using var byName = Cmd("SELECT " + Columns + """
                      FROM entries INDEXED BY live_name_order WHERE name=$p0 COLLATE WINORD AND parent=$p1
                     """, "", parent);
                 foreach (var name in group.Names)
                 {
+                    token.ThrowIfCancellationRequested();
                     byName.Parameters[0].Value = name;
                     using var rows = byName.ExecuteReader();
                     while (rows.Read())
@@ -503,6 +561,7 @@ public sealed partial class IndexStore
                 using var rows = byParent.ExecuteReader();
                 while (rows.Read())
                 {
+                    token.ThrowIfCancellationRequested();
                     var item = GetEntry(rows);
                     if (!IsReservedRootEntry(parent, item) &&
                         (group.Names.Contains(item.Name) || group.Ids.Contains((item.Stamp.Identity.Low, item.Stamp.Identity.High))))
@@ -632,17 +691,35 @@ public sealed partial class IndexStore
             if (q.ExecuteScalar() is not long flags || (flags & (int)SpaceEntryFlags.AccessDenied) != 0)
                 return;
             Exec("UPDATE live_dirs SET own_flags=own_flags|$p1 WHERE id=$p0; INSERT OR IGNORE INTO affected VALUES($p0)", id, (int)(SpaceEntryFlags.AccessDenied | SpaceEntryFlags.Partial));
+            deltas = null;
             changed = true;
         }
 
-        private void Remove(int id, bool directory)
+        private void TrackSize(SpaceEntry entry, int sign)
         {
-            if (directory)
+            if (deltas == null) return;
+            if (entry.IsDirectory || entry.Stamp.Links != 1 || !entry.Stamp.Identity.IsKnown ||
+                entry.Flags != SpaceEntryFlags.None || deltas.Count >= 512)
             {
+                deltas = null;
+                return;
+            }
+            var prior = deltas.GetValueOrDefault(entry.Parent);
+            deltas[entry.Parent] = (checked(prior.Logical + sign * Math.Max(0, entry.LogicalBytes)),
+                checked(prior.Counted + sign * entry.CountedBytes));
+        }
+
+        private void Remove(int id, SpaceEntry? old)
+        {
+            NamesChanged = true;
+            if (old is not { IsDirectory: false } file)
+            {
+                deltas = null;
                 RemoveBranch(db, tx, id);
             }
             else
             {
+                TrackSize(file, -1);
                 if (deleteCmd is null)
                 {
                     deleteCmd = Cmd("DELETE FROM entries WHERE id=$p0", 0);
@@ -691,6 +768,8 @@ public sealed partial class IndexStore
                 // The same identity at the same name keeps its row and cached name-page position.
                 // A shared file's charge will be chosen across all aliases after reconciliation.
                 var counted = item.Stamp.Links != 1 && item.Stamp.Identity.IsKnown ? old.CountedBytes : item.CountedBytes;
+                TrackSize(old, -1);
+                TrackSize(item, 1);
                 if (updateFileCmd is null)
                 {
                     updateFileCmd = Cmd("""
@@ -741,10 +820,11 @@ public sealed partial class IndexStore
                     return;
                 }
 
-                Remove(old, prior.IsDirectory);
+                Remove(old, prior);
             }
 
             var id = checked(next++);
+            TrackSize(entry, 1);
             Insert(id, entry);
             if (entry.IsDirectory)
             {
@@ -779,6 +859,7 @@ public sealed partial class IndexStore
 
         private void Insert(int id, SpaceEntry e)
         {
+            NamesChanged = true;
             if (insertEntryCmd is null)
             {
                 insertEntryCmd = Cmd($"""
@@ -855,10 +936,11 @@ public sealed partial class IndexStore
             """;
         public void Publish()
         {
-            Rebalance(db, tx, token);
+            Rebalance(db, tx, token, deltas);
         }
 
-        private static void Rebalance(SqliteConnection db, SqliteTransaction tx, CancellationToken token)
+        private static void Rebalance(SqliteConnection db, SqliteTransaction tx, CancellationToken token,
+            Dictionary<int, (long Logical, long Counted)>? deltas = null)
         {
             void Exec(string sql, params object? [] args) => Run(db, tx, sql, args);
             SqliteCommand Cmd(string sql, params object? [] args) => Command(db, tx, sql, args);
@@ -890,7 +972,27 @@ public sealed partial class IndexStore
                 """);
             // When a large fraction of entries needs summing, many indexed child ranges would
             // fetch the same table pages in different orders. Read the table once in row order.
-            if (parents.Count != 0 && (long)breadth.ExecuteScalar()! != 0)
+            if (parents.Count != 0 && deltas != null)
+            {
+                using var update = Cmd("""
+                    UPDATE entries SET logical=logical+$p0,allocated=allocated+$p1,counted=counted+$p1 WHERE id=$p2
+                    """, 0L, 0L, 0);
+                // Descending IDs guarantee each changed child contributes before its parent.
+                foreach (var folder in parents)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var change = deltas.GetValueOrDefault(folder.Id);
+                    if (change == default) continue;
+                    update.Parameters[0].Value = change.Logical;
+                    update.Parameters[1].Value = change.Counted;
+                    update.Parameters[2].Value = folder.Id;
+                    update.ExecuteNonQuery();
+                    if (folder.Parent < 0) continue;
+                    var prior = deltas.GetValueOrDefault(folder.Parent);
+                    deltas[folder.Parent] = (checked(prior.Logical + change.Logical), checked(prior.Counted + change.Counted));
+                }
+            }
+            else if (parents.Count != 0 && (long)breadth.ExecuteScalar()! != 0)
                 RecomputeTogether(db, tx, parents, token);
             else if (parents.Count != 0)
             {

@@ -122,17 +122,26 @@ public sealed partial class IndexStore
         catch(SqliteException) when(token.IsCancellationRequested){throw new OperationCanceledException(token);}
     }
 
-    public LiveIndexState? GetLiveState()
+    public LiveIndexState? GetLiveState() => GetLiveState(out _);
+
+    public LiveIndexState? GetLiveState(out bool hasExtensionIndex)
     {
+        hasExtensionIndex = false;
         if (!File.Exists(path))
             return null;
         using var db = Open(path, false);
         using var tx = db.BeginTransaction(deferred: true);
         if (CheckVersion(db, tx) == 0 || !IsLive(db, tx) || ReadInfo(db, tx) is not { } info)
             return null;
-        using var version = Command(db, tx, "SELECT 1 FROM sqlite_schema WHERE name='parent_names_unique'");
-        if (version.ExecuteScalar() is null)
-            return null;
+        using var version = Command(db, tx, """
+            SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='parent_names_unique'),
+                   EXISTS(SELECT 1 FROM sqlite_schema WHERE name='live_extension')
+            """);
+        using (var indexes = version.ExecuteReader())
+        {
+            if (!indexes.Read() || !indexes.GetBoolean(0)) return null;
+            hasExtensionIndex = indexes.GetBoolean(1);
+        }
         using var cmd = Command(db, tx, "SELECT e.volume,e.file_low,e.file_high,s.journal,s.next FROM live_state s JOIN entries e ON e.id=0 WHERE s.id=1");
         using var r = cmd.ExecuteReader();
         if (!r.Read())

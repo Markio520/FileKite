@@ -27,16 +27,24 @@ public sealed class ActionDropDown : DropDownButton
         if (actionMenu is not { } menu) return;
         menu.Placement = FlyoutPlacementMode.Bottom;
         menu.MenuFlyoutPresenterStyle = (Style)Application.Current.Resources["ActionDropDownPresenterStyle"];
-        var itemStyle = (Style)Application.Current.Resources["ActionDropDownItemStyle"];
-        foreach (var item in menu.Items.OfType<MenuFlyoutItem>()) item.Style = itemStyle;
         menu.Opening += Menu_Opening;
         menu.Opened += Menu_Opened;
     }
 
     private void Menu_Opening(object? sender, object e)
-        => openingFocusState = FocusState == FocusState.Keyboard ? FocusState.Keyboard : FocusState.Programmatic;
+    {
+        openingFocusState = FocusState == FocusState.Keyboard ? FocusState.Keyboard : FocusState.Programmatic;
+        if (actionMenu is null) return;
+        foreach (var item in actionMenu.Items)
+        {
+            item.RequestedTheme = ActualTheme;
+            if (item.Style is not null) continue;
+            if (item is MenuFlyoutSubItem) item.Style = (Style)Application.Current.Resources["ActionDropDownSubItemStyle"];
+            else if (item is MenuFlyoutItem) item.Style = (Style)Application.Current.Resources["ActionDropDownItemStyle"];
+        }
+    }
 
     private void Menu_Opened(object? sender, object e)
-        => actionMenu?.Items.OfType<MenuFlyoutItem>()
+        => actionMenu?.Items.Where(item => item is MenuFlyoutItem or MenuFlyoutSubItem)
             .FirstOrDefault(item => item.IsEnabled && item.Visibility == Visibility.Visible)?.Focus(openingFocusState);
 }

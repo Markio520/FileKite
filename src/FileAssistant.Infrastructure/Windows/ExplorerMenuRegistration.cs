@@ -18,13 +18,14 @@ public static class ExplorerMenuRegistration
         ("Drive", "Drive", Search | Analyze | ExplorerMenuItems.Duplicates)
     ];
 
-    public static void Apply(bool enabled, string executable, string? isolatedProfile, ExplorerMenuItems selected = All)
+    public static void Apply(bool enabled, string executable, string? isolatedProfile, ExplorerMenuItems selected = All,
+        Func<string, string, string>? translate = null)
     {
         string key = isolatedProfile is null ? @"Software\Classes" : IsolatedKey(isolatedProfile);
         if (enabled && (selected & All) != None)
         {
             using var classes = Registry.CurrentUser.CreateSubKey(key);
-            Install(classes, executable, selected);
+            Install(classes, executable, selected, translate);
         }
         else
         {
@@ -45,7 +46,8 @@ public static class ExplorerMenuRegistration
     public static string IsolatedKey(string profile) => @"Software\FileKite.MenuProbe." +
         System.Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(profile).ToUpperInvariant())))[..20];
 
-    public static void Install(RegistryKey classes, string executable, ExplorerMenuItems selected = All)
+    public static void Install(RegistryKey classes, string executable, ExplorerMenuItems selected = All,
+        Func<string, string, string>? translate = null)
     {
         if (!Path.IsPathFullyQualified(executable) || executable.Contains('"')) throw new ArgumentException("应用路径无效。");
         Remove(classes); // Also migrate the old unnumbered verb keys and drop unchecked commands.
@@ -74,7 +76,7 @@ public static class ExplorerMenuRegistration
                     var entry = visible[i];
                     string action = entry.Item.ToString().ToLowerInvariant();
                     using var verb = classes.CreateSubKey(verbs + @"\shell\" + $"{i:D2}-{action}");
-                    verb.SetValue("MUIVerb", entry.Label);
+                    verb.SetValue("MUIVerb", translate?.Invoke(entry.Label, entry.English) ?? entry.Label);
                     if (i + 1 < visible.Length && entry.Group != visible[i + 1].Group)
                         verb.SetValue("CommandFlags", 0x40, RegistryValueKind.DWord); // ECF_SEPARATORAFTER on a subverb
                     verb.SetValue("MultiSelectModel", "Document");
@@ -84,7 +86,7 @@ public static class ExplorerMenuRegistration
                     command.SetValue("", $"\"{executable}\" --filekite {action} \"{argument}\"");
                 }
                 using var menu = classes.CreateSubKey(parent + @"\FileKite");
-                menu.SetValue("MUIVerb", "纸鸢 · FileKite");
+                menu.SetValue("MUIVerb", translate?.Invoke("纸鸢 · FileKite", "FileKite") ?? "纸鸢 · FileKite");
                 menu.SetValue("Icon", $"\"{executable}\",0");
                 menu.SetValue("ExtendedSubCommandsKey", verbs);
                 menu.SetValue("MultiSelectModel", "Document");

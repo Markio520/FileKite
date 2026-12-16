@@ -78,6 +78,21 @@ public sealed class AppPreferences(ISettingsStore store)
             if (!document.RootElement.TryGetProperty(nameof(AppSettings.LauncherDefault), out _))
                 value = value with { Shortcuts = value.Shortcuts with { ToggleWindow = "Ctrl+Shift+F", GlobalSearch = "Alt+Space" } };
         }
+        // A profile predating the shelf hotkey may already use Alt+B, including for the wheel.
+        if (value.Shortcuts is { } shortcuts && shortcuts.FloatingShelf == "Alt+B")
+        {
+            using var document = JsonDocument.Parse(json);
+            if (!document.RootElement.TryGetProperty(nameof(AppSettings.Shortcuts), out var saved) ||
+                !saved.TryGetProperty(nameof(ShortcutBindings.FloatingShelf), out _))
+            {
+                var occupied = Enum.GetValues<ShortcutAction>().Where(a => a != ShortcutAction.FloatingShelf)
+                    .Select(a => ShortcutChord.TryParse(shortcuts.Get(a), out var chord) ? chord : default).ToHashSet();
+                string available = new[] { "Alt+B", "Ctrl+Alt+B", "Ctrl+Shift+B" }
+                    .Concat(Enumerable.Range(13, 12).Select(n => $"Ctrl+Alt+F{n}"))
+                    .First(text => ShortcutChord.TryParse(text, out var key) && !occupied.Contains(key) && !value.Wheel.UsesChord(key));
+                value = value with { Shortcuts = shortcuts with { FloatingShelf = available } };
+            }
+        }
         Validate(value);
         return value;
     }
@@ -99,11 +114,13 @@ public sealed class AppPreferences(ISettingsStore store)
             || !Enum.IsDefined(s.ConversionConflict) || !Enum.IsDefined(s.NamingConflict) || !Enum.IsDefined(s.CopyLayout)
             || !Enum.IsDefined(s.TextEncoding) || !Enum.IsDefined(s.Playback))
             throw new ArgumentException("设置包含不支持的选项、目录或范围。");
+        if (ShortcutChord.TryParse(s.Shortcuts.FloatingShelf, out var shelf) && s.Wheel.UsesChord(shelf))
+            throw new ArgumentException("悬浮文件筐快捷键与轮盘触发键冲突。");
         var used = new HashSet<ShortcutChord>();
         foreach (var action in Enum.GetValues<ShortcutAction>())
         {
             if (!ShortcutChord.TryParse(s.Shortcuts.Get(action), out var key) || !used.Add(key) ||
-                action is ShortcutAction.ToggleWindow or ShortcutAction.GlobalSearch && key.Modifiers == 0)
+                ShortcutBindings.GlobalActions.Contains(action) && key.Modifiers == 0)
                 throw new ArgumentException("快捷键无效或重复；系统级热键至少需要一个修饰键。");
         }
     }

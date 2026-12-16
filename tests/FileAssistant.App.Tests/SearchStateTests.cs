@@ -33,6 +33,25 @@ public sealed class SearchStateTests
         Assert.Equal("新目录.txt", Assert.Single(vm.Results).Name);
     }
 
+    [Fact] public async Task Result_preview_uses_the_completed_content_request_and_clears_on_name_search()
+    {
+        var service = new ControlledSearch();
+        var vm = new SearchViewModel(service, () => [], TestImports.None, preferences: () => new() { ContentLimitMB = 17 })
+            { QueryText = "content:合同" };
+        vm.Activate();
+        await WaitUntil(() => service.Pending.ContainsKey("content:合同"));
+        service.Pending["content:合同"].SetResult(Page("交付.txt"));
+        await WaitUntil(() => !vm.IsBusy);
+        Assert.NotNull(vm.PreviewContent);
+        Assert.Equal("合同", Assert.Single(vm.PreviewContent.Terms));
+        Assert.Equal(17, vm.PreviewContent.LimitMB);
+        vm.QueryText = "交付";
+        await WaitUntil(() => service.Pending.ContainsKey("交付"));
+        service.Pending["交付"].SetResult(Page("交付.txt"));
+        await WaitUntil(() => !vm.IsBusy);
+        Assert.Null(vm.PreviewContent);
+    }
+
     [Fact] public async Task Late_old_result_cannot_replace_new_query()
     {
         var service = new ControlledSearch();

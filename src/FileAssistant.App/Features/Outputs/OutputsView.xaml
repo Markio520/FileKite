@@ -12,7 +12,7 @@
         <Grid Style="{StaticResource WorkspaceTaskToolbarStyle}" Background="Transparent" ColumnSpacing="8">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <Grid>
-                <TextBox x:Name="Query" Style="{StaticResource WorkspaceToolbarFieldStyle}" controls:WorkspaceLocalization.Placeholder="搜索输出产物名称或路径" TextChanged="Query_TextChanged" Padding="10,5,32,5" VerticalAlignment="Center" controls:WorkspaceLocalization.Name="搜索输出文件" />
+                <TextBox x:Name="Query" Style="{StaticResource WorkspaceToolbarFieldStyle}" controls:WorkspaceLocalization.Placeholder="搜索名称、路径或任务" Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Padding="10,5,32,5" VerticalAlignment="Center" controls:WorkspaceLocalization.Name="搜索输出文件" />
                 <FontIcon Glyph="&#xE721;" FontSize="14" HorizontalAlignment="Right" Margin="0,0,10,0" Foreground="{ThemeResource WorkspaceSecondaryBrush}" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
             </Grid>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -31,7 +31,7 @@
                         </MenuFlyout>
                     </controls:ActionDropDown.Flyout>
                 </controls:ActionDropDown>
-                <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="清空记录" Command="{x:Bind ViewModel.ClearRecordsCommand}" IsEnabled="{x:Bind ViewModel.HasFiles, Mode=OneWay}" controls:WorkspaceLocalization.Tip="仅清空软件内记录，磁盘生成文件完整保留。" />
+                <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" controls:WorkspaceLocalization.Content="清空记录" Click="ClearRecords_Click" IsEnabled="{x:Bind ViewModel.HasFiles, Mode=OneWay}" controls:WorkspaceLocalization.Tip="仅清空软件内记录，磁盘生成文件完整保留。" />
             </StackPanel>
         </Grid>
 
@@ -56,9 +56,9 @@
                                     </Grid>
                                 </Border>
 
-                                <Grid Grid.Row="1">
+                                <Grid Grid.Row="1" SizeChanged="OutputViewport_SizeChanged">
                                     <controls:MarqueeSelection Target="{x:Bind Files}" SelectionCommitted="Files_MarqueeCommitted">
-                                        <ListView x:Name="Files" ItemsSource="{x:Bind ViewModel.VisibleFiles}" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="True" SelectionChanged="Files_SelectionChanged" DoubleTapped="Files_DoubleTapped" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}" Margin="4" Padding="0,0,0,58" controls:WorkspaceLocalization.Name="实际输出文件列表">
+                                        <ListView x:Name="Files" ItemsSource="{x:Bind ViewModel.VisibleFiles}" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="True" SelectionChanged="Files_SelectionChanged" ContextRequested="Files_ContextRequested" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}" Margin="4" Padding="0,0,0,58" controls:WorkspaceLocalization.Name="实际输出文件列表">
                                             <ListView.ItemTemplate>
                                                 <DataTemplate x:DataType="local:OutputEntry">
                                                     <Grid ColumnSpacing="12" ToolTipService.ToolTip="{x:Bind FullPath}">
@@ -76,7 +76,7 @@
                                                             </StackPanel>
                                                         </Grid>
                                                         <Border Grid.Column="1" Background="{ThemeResource WorkspaceSubtleBrush}" CornerRadius="5" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                            <TextBlock Text="{x:Bind TaskName}" TextTrimming="CharacterEllipsis" FontSize="11.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
+                                                            <TextBlock controls:WorkspaceLocalization.Text="{x:Bind TaskName}" TextTrimming="CharacterEllipsis" FontSize="11.5" Foreground="{ThemeResource WorkspaceSecondaryBrush}" />
                                                         </Border>
                                                         <TextBlock Grid.Column="2" Text="{x:Bind SizeLabel, Mode=OneWay}" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource WorkspaceCaptionStyle}" />
                                                     </Grid>
@@ -95,16 +95,34 @@
                                         </StackPanel>
                                     </Border>
 
+                                    <StackPanel Visibility="{x:Bind ViewModel.HasNoMatches, Mode=OneWay}" Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <TextBlock controls:WorkspaceLocalization.Text="没有匹配结果" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                        <Button controls:WorkspaceLocalization.Content="清除搜索" Click="ClearSearch_Click" HorizontalAlignment="Center" Style="{StaticResource WorkspaceToolbarButtonStyle}" />
+                                    </StackPanel>
+
                                     <!-- Floating Multi-Select Action Island for Outputs -->
                                     <ContentControl x:Name="OutputsFloatingIsland" Style="{StaticResource WorkspaceFloatingIslandStyle}" Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,12" controls:MarqueeSelection.IsExcluded="True">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                            <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.IslandSummary, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceIslandTextBrush}" VerticalAlignment="Center" />
-                                            <Border Width="1" Height="14" Background="{ThemeResource WorkspaceIslandBorderBrush}" Margin="4,0" VerticalAlignment="Center" />
-                                            <Button controls:WorkspaceLocalization.Content="加入暂存" Style="{StaticResource WorkspaceIslandActionStyle}" Click="AddToStaging_Click" />
-                                            <Button controls:WorkspaceLocalization.Content="批量改名" Style="{StaticResource WorkspaceIslandActionStyle}" Click="Rename_Click" />
-                                            <Button controls:WorkspaceLocalization.Content="转格式" Style="{StaticResource WorkspaceIslandActionStyle}" Click="Convert_Click" />
-                                            <Button controls:WorkspaceLocalization.Content="复制整理" Style="{StaticResource WorkspaceIslandActionStyle}" Click="Copy_Click" />
-                                            <Button controls:WorkspaceLocalization.Content="复制路径" Style="{StaticResource WorkspaceIslandActionStyle}" Command="{x:Bind ViewModel.CopyPathCommand}" Click="CopyPath_Click" />
+                                            <TextBlock x:Name="OutputIslandSummaryText" controls:WorkspaceLocalization.Text="{x:Bind ViewModel.IslandSummary, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource WorkspaceIslandTextBrush}" VerticalAlignment="Center" />
+                                            <Border x:Name="IslandDivider" Width="1" Height="14" Background="{ThemeResource WorkspaceIslandBorderBrush}" Margin="4,0" VerticalAlignment="Center" />
+                                            <Button x:Name="IslandPrimary" controls:WorkspaceLocalization.Content="加入暂存" Style="{StaticResource WorkspaceIslandActionStyle}" Click="AddToStaging_Click" />
+                                            <StackPanel x:Name="IslandSecondary" Orientation="Horizontal" Spacing="6">
+                                                <Button controls:WorkspaceLocalization.Content="批量改名" Style="{StaticResource WorkspaceIslandActionStyle}" Click="Rename_Click" />
+                                                <Button controls:WorkspaceLocalization.Content="转格式" Style="{StaticResource WorkspaceIslandActionStyle}" Click="Convert_Click" />
+                                                <Button controls:WorkspaceLocalization.Content="复制整理" Style="{StaticResource WorkspaceIslandActionStyle}" Click="Copy_Click" />
+                                                <Button controls:WorkspaceLocalization.Content="复制路径" Style="{StaticResource WorkspaceIslandActionStyle}" Command="{x:Bind ViewModel.CopyPathCommand}" Click="CopyPath_Click" />
+                                            </StackPanel>
+                                            <Button x:Name="IslandMore" controls:WorkspaceLocalization.Content="更多 ⋯" Visibility="Collapsed" Style="{StaticResource WorkspaceIslandActionStyle}">
+                                                <Button.Flyout>
+                                                    <MenuFlyout>
+                                                            <MenuFlyoutItem x:Name="MoreStage" Visibility="Collapsed" controls:WorkspaceLocalization.Text="加入暂存" Click="AddToStaging_Click" />
+                                                            <MenuFlyoutItem controls:WorkspaceLocalization.Text="批量改名" Click="Rename_Click" />
+                                                            <MenuFlyoutItem controls:WorkspaceLocalization.Text="转格式" Click="Convert_Click" />
+                                                            <MenuFlyoutItem controls:WorkspaceLocalization.Text="复制整理" Click="Copy_Click" />
+                                                            <MenuFlyoutItem controls:WorkspaceLocalization.Text="复制路径" Command="{x:Bind ViewModel.CopyPathCommand}" Click="CopyPath_Click" />
+                                                    </MenuFlyout>
+                                                </Button.Flyout>
+                                            </Button>
                                             <Button Content="✕" Style="{StaticResource WorkspaceIslandActionStyle}" Padding="8,3" Click="ClearSelection_Click" controls:WorkspaceLocalization.Name="取消勾选" controls:WorkspaceLocalization.Tip="取消勾选" />
                                         </StackPanel>
                                     </ContentControl>
@@ -112,9 +130,9 @@
 
                                 <Border Grid.Row="2" Style="{StaticResource WorkspaceFileListFooterStyle}">
                                     <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                        <TextBlock Text="{x:Bind ViewModel.Summary, Mode=OneWay}" Typography.NumeralAlignment="Tabular" Style="{StaticResource WorkspaceCaptionStyle}" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.Feedback, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource WorkspaceAccentBrush}" VerticalAlignment="Center" />
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                        <TextBlock controls:WorkspaceLocalization.Text="{x:Bind ViewModel.Summary, Mode=OneWay}" controls:WorkspaceLocalization.Tip="{x:Bind ViewModel.Summary, Mode=OneWay}" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular" Style="{StaticResource WorkspaceCaptionStyle}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" controls:WorkspaceLocalization.Text="{x:Bind ViewModel.Feedback, Mode=OneWay}" controls:WorkspaceLocalization.Tip="{x:Bind ViewModel.Feedback, Mode=OneWay}" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource WorkspaceAccentBrush}" VerticalAlignment="Center" />
                                     </Grid>
                                 </Border>
                             </Grid>
@@ -177,7 +195,7 @@
                     <ListView Grid.Row="1" ItemsSource="{x:Bind ViewModel.Tasks}" SelectedValuePath="Value" SelectedValue="{x:Bind ViewModel.TaskId, Mode=OneWay}" SelectionChanged="SourceTask_SelectionChanged" SelectionMode="Single" Padding="8,8" ItemContainerStyle="{StaticResource WorkspaceListItemStyle}" HorizontalContentAlignment="Stretch" controls:WorkspaceLocalization.Name="输出来源任务">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="controls:SelectionOption">
-                                <TextBlock controls:WorkspaceLocalization.Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Label}" FontSize="13" />
+                                <TextBlock controls:WorkspaceLocalization.Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" controls:WorkspaceLocalization.Tip="{x:Bind Label}" FontSize="13" />
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>

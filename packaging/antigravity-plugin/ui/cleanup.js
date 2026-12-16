@@ -4,6 +4,7 @@ import {
     el,
     btn,
     input,
+    select,
     group,
     tabs,
     dialog,
@@ -16,6 +17,41 @@ import {
     openCtxMenu,
 } from "./elements.js";
 
+import { quicklookButton, shredDialog, executingDialog } from "./storage.js";
+import { backendText } from "./strings.js";
+import { recycleDialog } from "./path-actions.js";
+
+export async function refreshCleanup(state, show, expected, receipt) {
+    const clean = state.cleanup;
+    if (state.module !== "cleanup" || clean.result !== expected) return;
+    const ticket = ++clean.sequence;
+    const kind = clean.kind;
+    const removed = new Set((receipt?.items || []).filter(i => i.status === "recycled").map(i => i.path.toLowerCase()));
+    const scope = (expected.scope || clean.pushedPaths || (clean.path.trim() ? [clean.path.trim()] : state.staging.items.map(i => i.path)))
+        .filter(path => !removed.has(path.toLowerCase()));
+    const current = () => ticket === clean.sequence && clean.result === expected && state.module === "cleanup" && clean.kind === kind;
+    const canvas = document.getElementById("canvas");
+    const top = canvas?.scrollTop;
+    try {
+        const next = scope.length ? await call("cleanup_scan", {
+            kind, paths: scope, ...(kind === "duplicates" && Number.isFinite(expected.minBytes) ? { minBytes: expected.minBytes } : {}),
+        }) : { kind, items: [], groups: [], locks: [] };
+        if (!current()) return;
+        clean.result = { ...next, scope };
+        const eligible = new Set(kind === "duplicates"
+            ? next.groups.flatMap(g => g.items.filter(item => item.path !== g.keepPath).map(item => item.path))
+            : (next.items || []).filter(item => item.status === "possibleResidue").map(item => item.path));
+        for (const path of state.selected) if (!eligible.has(path)) state.selected.delete(path);
+        if (!eligible.has(state.lastSelectedPath)) state.lastSelectedPath = "";
+    } catch (error) {
+        if (!current()) return;
+        clean.result = { ...expected, refreshError: backendText(error.message), scanId: null };
+        state.selected.clear();
+    }
+    show();
+    if (canvas && top) canvas.scrollTop = top;
+}
+
 export function renderCleanup(ctx) {
     const { state, toolbar, canvas, show, ask, stage, recycle } = ctx;
     const clean = state.cleanup,
@@ -24,8 +60,9 @@ export function renderCleanup(ctx) {
         ["duplicates", tr("精确查重", "精確查重", "Duplicates")],
         ["residue", tr("软件残留", "軟體殘留", "Remnants")],
         ["locks", tr("占用解锁", "佔用解鎖", "File locks")],
+        ["shred", tr("粉碎", "粉碎", "Shred")],
     ];
-    const paths = () => (clean.path.trim() ? [clean.path.trim()] : state.staging.items.map((i) => i.path));
+    const paths = () => clean.pushedPaths || (clean.path.trim() ? [clean.path.trim()] : state.staging.items.map((i) => i.path));
     const liveReviewed = () => (state.selected.size ? [...state.selected] : paths());
 
     toolbar.append(
@@ -62,6 +99,7 @@ export function renderCleanup(ctx) {
     field.className = "cleanup-input mono";
     field.oninput = () => {
         // P0: Immediately invalidate in-flight scans and clear stale results/selection when target path changes.
+        clean.pushedPaths = null;
         clean.path = field.value;
         clean.sequence++;
         const hadStale = Boolean(clean.result || state.selected.size);
@@ -85,9 +123,21 @@ export function renderCleanup(ctx) {
                 );
             const sequence = ++clean.sequence,
                 kind = clean.kind;
+            if (kind === "shred") {
+                const passes = clean.passes || 1;
+                const r = await call("shred_paths", { paths: scope, passes, confirmed: false });
+                if (sequence === clean.sequence && state.module === "cleanup") shredDialog(scope, passes, r, async () => {
+                    await ctx.loadStaging().catch(error => toast(backendText(error.message)));
+                    if (sequence === clean.sequence && state.module === "cleanup") {
+                        state.selected.clear();
+                        show();
+                    }
+                });
+                return;
+            }
             const next = await call("cleanup_scan", { kind, paths: scope });
             if (sequence === clean.sequence && state.module === "cleanup" && clean.kind === kind) {
-                clean.result = next;
+                clean.result = { ...next, scope };
                 state.selected.clear();
                 state.lastSelectedPath = "";
                 show();
@@ -98,7 +148,12 @@ export function renderCleanup(ctx) {
     );
     scan.append(svgIcon("search", 13), el("span", "", tr("扫描", "掃描", "Scan")));
 
-    toolbar.append(el("div", "nav-bar", field, scan));
+    const passes = select([["1",tr("1 次覆写","1 次覆寫","1 pass")], ["3",tr("3 次覆写","3 次覆寫","3 passes")]],
+        String(clean.passes || 1), tr("粉碎次数","粉碎次數","Overwrite passes"));
+    passes.onchange = () => { clean.passes = Number(passes.value); clean.sequence++; };
+    if (clean.kind === "shred") scan.textContent = tr("粉碎预检","粉碎預檢","Preview shredding");
+    toolbar.append(el("div", "nav-bar", field, clean.kind === "shred" ? passes : null, scan));
+    if (clean.pushedPaths?.length > 1) toolbar.append(el("small", "caption mono", clean.pushedPaths.join(" · ")));
 
     const panel = el("div", "sub-panel");
     if (!result) {
@@ -120,6 +175,10 @@ export function renderCleanup(ctx) {
         );
         canvas.append(panel);
         return;
+    }
+
+    if (result.refreshError) {
+        panel.append(el("p", "hint alert-msg", tr("刷新失败，请重新扫描。", "重新整理失敗，請再次掃描。", "Refresh failed. Scan again.") + " " + result.refreshError));
     }
 
     function openItemMenu(x, y, path, allowRecycle, rowEl) {
@@ -154,7 +213,7 @@ export function renderCleanup(ctx) {
                 },
             });
         }
-        if (allowRecycle) {
+        if (allowRecycle && !result.refreshError) {
             items.push("---", {
                 icon: "trash",
                 label: tr("移入系统回收站…", "移至資源回收筒…", "Move to Recycle Bin…"),
@@ -178,6 +237,7 @@ export function renderCleanup(ctx) {
         );
         moreBtn.append(svgIcon("dots", 14));
         return group(
+            quicklookButton(path),
             ask(tr("问 AI", "問 AI", "Ask AI"), [path], "ask-pill", tr("AI 复核 ▾", "AI 複核 ▾", "AI ▾")),
             moreBtn,
         );
@@ -186,7 +246,7 @@ export function renderCleanup(ctx) {
     function selector(path, disabled) {
         const c = el("input");
         c.type = "checkbox";
-        c.disabled = disabled;
+        c.disabled = disabled || !!result.refreshError;
         c.checked = state.selected.has(path);
         c.setAttribute("aria-label", tr("选择 ", "選取 ", "Select ") + path);
         c.onchange = () => ctx.choose(path, c.checked, c);
@@ -333,7 +393,7 @@ export function renderCleanup(ctx) {
                 el(
                     "div",
                     "clean-card-head",
-                    el("div", "clean-item-left", selector(e.path, false), el("strong", "", e.name || basename(e.path))),
+                    el("div", "clean-item-left", selector(e.path, owner !== "possibleResidue"), el("strong", "", e.name || basename(e.path))),
                     el("span", "mini-tag", bytes(e.sizeBytes)),
                 ),
                 el("div", "caption mono truncate", e.path),
@@ -343,14 +403,22 @@ export function renderCleanup(ctx) {
                     el(
                         "span",
                         "caption",
-                        [e.message || e.reason || ownershipLabels[owner] || owner, ...matches].filter(Boolean).join(" · "),
+                        [backendText(e.message || e.reason || ownershipLabels[owner] || owner), ...matches].filter(Boolean).join(" · "),
                     ),
-                    rowActions(e.path, true),
+                    result.scanId && ["possibleResidue","registeredInstall","possibleProductData"].includes(owner) ? btn(
+                        owner === "possibleResidue" ? tr("核对并清理","核對並清理","Review cleanup") :
+                            tr("核对卸载后残留","核對卸載後殘留","Check after uninstall"),
+                        action(() => recycleDialog([e.path], async receipt => {
+                            await ctx.loadStaging().catch(error => toast(backendText(error.message)));
+                            await refreshCleanup(state, show, result, receipt);
+                        }, null, "clean_residue", { scanId: result.scanId })),
+                        "sort-btn") : null,
+                    rowActions(e.path, owner === "possibleResidue"),
                 ),
             );
             card.oncontextmenu = (ev) => {
                 ev.preventDefault();
-                openItemMenu(ev.clientX, ev.clientY, e.path, true, card);
+                openItemMenu(ev.clientX, ev.clientY, e.path, owner === "possibleResidue", card);
             };
             panel.append(card);
         }
@@ -368,11 +436,14 @@ export function renderCleanup(ctx) {
             const closeBtn = btn(
                 "",
                 action(async () => {
+                    const ticket = clean.sequence;
+                    const current = () => state.module === "cleanup" && clean.result === result && ticket === clean.sequence;
                     const preview = await call("unlock", {
                         scanId: result.scanId,
                         pids: [p.pid],
                         confirmed: false,
                     });
+                    if (!current()) return;
                     const candidate = preview.items?.find((i) => i.pid === p.pid);
                     if (candidate?.status && ["protected", "failed", "blocked"].includes(candidate.status))
                         throw new Error(candidate.message || risk);
@@ -381,14 +452,15 @@ export function renderCleanup(ctx) {
                         tr("确认请求关闭", "確認請求關閉", "Confirm close request"),
                         action(async () => {
                             d.close();
-                            const receipt = await call("unlock", {
+                            if (!current()) return;
+                            const receipt = await executingDialog(tr("正在请求关闭…", "正在要求關閉…", "Requesting close…"), () => call("unlock", {
                                 scanId: result.scanId,
                                 pids: [p.pid],
                                 confirmed: true,
-                            });
-                            clean.result = null;
-                            show();
-                            toast(receipt.items?.map((i) => i.name + " · " + (i.message || i.status)).join("\n"));
+                            }));
+                            if (!current()) return;
+                            await refreshCleanup(state, show, result);
+                            toast(receipt.items?.map((i) => i.name + " · " + backendText(i.message || i.status)).join("\n"));
                         }),
                         "danger-solid",
                     );
@@ -432,6 +504,12 @@ export function renderCleanup(ctx) {
             ),
         );
     }
-    if (result.warnings?.length) panel.append(el("p", "hint", result.warnings.join("\n")));
+    if (result.scanId) panel.append(btn(tr("关闭此次扫描","關閉此次掃描","Dismiss scan"), action(async () => {
+        const ticket = clean.sequence;
+        await call("cancel_review", { id: result.scanId });
+        if (clean.result !== result || ticket !== clean.sequence || state.module !== "cleanup") return;
+        clean.result = null; state.selected.clear(); show();
+    }), "sort-btn"));
+    if (result.warnings?.length) panel.append(el("p", "hint", result.warnings.map(w => backendText(w)).join("\n")));
     canvas.append(panel);
 }

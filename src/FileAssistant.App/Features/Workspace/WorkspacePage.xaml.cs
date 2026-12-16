@@ -102,7 +102,7 @@ public sealed partial class WorkspacePage : Page
         taskDoneResetTimer.Tick += (_, _) => ResetTaskIdleIcons();
 
         taskHoverOpenTimer = DispatcherQueue.CreateTimer();
-        taskHoverOpenTimer.Interval = TimeSpan.FromMilliseconds(115);
+        taskHoverOpenTimer.Interval = TimeSpan.FromMilliseconds(280);
         taskHoverOpenTimer.IsRepeating = false;
         taskHoverOpenTimer.Tick += (_, _) =>
         {
@@ -207,12 +207,6 @@ public sealed partial class WorkspacePage : Page
             if (!navTransitionTimer.IsRunning) UpdateNavigationLayout(animate: false);
             UpdateSlidingIndicators(animate: false);
         };
-        App.Conversion.OutputsRequested += (_, task) => { App.Outputs.TaskId = task; NavigateTo("outputs"); };
-        App.Copy.OutputsRequested += (_, task) => { App.Outputs.TaskId = task; NavigateTo("outputs"); };
-        App.Naming.OutputsRequested += (_, task) => { App.Outputs.TaskId = task; NavigateTo("outputs"); };
-        App.Cleanup.FilesRequested += (_, _) => NavigateTo("cleanup");
-        App.Conversion.EngineManagementRequested += async (_, _) => await OpenSettingsAsync(selectEngines: true);
-
         RebindShortcuts();
         AllowDrop = true;
         DragOver += External_DragOver;
@@ -235,10 +229,74 @@ public sealed partial class WorkspacePage : Page
 
     internal void ShowStaging() => NavigateTo("workspace");
 
-    internal void PauseSearchForTray() => SearchPanel?.Deactivate();
+    internal bool UsesLiveIndex => currentPage is "search" or "space" or "duplicates";
 
-    internal void ResumeSearchFromTray()
+    private bool suspended;
+    private readonly Dictionary<FrameworkElement, UIElement> previews = new();
+
+    // Only realized controls register. Keep each editor and its scroll/selection state intact
+    // while dropping decoded media from tabs no longer on screen.
+    internal static void RegisterPreview(FrameworkElement preview)
     {
+        if (App.Window is not MainWindow { WorkspacePage: { } page }) return;
+        for (DependencyObject? node = preview; node != null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is UIElement panel && VisualTreeHelper.GetParent(node) == page.WorkbenchSheet.Child)
+            {
+                page.previews[preview] = panel;
+                SetPreviewSuspended(preview, page.suspended || panel.Visibility != Visibility.Visible);
+                return;
+            }
+        }
+    }
+
+    internal static void UnregisterPreview(FrameworkElement preview)
+    {
+        if (App.Window is MainWindow { WorkspacePage: { } page }) page.previews.Remove(preview);
+    }
+
+    private static void SetPreviewSuspended(FrameworkElement preview, bool paused)
+    {
+        if (preview is Preview.FileThumbnail thumbnail) thumbnail.SetSuspended(paused);
+        else if (preview is Preview.FilePreviewView inspector) inspector.SetSuspended(paused);
+    }
+
+    private void UpdatePanelActivity()
+    {
+        foreach (var (preview, panel) in previews.ToArray())
+            SetPreviewSuspended(preview, suspended || panel.Visibility != Visibility.Visible);
+        ConversionPanel?.SetActive(!suspended && currentPage == "convert");
+        CopyPanel?.SetActive(!suspended && currentPage == "organize");
+        NamingPanel?.SetActive(!suspended && currentPage == "naming");
+        cleanupPanel?.SetActive(!suspended && currentPage == "cleanup");
+        duplicatePanel?.SetVisible(!suspended && currentPage == "duplicates");
+    }
+
+    internal Task DuplicateWork => duplicatePanel?.PendingWork ?? Task.CompletedTask;
+    internal void ReleaseIdleCache() => duplicatePanel?.ReleaseIdleCache();
+
+    internal void SuspendForTray()
+    {
+        suspended = true;
+        spacePanel?.PausePresentation(true);
+        taskDoneResetTimer.Stop();
+        isShowingTaskDone = false;
+        taskHoverOpenTimer.Stop();
+        taskHoverCloseTimer.Stop();
+        isPointerOverTaskFlyout = isPointerOverTaskTrigger = false;
+        ViewModel.IsQueueExpanded = false;
+        SearchPanel?.Deactivate();
+        UpdatePanelActivity();
+    }
+
+    internal void ResumeFromTray()
+    {
+        if (!suspended) return;
+        suspended = false;
+        spacePanel?.PausePresentation(false);
+        wasRunningJobs = Jobs.HasRunningJobs;
+        UpdateTaskTriggerVisuals();
+        UpdatePanelActivity();
         if (currentPage == "search") SearchPanel?.Activate(focusQuery: false);
     }
 
@@ -261,6 +319,7 @@ public sealed partial class WorkspacePage : Page
         var nextIndex = Array.IndexOf(PageOrder, page);
         var changed = !string.Equals(currentPage, page, StringComparison.Ordinal);
         currentPage = page;
+        if (Application.Current is App app) app.UpdateIndexActivity();
         if (changed && initialModuleApplied) _ = App.SavePreferenceAsync(s => s with { LastModule = page });
 
         foreach (var button in AllNavigationButtons)
@@ -306,7 +365,6 @@ public sealed partial class WorkspacePage : Page
             DuplicateHost.Content = duplicatePanel;
         }
         DuplicateHost.Visibility = duplicates ? Visibility.Visible : Visibility.Collapsed;
-        duplicatePanel?.SetVisible(duplicates);
 
         if (cleanup && cleanupPanel is null)
         {
@@ -314,13 +372,10 @@ public sealed partial class WorkspacePage : Page
             CleanupHost.Content = cleanupPanel;
         }
         CleanupHost.Visibility = cleanup ? Visibility.Visible : Visibility.Collapsed;
-        cleanupPanel?.SetActive(cleanup);
 
-        if (searching) SearchPanel?.Activate();
+        if (searching && !suspended) SearchPanel?.Activate();
         if (converting) App.Conversion.RefreshCapabilities();
-        ConversionPanel?.SetActive(converting);
-        CopyPanel?.SetActive(copying);
-        NamingPanel?.SetActive(naming);
+        UpdatePanelActivity();
 
         UpdateSlidingIndicators(animate: IsLoaded);
         if (changed && IsLoaded)
@@ -366,58 +421,6 @@ public sealed partial class WorkspacePage : Page
     }
 
     private async void TitleMemoryRelease_Click(object sender, RoutedEventArgs e) => await ReleaseWorkspaceMemoryAsync();
-
-    internal async Task ReleaseWorkspaceMemoryAsync()
-    {
-        if (releasingMemory) return;
-        releasingMemory = true;
-        try
-        {
-            WorkspaceMotion.PlayPopBounce(TitleMemoryReleaseIcon, 1.24f);
-            double beforeMb = Bootstrap.MemoryReclaimer.GetWorkingSetMb();
-            bool spacePreservedPending = App.Space.Snapshot is not null && !App.Space.CanEndAnalysis && App.Space.Pending.Count > 0;
-
-            if (App.Space.CanEndAnalysis)
-                await App.Space.EndAnalysisAsync();
-            spacePanel?.ReleaseVisualTreeCache();
-
-            if (duplicatePanel is not null)
-                await duplicatePanel.ReleaseAnalysisAsync();
-
-            SearchPanel?.ReleaseCachedResults();
-
-            if (Application.Current is App app)
-                app.ReleaseIdleLauncher();
-
-            // Let WinUI visual trees release their old ItemsSource & bitmap references before reclaiming memory.
-            await Task.Yield();
-            await Task.Delay(50);
-            await Bootstrap.MemoryReclaimer.TrimAsync(compactLoh: true);
-            // Wait for the foreground UI frame to fault back active rendering pages so the reported
-            // Private Working Set matches Windows Task Manager accurately instead of showing a transient 5 MB dip.
-            UpdateLayout();
-            await Task.Delay(320);
-
-            double afterMb = Bootstrap.MemoryReclaimer.GetWorkingSetMb();
-            double freedMb = Math.Max(0, beforeMb - afterMb);
-            string title = InterfaceText.Get("已结束分析并释放内存", "Analysis cleared & memory freed");
-            string detail = freedMb >= 2.0
-                ? InterfaceText.Get($"私有工作集 {beforeMb:0.0} MB → {afterMb:0.0} MB（释放 {freedMb:0.0} MB）", $"Memory {beforeMb:0.0} MB → {afterMb:0.0} MB (freed {freedMb:0.0} MB)")
-                : InterfaceText.Get($"当前占用 {afterMb:0.0} MB", $"Current memory: {afterMb:0.0} MB");
-            if (spacePreservedPending)
-                detail += InterfaceText.Get(" · 空间分析待处理清单已保留", " · Space pending list kept");
-
-            WorkspaceToast.Show(XamlRoot, ActualTheme, title, detail, InfoBarSeverity.Success, durationMs: 2800);
-        }
-        catch (Exception error)
-        {
-            App.LogWarning("WorkspacePage.ReleaseMemory", error);
-        }
-        finally
-        {
-            releasingMemory = false;
-        }
-    }
 
     private async void TitlePin_Click(object sender, RoutedEventArgs e)
     {

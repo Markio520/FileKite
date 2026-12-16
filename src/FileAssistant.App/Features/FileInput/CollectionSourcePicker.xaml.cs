@@ -26,7 +26,7 @@ public sealed partial class StagingTreeNodeItem : ObservableObject
         Count = count;
     }
 
-    public override string ToString() => $"{Name}，{Count} 项";
+    public override string ToString() => $"{Name} · " + WorkspaceLocalization.Translate($"{Count} 项");
 }
 
 public sealed partial class CollectionSourcePicker : UserControl
@@ -77,11 +77,16 @@ public sealed partial class CollectionSourcePicker : UserControl
 
     private void XamlRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs args) => UpdateResponsiveSize();
 
+    private double? desiredWidth, desiredHeight;
+    private double lastWidth = 700, lastHeight = 504;
+
     private void UpdateResponsiveSize()
     {
         if (XamlRoot is null || XamlRoot.Size.Width <= 0 || XamlRoot.Size.Height <= 0) return;
-        PickerLayout.Width = Math.Clamp(XamlRoot.Size.Width - 48, 520, 700);
-        PickerLayout.Height = Math.Clamp(XamlRoot.Size.Height - 56, 400, 504);
+        if (PickerLayout.Width != lastWidth) desiredWidth = PickerLayout.Width;
+        if (PickerLayout.Height != lastHeight) desiredHeight = PickerLayout.Height;
+        PickerLayout.Width = lastWidth = Math.Min(desiredWidth ?? 700, Math.Max(520, XamlRoot.Size.Width - 20));
+        PickerLayout.Height = lastHeight = Math.Min(desiredHeight ?? 504, Math.Max(360, XamlRoot.Size.Height - 20));
     }
 
     public void Initialize(WorkspaceViewModel source, WorkspaceViewModel? target = null, string targetBadge = "", string verb = "导入")
@@ -92,7 +97,7 @@ public sealed partial class CollectionSourcePicker : UserControl
 
         var badge = !string.IsNullOrWhiteSpace(targetBadge) ? targetBadge : target?.Title ?? string.Empty;
         TargetBadgePill.Visibility = string.IsNullOrWhiteSpace(badge) ? Visibility.Collapsed : Visibility.Visible;
-        TargetBadgeText.Text = badge;
+        WorkspaceLocalization.SetText(TargetBadgeText, badge);
 
         if (target is not null)
         {
@@ -147,7 +152,7 @@ public sealed partial class CollectionSourcePicker : UserControl
 
         foreach (var item in navItems)
         {
-            var nodeItem = new StagingTreeNodeItem(item.Id, item.Name, item.Count);
+            var nodeItem = new StagingTreeNodeItem(item.Id, item.Id == Guid.Empty ? WorkspaceLocalization.Translate(item.Name) : item.Name, item.Count);
             var node = new TreeViewNode { Content = nodeItem, IsExpanded = true };
             treeItems[item.Id] = nodeItem;
             treeNodes[item.Id] = node;
@@ -173,7 +178,7 @@ public sealed partial class CollectionSourcePicker : UserControl
     private void UpdateNavigation()
     {
         UpButton.IsEnabled = browser.CanGoUp;
-        PathBreadcrumbs.ItemsSource = browser.Breadcrumbs;
+        PathBreadcrumbs.ItemsSource = browser.Breadcrumbs.Select(item => item.IsRoot ? item with { Name = WorkspaceLocalization.Translate(item.Name) } : item).ToArray();
         SyncTreeSelection();
         UpdateEmptyState();
         SyncSelectAllCheck();
@@ -184,6 +189,8 @@ public sealed partial class CollectionSourcePicker : UserControl
 
     private void UpdateFooterState()
     {
+        IncludedHint.Visibility = selection?.BrowseInto(browser.CurrentFolderId) == true ? Visibility.Visible : Visibility.Collapsed;
+        IncludedHint.Text = Settings.InterfaceText.Get("此分组已整组勾选。取消勾选即可排除单项。", "This entire group is selected. Uncheck individual items to exclude them.");
         var bundle = Selection;
         if (hasDestinationTarget)
         {
@@ -192,20 +199,20 @@ public sealed partial class CollectionSourcePicker : UserControl
         }
 
         ClearButton.Visibility = HasSelection ? Visibility.Visible : Visibility.Collapsed;
-        CountText.Text = HasSelection
+        WorkspaceLocalization.SetText(CountText, HasSelection
             ? $"已选 {SelectedItemCount:N0} 项 · {bundle.Files.Count:N0} 个文件"
-            : "已选 0 项";
+            : "已选 0 项");
 
         var canConfirm = hasDestinationTarget
             ? HasSelection && DestinationPicker.SelectedFolderId is not null && (bundle.Files.Count > 0 || (PreserveFolders && bundle.Folders.Count > 0))
             : bundle.Files.Count > 0;
 
         ConfirmButton.IsEnabled = canConfirm;
-        ConfirmButton.Content = !HasSelection
+        WorkspaceLocalization.SetContent(ConfirmButton, !HasSelection
             ? $"{primaryVerb} 0 项"
             : bundle.Files.Count > 0
                 ? $"{primaryVerb} {bundle.Files.Count:N0} 项"
-                : $"{primaryVerb}文件夹";
+                : $"{primaryVerb}文件夹");
     }
 
     private void SyncTreeSelection()
@@ -236,11 +243,11 @@ public sealed partial class CollectionSourcePicker : UserControl
         EmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         if (empty)
         {
-            EmptyStateText.Text = sourceHasSamples
+            WorkspaceLocalization.SetText(EmptyStateText, sourceHasSamples
                 ? "暂存区当前为示例文件，请先前往「文件暂存区」添加真实文件"
                 : string.IsNullOrWhiteSpace(SearchBox.Text) && TypeFilter.SelectedValue == 0
                     ? "当前目录暂无可导入的文件"
-                    : "没有匹配的暂存区文件";
+                    : "没有匹配的暂存区文件");
         }
     }
 
@@ -276,7 +283,6 @@ public sealed partial class CollectionSourcePicker : UserControl
 
     private void Enter(Guid folder)
     {
-        selection?.BrowseInto(folder);
         Navigate(() =>
         {
             browser.EnterFolder(folder);

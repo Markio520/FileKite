@@ -1,11 +1,12 @@
 import * as host from "./bridge.js";
-import { setLocale, t } from "./strings.js";
+import { setLocale, t, backendText } from "./strings.js";
 import {
     $,
     el,
     btn,
     group,
     input,
+    dialog,
     tabs,
     bytes,
     formatTime,
@@ -21,7 +22,10 @@ import {
 } from "./elements.js";
 import { commandDrawer, recycleDialog, attachOrCopy } from "./path-actions.js";
 import { previewBatch, renderBatch } from "./batch.js";
-import { renderCleanup } from "./cleanup.js";
+import { releaseInactiveStorage } from "./commands.js";
+import { renderCleanup, refreshCleanup } from "./cleanup.js";
+
+import { storagePanel, configureQuicklook, quicklook, quicklookButton, shredDialog } from "./storage.js";
 
 const state = {
     module: "space",
@@ -29,6 +33,7 @@ const state = {
     path: "",
     query: "",
     searchPath: "",
+    storage: null,
     type: "all",
     page: null,
     volumes: [],
@@ -119,6 +124,18 @@ function normalizeInitial(o) {
     hideRecoveryBar();
     if (document.activeElement?.id === "query") document.activeElement.blur();
     state.batch.generation++;
+    const bar = $("waiting-banner");
+    bar.hidden = !o.waitForSelection;
+    bar.textContent = tr("等待回传选区中 · 选好后点击发送，或关闭继续对话",
+        "等待回傳選區中 · 選好後點擊傳送，或關閉繼續對話", "Waiting for selection · Send your selection or close to continue the conversation.");
+    if (state.sessionId !== (o?.sessionId || "")) {
+        Object.assign(state.batch, { plan: null, paths: [], namesText: "", entriesText: "", renameRules: {},
+            destination: "", pattern: "{date}_{name}_{n}", move: false, conflict: "number", staleReason: "" });
+        state.cleanup.path = "";
+        state.staging = { items: [], count: 0, totalBytes: 0 };
+        stagingRevision++;
+    }
+    state.storage = null;
     state.viewId = o?.viewId || "";
     state.sessionId = o?.sessionId || "";
     state.module = modules().some((m) => m[0] === o.module)
@@ -126,7 +143,7 @@ function normalizeInitial(o) {
         : o.tab === "search" || o.query
           ? "search"
           : "space";
-    state.tab = o.tab === "large" ? "large" : "tree";
+    state.tab = ["large", "growth", "migrate"].includes(o.tab) ? o.tab : "tree";
     state.path = o.path || "";
     state.searchPath = state.module === "search" ? state.path : "";
     state.query = o.query || "";
@@ -141,13 +158,14 @@ function normalizeInitial(o) {
     state.editingPath = false;
     state.cleanup.sequence++;
     state.cleanup.result = null;
+    state.cleanup.pushedPaths = null;
     if (state.module === "cleanup") {
-        state.cleanup.kind = ["duplicates", "locks", "residue"].includes(o.tab) ? o.tab : "duplicates";
+        state.cleanup.kind = ["duplicates", "locks", "shred", "residue"].includes(o.tab) ? o.tab : "duplicates";
         state.cleanup.path = o.path || "";
     }
     if (state.module === "batch") {
         const k = o.tab === "copy" ? "organize" : o.tab;
-        state.batch.kind = ["rename", "convert", "organize"].includes(k) ? k : o.batchPlan?.kind || "rename";
+        state.batch.kind = ["rename", "create", "convert", "organize"].includes(k) ? k : o.batchPlan?.kind || "rename";
         state.batch.paths = o.path ? [o.path] : [];
         state.batch.targetsPending = true;
         state.batch.conversionTargets = [];
@@ -178,6 +196,7 @@ async function stageChange(which, paths) {
     toast(tr("暂存筐", "暫存區", "Staging") + " · " + state.staging.count + " " + t("entries"));
 }
 const stage = (paths) => stageChange("add", paths);
+configureQuicklook({ ask, stageChange });
 
 function visiblePath() {
     return state.module === "search" ? state.searchPath : state.path;
@@ -242,7 +261,7 @@ async function refresh(offset = 0, includeVolumes = false) {
                     offset,
                     limit: 50,
                 });
-            if (!isSearch && state.path)
+            if (!isSearch && state.path && !["growth", "migrate"].includes(state.tab))
                 page = await host.call("space_browse", {
                     path: state.path,
                     large: state.tab === "large",
@@ -315,7 +334,7 @@ async function loadBatchStatus(restore) {
     }
 }
 
-async function setBatchKind(kind, paths, autoPreview = false) {
+async function setBatchKind(kind, paths) {
     const b = state.batch;
     state.module = "batch";
     state.selected.clear();
@@ -323,22 +342,29 @@ async function setBatchKind(kind, paths, autoPreview = false) {
     b.plan = null;
     b.staleReason = "";
     if (paths) b.paths = [...paths];
-    if ((await loadBatchStatus(!autoPreview)) && autoPreview) await previewBatch(state, show);
+    await loadBatchStatus(!paths);
+}
+
+function afterRecycle() {
+    const expected = state.module === "cleanup" && state.cleanup.result;
+    return async (receipt) => {
+        await loadStaging();
+        if (expected) await refreshCleanup(state, show, expected, receipt);
+        else if (state.module === "staging" || state.module === "batch") show();
+        else await refresh(state.page?.offset || 0, true);
+    };
 }
 
 async function recycle(paths) {
-    return recycleDialog(paths, async () => {
-        state.cleanup.result = null;
-        await loadStaging();
-        await refresh(0, true);
-    });
+    const residue = state.module === "cleanup" && state.cleanup.kind === "residue" ? state.cleanup.result : null;
+    return recycleDialog(paths, afterRecycle(), null, residue ? "clean_residue" : "recycle_paths", residue ? { scanId: residue.scanId } : {});
 }
 
 function openAsk(paths) {
     commandDrawer(
         state.module,
         paths,
-        (kind, selected) => setBatchKind(kind, selected, true),
+        (kind, selected) => setBatchKind(kind, selected),
         state.batch.plan,
         { viewId: state.viewId, sessionId: state.sessionId },
     );
@@ -661,6 +687,11 @@ function renderTitlebar() {
         minBtn.id = "min-btn";
         minBtn.append(svgIcon("minimize", 13, 1.7));
 
+        const maxBtn = btn("", () => host.windowAction("toggleMaximize"), "win-icon-btn",
+            shell.maximized ? tr("还原", "還原", "Restore") : tr("最大化", "最大化", "Maximize"));
+        maxBtn.id = "max-btn";
+        maxBtn.append(svgIcon(shell.maximized ? "restore" : "maximize", 13, 1.7));
+
         const closeBtn = btn(
             "",
             () => host.windowAction("close"),
@@ -670,7 +701,7 @@ function renderTitlebar() {
         closeBtn.id = "close-btn";
         closeBtn.append(svgIcon("close", 13, 1.7));
 
-        actions.append(el("div", "title-sep"), minBtn, closeBtn);
+        actions.append(el("div", "title-sep"), minBtn, maxBtn, closeBtn);
     }
 
     titlebar.replaceChildren(...[brand, spacer, indexChip, actions].filter(Boolean));
@@ -753,6 +784,14 @@ function openRowContextMenu(x, y, entry, rowEl) {
     openCtxMenu(x, y, items, rowEl);
 }
 
+let rowPath = "";
+function activateRow(row) {
+    const previous = canvas.querySelector('.file-row[tabindex="0"]');
+    if (previous && previous !== row) previous.tabIndex = -1;
+    row.tabIndex = 0;
+    rowPath = row.dataset.path;
+}
+
 function drawRow(e, scale) {
     const path = e.path,
         name = e.name || basename(path),
@@ -762,10 +801,27 @@ function drawRow(e, scale) {
 
     const row = el("div", "file-row" + (chosen ? " selected" : ""));
 
+    row.dataset.path = path;
+    row.tabIndex = -1;
+    row.addEventListener("focusin", () => activateRow(row));
+    row.onkeydown = (event) => {
+        if (event.target !== row || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            const next = event.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
+            if (next?.classList.contains("file-row")) next.focus();
+        } else if (event.key === "Enter") {
+            event.preventDefault();
+            if (event.repeat) return;
+            if (folder) row.ondblclick(event);
+            else void quicklook(path).catch(error => toast(error.message));
+        }
+    };
     const chk = el("span", "chk", chosen ? svgIcon("check", 10, 2.4) : null);
     const chkWrap = el("div", "chk-wrap", chk);
     chkWrap.onclick = (ev) => {
         ev.stopPropagation();
+        activateRow(row);
         choose(path, !chosen, null, ev.shiftKey);
     };
 
@@ -794,6 +850,7 @@ function drawRow(e, scale) {
         const sub = el("div", "file-sub mono", path);
         sub.title = path;
         metaWrap.append(sub);
+        if (e.snippet) metaWrap.append(el("span", "file-sub", e.snippet));
     }
 
     const fileMain = el("div", "file-main", iconWrap, metaWrap);
@@ -809,7 +866,6 @@ function drawRow(e, scale) {
     // P2: Read modifiedUtc || modified for Staging & Space & Search.
     const dateCell = el("div", "file-date", formatTime(itemTime(e)) || "—");
 
-    // Hover overlay: ONLY 2 clean controls ("问 AI" + "···").
     const askBtn = ask(tr("问 AI", "問 AI", "Ask AI"), [path], "ask-pill", tr("AI 指令 ▾", "AI 指令 ▾", "AI ▾"));
     const moreBtn = btn(
         "",
@@ -822,10 +878,11 @@ function drawRow(e, scale) {
         tr("更多操作", "更多操作", "More actions"),
     );
     moreBtn.append(svgIcon("dots", 14));
-    const hoverActs = el("div", "hover-acts", askBtn, moreBtn);
+    const hoverActs = el("div", "hover-acts", quicklookButton(path), askBtn, moreBtn);
 
     row.onclick = (ev) => {
         if (ev.target.closest("button")) return;
+        activateRow(row);
         choose(path, !chosen, null, ev.shiftKey);
     };
     if (folder) {
@@ -1074,6 +1131,8 @@ function drawSpace() {
         [
             ["tree", tr("目录树", "目錄樹", "Folders")],
             ["large", t("large")],
+            ["growth", tr("增长", "增長", "Growth")],
+            ["migrate", tr("迁移", "遷移", "Migrate")],
         ],
         state.tab,
         (k) => {
@@ -1085,6 +1144,10 @@ function drawSpace() {
 
     toolbar.append(el("div", "top-row", volGroup, viewTabs));
     if (v) toolbar.append(buildCapacityBar(v));
+    if (["growth", "migrate"].includes(state.tab)) {
+        storagePanel(state, canvas, path => { state.path = path; state.tab = "tree"; void refresh(); });
+        return;
+    }
 
     if (state.editingPath) {
         const pathBox = input(
@@ -1220,6 +1283,22 @@ function drawSpace() {
     toolbar.append(el("div", "nav-bar", upBtn, crumbs, editBtn, buildFilterBox(), sortBtn, refreshBtn));
 }
 
+function chooseSearchScope() {
+    const label = tr("搜索目录", "搜尋資料夾", "Search folder");
+    const apply = (path) => {
+        state.searchPath = path.trim();
+        d.close();
+        void refresh();
+    };
+    const path = input(state.searchPath || state.path, tr("输入绝对目录路径", "輸入絕對目錄路徑", "Enter an absolute folder path"),
+        () => apply(path.value));
+    const d = dialog(label, path, group(
+        btn(t("all"), () => apply(""), "sort-btn"),
+        btn(t("find"), () => apply(path.value), "cmd-send")));
+    path.focus();
+    path.select();
+}
+
 function drawSearch() {
     const field = input(state.query, t("query"), () => {
         clearTimeout(searchTimer);
@@ -1261,7 +1340,7 @@ function drawSearch() {
     const sortBtn = btn(sortLabel(), cycleSort, "sort-btn");
     toolbar.append(el("div", "nav-bar", searchBox, findBtn, sortBtn));
 
-    const types = ["all", "documents", "images", "video", "archives", "folders", "files", "audio"];
+    const types = ["all", "documents", "images", "video", "archives", "folders", "files", "audio", "executables"];
     const typePills = el(
         "div",
         "seg-control wrap-seg",
@@ -1278,17 +1357,11 @@ function drawSearch() {
             ),
         ),
     );
-    const scopeChip = state.searchPath
-        ? btn(
-              `${basename(state.searchPath)} ✕`,
-              () => {
-                  state.searchPath = "";
-                  void refresh();
-              },
-              "leg-clear",
-              `${state.searchPath} · ${t("all")}`,
-          )
-        : null;
+    const scopeChip = btn(state.searchPath ? basename(state.searchPath) : t("all"), () => {
+        clearTimeout(searchTimer);
+        state.query = field.value.trim();
+        chooseSearchScope();
+    }, "sort-btn", state.searchPath || tr("切换搜索范围", "切換搜尋範圍", "Change search scope"));
     toolbar.append(el("div", "top-row", typePills, scopeChip));
 }
 
@@ -1335,7 +1408,7 @@ function drawEntries() {
                   )
                 : ["needsIndex", "partialIndex", "directory"].includes(page?.source)
                   ? t(page.source)
-                  : page?.notice;
+                  : backendText(page?.notice);
         if (noticeText) canvas.append(el("div", "inline-notice", svgIcon("alert", 13.5), el("span", "", noticeText)));
     }
 
@@ -1454,6 +1527,10 @@ function drawStaging() {
     }
 
     const stagedRows = visibleEntries();
+    if (busy && !s.count) {
+        canvas.append(el("div", "hint", t("loading")));
+        return;
+    }
     if (!s.count) {
         listHead.hidden = true;
         canvas.append(
@@ -1490,6 +1567,17 @@ function drawStaging() {
 }
 
 function show(opts = {}) {
+    releaseInactiveStorage(state);
+    const restoringRow = document.activeElement?.classList.contains("file-row");
+    const firstFrame = (!received && !hostReady) || pendingInitial;
+    canvas.classList.toggle("is-loading", busy || firstFrame);
+    canvas.setAttribute("aria-busy", String(busy || firstFrame));
+    if (firstFrame) {
+        renderTitlebar();
+        renderRail();
+        canvas.replaceChildren(el("div", "hint", t("loading")));
+        return;
+    }
     const activeId = document.activeElement?.id;
     const preserveIds = ["query", "local-filter", "cleanup-path"];
     const focused = !opts.clearFilterInput && preserveIds.includes(activeId);
@@ -1502,6 +1590,11 @@ function show(opts = {}) {
               : document.activeElement.value
         : null;
 
+    const tab = state.module === "batch" ? state.batch.kind : state.module === "cleanup" ? state.cleanup.kind :
+        state.module === "space" ? (state.tab === "tree" ? "space" : state.tab) : state.module;
+    const path = state.module === "space" ? state.path : state.module === "search" ? state.searchPath :
+        state.module === "cleanup" ? state.cleanup.path : state.module === "batch" ? state.batch.paths[0] : null;
+    host.reportLocation({ module: state.module, tab, ...(path ? { path } : {}), query: state.module === "search" ? state.query : "" });
     renderTitlebar();
     renderRail();
     toolbar.replaceChildren();
@@ -1517,6 +1610,7 @@ function show(opts = {}) {
         ask,
         openAsk,
         stage,
+        loadStaging,
         recycle,
         refresh,
         choose,
@@ -1530,7 +1624,13 @@ function show(opts = {}) {
     else {
         if (state.module === "space") drawSpace();
         else drawSearch();
-        drawEntries();
+        if (state.module !== "space" || !["growth", "migrate"].includes(state.tab)) drawEntries();
+    }
+    const rows = [...canvas.querySelectorAll(".file-row")];
+    if (rows.length) {
+        const current = rows.find(row => row.dataset.path === rowPath) || rows[0];
+        current.tabIndex = 0;
+        if (restoringRow) current.focus({ preventScroll: true });
     }
     selection();
 
@@ -1548,13 +1648,93 @@ function show(opts = {}) {
     }
 }
 
-function accept(o) {
+// Only a quiescent browsing view can be rebuilt. Never persist UI data, tickets,
+// pending actions, undo callbacks or a half-entered query in the browser profile.
+if (host.windowMode) {
+    window.fileKiteIdleView = () => {
+        releaseInactiveStorage(state);
+        if (!received || busy || pendingInitial || host.hasPendingRequests() || state.editingPath ||
+            state.batch.plan || state.batch.targetsPending || state.cleanup.result || state.storage ||
+            !["space", "search", "staging"].includes(state.module) ||
+            (state.module === "space" && !["tree", "large"].includes(state.tab)) ||
+            !$("waiting-banner").hidden || document.querySelector("dialog[open], .recovery-bar.show, .ctx-menu.open") ||
+            ($("query") && $("query").value !== state.query) ||
+            window.getSelection()?.toString()) return null;
+        const active = document.activeElement;
+        const focus = ["query", "local-filter"].includes(active?.id)
+            ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
+        return { state: { ...state, selected: [...state.selected], hoveredCategory: null }, top: canvas.scrollTop, focus };
+    };
+}
+
+function accept(o, resume) {
     ++revision;
     busy = false;
     received = true;
     pendingInitial = false;
+    const recyclePush = o.review?.tool === "filekite_recycle_paths";
+    if (recyclePush && o.sessionId && state.sessionId === o.sessionId) {
+        // Same connection, new view ticket: keep the current module, selection, filters and editor DOM.
+        state.viewId = o.viewId;
+        $("waiting-banner").hidden = !o.waitForSelection;
+        canvas.classList.remove("is-loading");
+        canvas.setAttribute("aria-busy", "false");
+        void recycleDialog(o.review.arguments.paths, afterRecycle(), o.review.data).catch(e => toast(e.message));
+        return;
+    }
     normalizeInitial(o);
+    if (resume?.state?.viewId === o.viewId && resume?.state?.sessionId === o.sessionId &&
+        o.viewId && o.sessionId && host.windowMode) {
+        Object.assign(state, resume.state, { selected: new Set(resume.state.selected) });
+        show();
+        canvas.scrollTop = resume.top;
+        const focus = resume.focus;
+        if (focus && $(focus.id)) {
+            $(focus.id).focus({ preventScroll: true });
+            $(focus.id).setSelectionRange(focus.start, focus.end);
+        }
+        return;
+    }
+    const review = o.review;
+    busy = !review && host.available() && !state.page && (state.module === "staging" || state.module === "batch" ||
+        (state.module === "space" && !!state.path) || (state.module === "search" && !!state.query));
     show();
+    if (review) {
+        const a = review.arguments;
+        if (review.tool === "filekite_batch_preview") {
+            const b = state.batch;
+            b.plan = review.data;
+            b.paths = review.data.fromStaging ? [] : review.data.inputPaths;
+            b.targetsPending = false;
+            b.renameRules = Object.fromEntries(Object.entries(a).filter(([key]) => [
+                "prefix","suffix","find","replacement","delete","removeAt","removeCount","start","step","digits","case","order",
+                "numberPerDirectory","renameFolders","folderContents","includeSubfolders"].includes(key)));
+            b.namesText = (a.items || []).map(i => i.source + " | " + i.target).join("\n");
+            b.entriesText = (a.entries || []).map(i => i.relativePath + ((i.isDirectory ?? !i.template) ? "/" : "") +
+                (i.template ? " | " + i.template : "")).join("\n");
+            Object.assign(b, { pattern: a.pattern ?? "{date}_{name}_{n}", layout: a.layout || "extension",
+                format: a.format || "", destination: a.destination || "", move: !!a.move, conflict: a.conflict || "number" });
+            show();
+            if (b.kind === "convert") void loadBatchStatus(false).catch(e => toast(e.message));
+        } else if (review.tool === "filekite_cleanup_scan") {
+            state.cleanup.result = review.data;
+            state.cleanup.pushedPaths = a.paths;
+            state.cleanup.path = a.paths.length === 1 ? a.paths[0] : "";
+            show();
+        } else if (review.tool === "filekite_recycle_paths") {
+            void recycleDialog(a.paths, afterRecycle(), review.data).catch(e => toast(e.message));
+        } else if (review.tool === "filekite_shred_paths") {
+            state.cleanup.path = a.paths.length === 1 ? a.paths[0] : "";
+            state.cleanup.pushedPaths = a.paths;
+            state.cleanup.passes = review.data.passes;
+            show();
+            shredDialog(a.paths, review.data.passes, review.data, async () => {
+                await loadStaging();
+                show();
+            });
+        }
+        return;
+    }
     if (host.available()) void hydrate();
 }
 
@@ -1588,7 +1768,7 @@ window.addEventListener("click", () => closeCtxMenu());
 window.addEventListener("blur", () => closeCtxMenu());
 canvas.addEventListener("scroll", () => closeCtxMenu(), { passive: true });
 $("drawer").addEventListener("click", (ev) => {
-    if (ev.target === $("drawer")) $("drawer").close();
+    if (ev.target === $("drawer") && !$("drawer").querySelector(".cmd-head button:disabled")) $("drawer").close();
 });
 
 document.addEventListener("keydown", (e) => {
@@ -1598,6 +1778,16 @@ document.addEventListener("keydown", (e) => {
         tag === "TEXTAREA" ||
         tag === "SELECT";
     const drawerOpen = $("drawer").open;
+    if (e.code === "Space" && !inText && !e.target.closest("input,[contenteditable=true]") && !drawerOpen && !e.repeat && !e.isComposing) {
+        const row = e.target.closest(".file-row,.diff-row,.clean-item");
+        const path = row?.querySelector("[data-preview-path]")?.dataset.previewPath ||
+            (!e.target.closest("button,a") && state.lastSelectedPath);
+        if (path && (!e.target.closest("button") || e.target.dataset.previewPath)) {
+            e.preventDefault();
+            void quicklook(path).catch(error => toast(error.message));
+            return;
+        }
+    }
 
     if (e.key === "Escape") {
         if ($("ctx-menu")?.classList.contains("open")) {
@@ -1693,9 +1883,9 @@ document.addEventListener("keydown", (e) => {
     }
     if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        const local = $("local-filter");
+        const local = state.module === "search" ? $("query") : $("local-filter");
         if (local) local.focus();
-        else jumpModule("search");
+        else { jumpModule("search"); $("query")?.focus(); }
         return;
     }
     if (e.key === "Backspace" && state.module === "space") {
@@ -1727,9 +1917,9 @@ void host
             if ($("drawer").open) $("drawer").close();
             show();
         },
-        context: (locale) => {
+        context: (locale, opening = false) => {
             if (locale) setLocale(locale);
-            show();
+            if (!opening) show();
         },
         idle: async (unbound) => {
             if (hostReady) return;
@@ -1755,9 +1945,11 @@ void host
             }
         },
         error: (e) => {
+            pendingInitial = false;
+            hostReady = true;
             busy = false;
             toast(e.message);
             show();
         },
     })
-    .catch((e) => toast(e.message));
+    .catch((e) => { pendingInitial = false; hostReady = true; busy = false; show(); toast(e.message); });

@@ -1,8 +1,10 @@
 ﻿param(
-    [string]$Version = '1.4.0',
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string]$Version = '1.5.0',
     [ValidateSet('x64', 'x86', 'ARM64')]
     [string]$Architecture = 'x64',
     [string]$OutputZip = '',
+    [string]$PreviousManifest = '',
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9-]*$')]
     [string]$BuildBatch = ('portable-release-' + [Guid]::NewGuid().ToString('N'))
 )
@@ -14,6 +16,8 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $OutputZip) {
     $OutputZip = Join-Path (Split-Path -Parent $repoRoot) "FileKite-v$Version-win-$Architecture.zip"
 }
+$OutputZip = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputZip)
+if ($PreviousManifest) { $PreviousManifest = (Resolve-Path -LiteralPath $PreviousManifest).Path }
 if (Test-Path -LiteralPath $OutputZip) { throw "Choose a new ZIP output path: $OutputZip" }
 
 Push-Location $repoRoot
@@ -30,6 +34,8 @@ try {
         --no-incremental `
         "-p:Platform=$Architecture" `
         "-p:Version=$Version" `
+        "-p:AssemblyVersion=$Version.0" `
+        "-p:FileVersion=$Version.0" `
         "-p:BaseOutputPath=bin/$BuildBatch/" `
         "-p:BaseIntermediateOutputPath=obj/$BuildBatch/" `
         -p:WindowsPackageType=None `
@@ -134,6 +140,10 @@ internal static class Program
     $uninstallerCs = Join-Path ([System.IO.Path]::GetTempPath()) ("FileKite-Uninstaller-" + [Guid]::NewGuid().ToString('N') + ".cs")
     $inventoryPath = "$uninstallerCs.files"
     $directoryPath = "$uninstallerCs.directories"
+    $ownershipFile = 'app/Runtime/FileKite.package-paths.txt'
+    $owned = @(Get-ChildItem -LiteralPath $pkgDir -Recurse -File -Force |
+        ForEach-Object { $_.FullName.Substring($pkgDir.Length + 1).Replace('\', '/') } | Sort-Object)
+    [IO.File]::WriteAllLines((Join-Path $pkgDir $ownershipFile), [string[]]($owned + $ownershipFile + '卸载 FileKite.exe'), [Text.UTF8Encoding]::new($false))
     $inventory = foreach ($file in Get-ChildItem -LiteralPath $pkgDir -Recurse -File -Force | Sort-Object FullName) {
         $relative = $file.FullName.Substring($pkgDir.Length + 1)
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash
@@ -394,8 +404,8 @@ internal static class UninstallerProgram
         Remove-Item -LiteralPath $uninstallerCs, $inventoryPath, $directoryPath -Force -ErrorAction SilentlyContinue
     }
 
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($stageRoot, $OutputZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    . (Join-Path $PSScriptRoot 'write-release-assets.ps1')
+    Write-ReleaseAssets $pkgDir $OutputZip $Version $Architecture $PreviousManifest
 
     $unpackedMB = [math]::Round(((Get-ChildItem -LiteralPath $pkgDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 2)
     $zipMB = [math]::Round(((Get-Item -LiteralPath $OutputZip).Length / 1MB), 2)

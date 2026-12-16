@@ -10,8 +10,18 @@ internal static class RegistryCleanup
 {
     internal static string Hash<T>(T value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
 
-    public static string Fingerprint(ResidueKind kind, string path, string? value, CancellationToken token) => kind is ResidueKind.File or ResidueKind.Directory
-        ? Hash(FileCleanupEngine.Inspect(CleanupPathPolicy.Check(path), token)) : Hash(ReadRegistry(path, kind == ResidueKind.RegistryValue ? value : null, kind == ResidueKind.RegistryValue));
+    public static string Fingerprint(ResidueKind kind, string path, string? value, CancellationToken token) =>
+        Fingerprint(kind, path, value, token, out _);
+
+    public static string Fingerprint(ResidueKind kind, string path, string? value, CancellationToken token, out long? logicalBytes)
+    {
+        logicalBytes = null;
+        if (kind is not (ResidueKind.File or ResidueKind.Directory))
+            return Hash(ReadRegistry(path, kind == ResidueKind.RegistryValue ? value : null, kind == ResidueKind.RegistryValue));
+        var root = FileCleanupEngine.Inspect(CleanupPathPolicy.Check(path), token);
+        logicalBytes = root.Bytes;
+        return Hash(root);
+    }
 
     public static CleanupResponse Remove(CleanupResidue[] selected, CleanupMethod method, IProgress<CleanupProgress>? progress, CancellationToken token,
         bool backupRegistry = true, string? backupDirectory = null)

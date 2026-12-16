@@ -45,6 +45,7 @@ public static partial class NamingPlanner
             var ancestor = !string.IsNullOrEmpty(parent) ? mapped[parent] : null;
             var target = Path.Combine(ancestor?.Target ?? destination, Path.GetFileName(relative));
             var action = NamingAction.Ready;
+            var hasConflict = false;
             string? message = null;
             if (ancestor is { CanRun: false, Action: not NamingAction.Existing })
             {
@@ -58,6 +59,7 @@ public static partial class NamingPlanner
             }
             else if (exists(target) || reserved.Contains(target))
             {
+                hasConflict = true;
                 if (request.Conflict == NamingConflict.Number)
                 {
                     target = CopyPlanner.Number(target, entry.IsDirectory, p => exists(p) || reserved.Contains(p));
@@ -71,7 +73,8 @@ public static partial class NamingPlanner
             }
             var item = new NamingPlanItem(Guid.NewGuid(), null, target, entry.IsDirectory, action, message,
                 RelativeTarget: Path.GetRelativePath(destination, target), RequestedRelativePath: relative,
-                TemplatePath: entry.Template.Length > 0 ? entry.Template : null);
+                TemplatePath: entry.Template.Length > 0 ? entry.Template : null)
+            { HasConflict = hasConflict };
             mapped.Add(relative, item); items.Add(item);
             reserved.Add(target);
         }

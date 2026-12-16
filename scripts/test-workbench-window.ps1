@@ -99,6 +99,17 @@ function Get-Button([string]$pattern) {
     } while([DateTime]::UtcNow -lt $until)
     throw "Expected button '$pattern'."
 }
+function Wait-ProbeText([string]$pattern) {
+    $limit=[DateTime]::UtcNow.AddSeconds(10)
+    $condition=New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::Text)
+    do {
+        foreach($item in $element.FindAll([Windows.Automation.TreeScope]::Descendants,$condition)) {
+            if($item.Current.Name -match $pattern){return}
+        }
+        Start-Sleep -Milliseconds 100
+    } while([DateTime]::UtcNow -lt $limit)
+    throw "Expected workbench text '$pattern'."
+}
 function Invoke-ProbeButton([string]$pattern) {
     # A real tool reply can replace the row between UIA discovery and Invoke.
     $deadline = [DateTime]::UtcNow.AddSeconds(12)
@@ -119,17 +130,18 @@ try {
     Send-Rpc 1 initialize @{protocolVersion='2025-11-25';capabilities=@{};clientInfo=@{name='Window probe';version='1'}}
     $null=Read-Reply 1
     Send-Rpc $null 'notifications/initialized' @{}
-    Send-Rpc 2 'tools/call' @{name='open_filekite_sidebar';arguments=@{module='staging';mode='auto'}}
+    Send-Rpc 2 'tools/call' @{name='open_filekite_sidebar';arguments=@{waitForSelection=$true;module='staging';mode='auto'}}
     $until=[DateTime]::UtcNow.AddSeconds(18)
     do {$hwnd=[WorkbenchProbeNative]::Find($process.Id);if($hwnd -ne [IntPtr]::Zero){break};Start-Sleep -Milliseconds 100} while ([DateTime]::UtcNow -lt $until)
     if($hwnd -eq [IntPtr]::Zero){$null=Read-Reply 2;throw 'Missing WebView2 window handle.'}
     $element=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
-    $steps+='window'
+    Wait-ProbeText '等待回[传傳]选区|等待回傳選區|Waiting for selection'
+    $steps+='window-and-wait-banner'
     $null=[WorkbenchProbeNative]::PostMessage($hwnd,273,1,0)
     Start-Sleep -Milliseconds 160
     if(!([WorkbenchProbeNative]::GetWindowLong($hwnd,-20) -band 8)){throw 'Pin did not set topmost.'}
     $steps+='pin'
-    Send-Rpc 3 'tools/call' @{name='open_filekite_sidebar';arguments=@{module='space';path=$folder;mode='window'}}
+    Send-Rpc 3 'tools/call' @{name='open_filekite_sidebar';arguments=@{waitForSelection=$true;module='space';path=$folder;mode='window'}}
     $first=Read-Reply 2
     if($first.structuredContent.status -ne 'superseded'){throw 'The second open did not replace the previous target.'}
     $commandPattern='^AI(?: [^ ]+)? \u25BE$'
@@ -145,6 +157,62 @@ try {
     $reply=(Read-Reply 3).structuredContent
     if($reply.module -ne 'space' -or $reply.selectedPaths -notcontains $sample -or !$reply.evidence){throw 'Missing selection or file evidence.'}
     $steps+='command-with-evidence'
+    # A second stdio process attaches to the same profile and owns its own plans.
+    $ownerProcess=$process
+    $peer=[Diagnostics.Process]::Start($start)
+    try {
+        $process=$peer
+        Send-Rpc 1 initialize @{protocolVersion='2025-11-25';capabilities=@{};clientInfo=@{name='Peer probe';version='1'}}
+        $null=Read-Reply 1
+        Send-Rpc 2 'tools/call' @{name='filekite_batch_preview';arguments=@{kind='rename';items=@(@{source=$sample;target='reviewed.txt'})}}
+        $plan=(Read-Reply 2).structuredContent
+        if(!$plan.canExecute){throw 'Peer failed to create a reviewed plan.'}
+        $runPattern='^(确认执行 1 项|確認執行 1 項|Confirm & run \(1\))'
+        $null=Get-Button $runPattern
+        if([WorkbenchProbeNative]::Find($peer.Id) -ne [IntPtr]::Zero -or [WorkbenchProbeNative]::Find($ownerProcess.Id) -ne $hwnd){throw 'Peer created a duplicate window.'}
+        $steps+='peer-pushed-diff'
+        Invoke-ProbeButton $runPattern
+        Invoke-ProbeButton '^(确认执行|確認執行|Confirm)$'
+        $null=Get-Button '^(撤销本次操作|復原本次操作|Undo batch)$'
+        if(!(Test-Path -LiteralPath (Join-Path $folder 'reviewed.txt'))){throw 'Reviewed rename did not execute.'}
+        Send-Rpc 3 'tools/call' @{name='filekite_batch_undo';arguments=@{planId=$plan.planId;confirmed=$true}}
+        $undo=(Read-Reply 3).structuredContent
+        if(!$undo.undone -or !(Test-Path -LiteralPath $sample)){throw 'Peer recovery failed.'}
+        $steps+='peer-confirm-and-undo'
+        Send-Rpc 4 'tools/call' @{name='open_filekite_sidebar';arguments=@{module='space';path=$folder;mode='window'}}
+        $opened=(Read-Reply 4).structuredContent
+        if($opened.replyStatus -ne 'opened' -or !$opened.volumes){throw 'Default open did not return volume state.'}
+        Invoke-ProbeButton '^(快速预览|快速預覽|Quick Look)$'
+        Wait-ProbeText 'FileKite workbench acceptance'
+        [WorkbenchProbeNative]::Capture($hwnd,(Join-Path $OutputDirectory 'quicklook.png'))
+        $steps+='nonblocking-open-and-preview'
+        foreach($tool in @('filekite_recycle_paths','filekite_shred_paths')) {
+            Send-Rpc 5 'tools/call' @{name=$tool;arguments=@{paths=@($sample);confirmed=$false}}
+            $review=(Read-Reply 5).structuredContent
+            if(!$review.requiresConfirmation){throw "Missing preflight for $tool."}
+            Invoke-ProbeButton '^(取消|Cancel)$'
+            if(!(Test-Path -LiteralPath $sample)){throw 'Cancelled preflight changed the sample.'}
+        }
+        $steps+='cancel-recycle-and-shred'
+        foreach($tool in @('filekite_recycle_paths','filekite_shred_paths')) {
+            $disposable=Join-Path $folder ($tool+'-probe.txt')
+            [IO.File]::WriteAllText($disposable,'isolated disposable test fixture')
+            Send-Rpc 6 'tools/call' @{name=$tool;arguments=@{paths=@($disposable);confirmed=$false}}
+            $review=(Read-Reply 6).structuredContent
+            if(!$review.requiresConfirmation){throw "Expected a valid receipt for $tool."}
+            if($tool -eq 'filekite_shred_paths'){Invoke-ProbeButton '^(确认永久粉碎|確認永久粉碎|Confirm permanent shredding)$'}
+            else{Invoke-ProbeButton '^(确认.*回收|確認.*回收|确认移入|確認移至|Confirm recycle|Move to Recycle Bin)'}
+            $deadline=[DateTime]::UtcNow.AddSeconds(10)
+            while((Test-Path -LiteralPath $disposable) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 100}
+            if(Test-Path -LiteralPath $disposable){throw "UI confirmation did not consume the reviewed fixture for $tool."}
+        }
+        $steps+='confirm-reviewed-disposable-files'
+    } finally {
+        $process=$ownerProcess
+        $peer.StandardInput.Close()
+        $null=$peer.WaitForExit(5000)
+        $peer.Dispose()
+    }
     $null=[WorkbenchProbeNative]::PostMessage($hwnd,16,0,0)
     $process.StandardInput.Close()
     if(!$process.WaitForExit(6000) -or $process.ExitCode -ne 0){throw 'Window/server failed to exit normally.'}
