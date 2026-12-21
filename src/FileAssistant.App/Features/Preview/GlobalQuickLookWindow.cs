@@ -72,6 +72,7 @@ internal sealed class GlobalQuickLookWindow : Window
 
     private readonly ToggleButton pinBtn;
     private readonly Button stageBtn;
+    private readonly Button hashBtn;
     private readonly Button copyTextBtn;
     private readonly Border footerBar;
     private readonly Border stage;
@@ -142,6 +143,11 @@ internal sealed class GlobalQuickLookWindow : Window
         actions.Children.Add(copyTextBtn);
         actions.Children.Add(openBtn);
         actions.Children.Add(revealBtn);
+        hashBtn = MakeHeaderIconButton("\uE9D9", () => Checksums.ChecksumDialog.Title, async () =>
+        {
+            if (root != null && CurrentFilePath != null) await Checksums.ChecksumDialog.ShowAsync(root, [files[index]], Hwnd);
+        });
+        actions.Children.Add(hashBtn);
         actions.Children.Add(stageBtn);
         actions.Children.Add(pinBtn);
 
@@ -670,6 +676,7 @@ internal sealed class GlobalQuickLookWindow : Window
 
         if (!IsShown || files.Count == 0) return;
         var file = files[index];
+        hashBtn.IsEnabled = !file.IsFolder;
 
         Title = file.Name + " · " + InterfaceText.Brand;
         titleText.Text = file.Name;

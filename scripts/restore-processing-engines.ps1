@@ -26,5 +26,14 @@ if (-not (Test-Path -LiteralPath $taskReady)) {
     Copy-Item -LiteralPath $taskRoots[0].FullName -Destination (Join-Path $taskCache 'bundle') -Recurse -Force
 }
 $taskBuildInfo = & $taskReady -hide_banner -buildconf 2>&1 | Out-String
+if ($LASTEXITCODE -eq -1073741502) {
+    $taskVerifyDir = Join-Path $env:TEMP ('fk-ffmpeg-verify-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        Copy-Item -LiteralPath (Split-Path -Parent $taskReady) -Destination $taskVerifyDir -Recurse -Force
+        $taskBuildInfo = & (Join-Path $taskVerifyDir 'ffmpeg.exe') -hide_banner -buildconf 2>&1 | Out-String
+    } finally {
+        Remove-Item -LiteralPath $taskVerifyDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 if ($LASTEXITCODE -ne 0 -or $taskBuildInfo -match '--enable-gpl|--enable-nonfree') { throw 'Unexpected FFmpeg build or license configuration.' }
 Copy-Item -LiteralPath $taskManifestPath -Destination (Join-Path $taskCache 'bundle/manifest.json') -Force

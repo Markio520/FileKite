@@ -140,6 +140,10 @@
             <ContentControl x:Name="AlternateHeaderActionsPresenter" Grid.Column="2" TabIndex="2" IsTabStop="False" IsEnabled="{x:Bind InputEnabled, Mode=OneWay}" Visibility="Collapsed" VerticalAlignment="Center" />
             <ContentControl x:Name="HeaderActionsHost" Grid.Column="2" IsEnabled="{x:Bind InputEnabled, Mode=OneWay}" SizeChanged="ToolbarContent_SizeChanged">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Style="{StaticResource WorkspaceIconButtonStyle}" Loaded="Presets_Loaded" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}">
+                        <Button.Flyout><MenuFlyout Opening="Presets_Opening" MenuFlyoutPresenterStyle="{StaticResource ActionDropDownPresenterStyle}" /></Button.Flyout>
+                        <FontIcon Glyph="&#xE8F1;" FontSize="15" />
+                    </Button>
                     <controls:StagingImportButton TargetViewModel="{x:Bind ViewModel, Mode=OneWay}" PickerRequested="ImportFromStaging_Click" QuickImportRequested="QuickImportFromStaging_Requested" Visibility="{x:Bind ViewModel.IsFunctionInput, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" />
                     <controls:AddFilesButton FilesRequested="PickFiles_Click" FolderRequested="PickFolder_Click" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" />
                     <Button Style="{StaticResource WorkspaceToolbarButtonStyle}" Visibility="{x:Bind ViewModel.IsStaging, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.CanReceiveFiles, Mode=OneWay}" Loaded="ReferenceTools_Loaded">

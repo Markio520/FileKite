@@ -117,5 +117,6 @@ public sealed record AppSettings
     public bool AllowInAppUpdates { get; init; } = true;
     public bool AutoDownloadUpdates { get; init; } = true;
     public bool AutoSyncAiClients { get; init; } = true;
+    public LocalLlmSettings LocalLlm { get; init => field = (value ?? new()).Normalize(); } = new();
     public string SkippedUpdateVersion { get; init; } = "";
 }

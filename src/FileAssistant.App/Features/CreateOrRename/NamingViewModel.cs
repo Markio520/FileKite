@@ -146,6 +146,12 @@ public partial class NamingViewModel : ObservableObject
     public event EventHandler<IReadOnlyList<string>>? FilesRemoved;
     public event EventHandler<int>? OutputsRequested;
     private static int Number(string text, string name) => int.TryParse(text, out var n) ? n : throw new ArgumentException(name + "请输入整数。");
+    internal NamingRequest PresetRequest()
+    {
+        if (!IsRename || Manual) throw new InvalidDataException();
+        return new(NamingMode.Rename, [], SimpleRules(), (NamingConflict)ConflictValue, RenameFolders, FolderContents, IncludeSubfolders);
+    }
+
     private NamingRequest Request() => new((NamingMode)ModeValue, Manual ? CustomNamesForRequest().Keys.ToArray() : IsRename ? Input.EffectiveEntries.Select(x => x.FullPath).ToArray() : [],
         IsTreeCreation ? new() : SimpleRules(), (NamingConflict)ConflictValue, Manual || RenameFolders, !Manual && FolderContents, !Manual && IncludeSubfolders, Destination.Trim(),
         !IsTreeCreation && IsCreate && CreateMethod is 1 or 2 ? Names : "", !IsTreeCreation && IsCreate && CreateMethod is not (1 or 3) ? Number(Count, "创建数量") : 1,

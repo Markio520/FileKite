@@ -14,6 +14,9 @@ public partial class App
     private Task launcherPathUpdate = Task.CompletedTask;
     private Task inlineRename = Task.CompletedTask;
 
+    internal static void PresetPathsChanged(IReadOnlyList<PathChange> changes) =>
+        ((App)Current).SynchronizePathChanges(null, changes);
+
     private void SynchronizePathChanges(object? sender, IReadOnlyList<PathChange> changes)
     {
         if (changes.Count == 0) return;

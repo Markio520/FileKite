@@ -14,7 +14,7 @@ public sealed partial class WheelEditorView : UserControl
     private readonly Func<int, Task<bool>> confirmClear;
     private readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(2.2) };
     private readonly List<WheelAction> picked = [];
-    private WheelAction[] favorites = [];
+    private WheelAction[] favorites = [], presets = [];
     private RadialWheelSettings wheel => App.Preferences.Current.Wheel;
     private int selected = -1, hovered = -1, hoveredHubPage = -1, lastPage = -1, lastFlipDirection = 1;
     private bool hubHovered;
@@ -60,10 +60,15 @@ public sealed partial class WheelEditorView : UserControl
 
     private static string T(string zh, string en) => InterfaceText.Get(zh, en);
     private static string PageName(int page) => string.Format(T("第 {0} 页", "Page {0}"), page + 1);
-    private static string Label(WheelAction a) => WheelCatalog.IsCustom(a) || a.Id == "file" ? a.Label :
+    private static string Label(WheelAction a) => WheelCatalog.IsCustom(a) || a.Id is "file" or "fk-preset" ? a.Label :
         T(WheelCatalog.Label(a, false), WheelCatalog.Label(a, true));
-    private static string Description(WheelAction a) => a.Id == "file" || a.Id.StartsWith("key-", StringComparison.Ordinal)
-        ? a.Value : T(WheelCatalog.Description(a, false), WheelCatalog.Description(a, true));
+    private static string Description(WheelAction a) => a.Id switch
+    {
+        "fk-preset" => T("应用预设 · 先预览目标", "Apply preset · Preview targets first"),
+        "file" => a.Value,
+        _ when WheelCatalog.IsCustom(a) => a.Value,
+        _ => T(WheelCatalog.Description(a, false), WheelCatalog.Description(a, true))
+    };
 
     private readonly Windows.UI.ViewManagement.AccessibilitySettings accessibility = new();
     private Brush Ink(string key)
@@ -244,7 +249,12 @@ public sealed partial class WheelEditorView : UserControl
 
     private async Task LoadFavorites()
     {
-        try { favorites = await App.ReadWheelFavoritesAsync(); if (attached && (category == "file" || LibrarySearch.Text.Trim().Length > 0)) BuildLibrary(); }
+        try
+        {
+            presets = (await App.Presets.LoadAsync()).Items.Select(item => item.ToWheelAction()).ToArray();
+            favorites = await App.ReadWheelFavoritesAsync();
+            if (attached) BuildLibrary();
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         { Status(error.Message); }
     }
@@ -284,7 +294,7 @@ public sealed partial class WheelEditorView : UserControl
                 create.HorizontalAlignment = HorizontalAlignment.Stretch; LibraryItems.Children.Add(create);
             }
         }
-        var rows = wheel.CustomActions.Concat(WheelCatalog.BuiltIns).Concat(favorites)
+        var rows = wheel.CustomActions.Concat(WheelCatalog.BuiltIns).Concat(presets).Concat(favorites)
             .Where(a => SettingsInteraction.MatchesAction(a, category, query, Label(a), Description(a)));
         int visibleRows = 0;
         foreach (var action in rows) { LibraryItems.Children.Add(LibraryRow(action)); visibleRows++; }

@@ -163,6 +163,14 @@ public partial class ConversionViewModel : ObservableObject
     public event EventHandler? EngineManagementRequested;
     public event EventHandler? PlanInvalidated;
     private int lastTask;
+    internal ConversionRequest PresetRequest() =>
+        new([], OutputDirectory.Trim(), (ConversionTarget)TargetFormatValue, ShowQuality ? (int)Quality : 90,
+            ShowPdfDpi ? (int)PdfDpi : 150, ReadSettings())
+        {
+            Location = EffectiveLocation, Conflict = (ConversionCollision)ConflictPolicyValue,
+            SkipConflictingOutputs = ConflictPolicyValue == (int)ConversionCollision.Skip
+        };
+
     private IReadOnlyList<SearchFile> ConversionEntries => Input.EffectiveEntries;
     private int InputIdentity => Input.EffectiveInputRevision;
     private void InputChanged(object? sender, PropertyChangedEventArgs args)
@@ -354,12 +362,9 @@ public partial class ConversionViewModel : ObservableObject
         using var current = new CancellationTokenSource(); cancellation = current;
         try
         {
-            var settings = ReadSettings();
-            var result = await service.CreatePlanAsync(new(entries.Select(file => file.FullPath).ToArray(),
-                OutputDirectory.Trim(), (ConversionTarget)TargetFormatValue, (int)quality, (int)pdfDpi, settings)
+            var result = await service.CreatePlanAsync(PresetRequest() with
             {
-                Location = EffectiveLocation, Conflict = (ConversionCollision)ConflictPolicyValue,
-                SkipConflictingOutputs = ConflictPolicyValue == (int)ConversionCollision.Skip
+                Paths = entries.Select(file => file.FullPath).ToArray()
             }, current.Token);
             current.Token.ThrowIfCancellationRequested();
             if (identity != InputIdentity || revision != optionsRevision) { Feedback = "输入文件或参数已变化，正在更新计划。"; return; }

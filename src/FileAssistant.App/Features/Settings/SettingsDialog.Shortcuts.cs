@@ -539,11 +539,10 @@ public sealed partial class SettingsDialog
     {
         badgeTimer.Stop();
         SaveBadgeHost.Visibility = Visibility.Collapsed;
-        MessageBar.Title = T("快捷键未注册", "Shortcut unavailable");
-        MessageBar.Message = T("设置已写入，但触发键注册失败。请更换按键或解除占用。",
-            "The setting was written, but registration failed. Choose another key or free the shortcut.");
-        MessageBar.Severity = InfoBarSeverity.Warning;
-        MessageBar.IsOpen = true;
+        Notify(T("快捷键未注册", "Shortcut unavailable"),
+            T("设置已写入，但触发键注册失败。请更换按键或解除占用。",
+                "The setting was written, but registration failed. Choose another key or free the shortcut."),
+            InfoBarSeverity.Warning);
     }
 
     private void SetShortcutResult(string? error, ShortcutAction? action = null)

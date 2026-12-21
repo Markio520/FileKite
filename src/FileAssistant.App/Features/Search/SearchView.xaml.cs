@@ -329,6 +329,8 @@ public sealed partial class SearchView : UserControl
         }
         menu.Items.Add(Item(target.File.IsFolder ? T("打开文件夹", "Open folder") : T("打开文件", "Open file"), "\uE8E5", () => ViewModel.OpenFile(target), selection.Length == 1, "Enter"));
         menu.Items.Add(Item(T("快速预览", "Quick Look"), "\uE890", async () => await OpenSearchQuickLookAsync(), selection.Length > 0, App.Preferences.Current.Shortcuts.QuickLook));
+        menu.Items.Add(Item(Checksums.ChecksumDialog.Title, "\uE9D9", async () =>
+            await Checksums.ChecksumDialog.ShowAsync(this, selection.Select(row => row.File)), selection.Any(row => !row.File.IsFolder)));
         menu.Items.Add(Item(T("打开所在文件夹", "Open containing folder"), "\uED25", () => ViewModel.OpenLocation(target), selection.Length == 1, "Ctrl+Enter"));
         menu.Items.Add(Item(target.File.IsFolder ? T("在此目录查重", "Find duplicates here") : T("查找相同副本", "Find duplicate copies"), "\uE721",
             () => App.ShowDuplicates(target.File.IsFolder ? target.File.FullPath : null, target.File.IsFolder ? null : target.File.FullPath), selection.Length == 1));

@@ -539,6 +539,8 @@ public partial class CopyViewModel : ObservableObject
         ClearSelectionCommand.NotifyCanExecuteChanged();
     }
 
+    internal CopyRequest PresetRequest() => CreateCurrentRequest() with { Paths = [] };
+
     private CopyRequest CreateCurrentRequest() =>
         new(Input.EffectiveEntries.Select(x => x.FullPath).ToArray(), Destination.Trim(), (CopyLayout)LayoutValue, (CopyConflictPolicy)ConflictValue)
         {

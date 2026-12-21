@@ -88,6 +88,7 @@
             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <ToggleButton x:Name="SoftwareTab" controls:WorkspaceLocalization.Content="软件卸载" IsChecked="True" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="SoftwareTab_Click" />
                 <ToggleButton x:Name="FilesTab" controls:WorkspaceLocalization.Content="文件粉碎" Style="{StaticResource WorkspaceToolbarModeStyle}" Click="FilesTab_Click" />
+                <Button x:Name="EmptyItems" Style="{StaticResource WorkspaceIconButtonStyle}" Click="EmptyItems_Click"><FontIcon Glyph="&#xE9F9;" FontSize="16" /></Button>
             </StackPanel>
             <Grid Grid.Column="1">
                 <controls:FilterSearchBox x:Name="Search" Margin="0" VerticalAlignment="Center" controls:WorkspaceLocalization.Placeholder="搜索软件名称或发布者" controls:WorkspaceLocalization.Name="筛选当前列表" MinWidth="180" SeparateFields="True" />

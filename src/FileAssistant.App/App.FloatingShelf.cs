@@ -89,6 +89,12 @@ public partial class App
         Window.AppWindow.Show(activateWindow: false);
         UpdateWindowActivity();
         await page.WaitUntilLoadedAsync(InputStopping);
+        if (action == FloatingShelfAction.Preset)
+        {
+            RestoreMain();
+            await Features.Presets.PresetDialog.ShowAsync(page, paths);
+            return new([], InterfaceText.Get("已保留文件筐引用", "Shelf references retained"));
+        }
         var target = action switch
         {
             FloatingShelfAction.Rename => ExplorerAction.Rename,

@@ -257,6 +257,8 @@ internal static class QuickLookDialog
             topActions.Children.Add(copyTextBtn);
             topActions.Children.Add(openBtn);
             topActions.Children.Add(revealBtn);
+            var hashBtn = MakeTopIconBtn("\uE9D9", Checksums.ChecksumDialog.Title);
+            topActions.Children.Add(hashBtn);
             topActions.Children.Add(stageBtn);
             topActions.Children.Add(new Border { Width = 1, Height = 16, Margin = new Thickness(4, 0, 4, 0), Background = borderBrush, VerticalAlignment = VerticalAlignment.Center });
             topActions.Children.Add(closeBtn);
@@ -465,6 +467,7 @@ internal static class QuickLookDialog
 
                 try { await Task.Delay(65, token); }
                 catch (OperationCanceledException) { return; }
+                hashBtn.IsEnabled = !file.IsFolder;
                 if (file.IsFolder)
                 {
                     ring.IsActive = true;
@@ -650,7 +653,10 @@ internal static class QuickLookDialog
                 CleanupMedia();
             };
 
+            SearchFile? verify = null;
+            hashBtn.Click += (_, _) => { verify = files[index]; dialog.Hide(); };
             await dialog.ShowAsync();
+            if (verify != null) await Checksums.ChecksumDialog.ShowAsync(owner, [verify]);
         }
         catch (Exception error) { App.ReportFailure(error); }
         finally

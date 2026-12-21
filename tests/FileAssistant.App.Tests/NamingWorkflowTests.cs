@@ -17,6 +17,20 @@ public sealed class NamingWorkflowTests
     private NamingViewModel Model() => new(service, input, new(new Interaction()), new()) { RenameBaseName = "文件", RenameAction = 0, CreateMethod = 0 };
     private void Add() => input.AddSearchFiles([new(@"C:\source\a.txt", false, 10, null), new(@"C:\source\b.txt", false, 20, null)]);
     [Fact]
+    public void PresetCapturesRulesWithoutSourcePathsOrIndividualOverrides()
+    {
+        Add();
+        var model = Model();
+        model.ModeValue = 0;
+        var request = model.PresetRequest();
+        Assert.Empty(request.Paths);
+        Assert.Equal(NamingMode.Rename, request.Mode);
+        Assert.Contains("文件", request.Rules.Prefix + request.Rules.Suffix);
+        model.RenameAction = 7;
+        Assert.Throws<InvalidDataException>(() => model.PresetRequest());
+    }
+
+    [Fact]
     public void Composed_rename_and_handwritten_template_keep_separate_patterns()
     {
         var vm = Model();

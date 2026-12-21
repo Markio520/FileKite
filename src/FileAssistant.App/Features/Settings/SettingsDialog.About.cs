@@ -75,24 +75,11 @@ public sealed partial class SettingsDialog
             });
             check.Style = LocalStyle("SettingPrimaryButton");
 
-            var notes = Label("", "SettingCaption");
-            notes.Visibility = Visibility.Collapsed;
-            notes.TextWrapping = TextWrapping.Wrap;
-            notes.IsTextSelectionEnabled = true;
-            notes.Margin = new Thickness(12, 6, 12, 8);
-            Button changelogBtn = null!;
-            changelogBtn = ActionButton(T("更新公告", "Release notes"), () =>
+            var changelogBtn = ActionButton(T("更新公告", "Release notes"), async () =>
             {
-                var expanded = notes.Visibility != Visibility.Visible;
-                if (expanded)
-                {
-                    var version = Version.Parse(SettingsOperations.AppVersion);
-                    notes.Text = App.FormatReleaseNotes(new(version, new Uri(SettingsOperations.ReleasesUrl), ""))
-                        .Replace("### ", "").Replace("- ", "• ");
-                }
-                notes.Visibility = Visible(expanded);
-                changelogBtn.Content = expanded ? T("收起公告", "Hide notes") : T("更新公告", "Release notes");
-                return Task.CompletedTask;
+                var currentVer = Version.TryParse(SettingsOperations.AppVersion, out var parsed) ? parsed : new Version(1, 5, 1);
+                var previewRelease = new Core.Settings.PublishedRelease(currentVer, new Uri(SettingsOperations.ReleasesUrl), "");
+                await ShowReleaseAsync(previewRelease);
             });
 
             var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
@@ -117,7 +104,6 @@ public sealed partial class SettingsDialog
                 Child = Pair(Leading(iconFrame, titles), headerActions, 420)
             };
             cards.Children.Add(hero);
-            cards.Children.Add(notes);
 
             cards.Children.Add(BentoGroup(g =>
             {

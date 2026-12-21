@@ -21,11 +21,21 @@ namespace FileAssistant.App.Controls;
 /// </summary>
 public static class WorkspaceToast
 {
-    private static readonly Queue<Action> pending = new();
+    private sealed record ToastKey(string Title, string Message, InfoBarSeverity Severity);
+    private sealed record PendingToast(ToastKey Key, Action ShowAction);
+
+    private const double ThrottleWindowMs = 3000d;
+
+    private static readonly List<PendingToast> pending = new();
     private static Popup? activePopup;
+    private static Panel? activeHostContainer;
+    private static UIElement? activeContainerChild;
     private static DispatcherQueueTimer? dismissTimer;
     private static Action? detachRoot;
     private static Border? activePill;
+    private static ToastKey? activeKey;
+    private static ToastKey? lastShownKey;
+    private static long lastShownTimestamp;
 
     public static void Show(
         XamlRoot? xamlRoot,
@@ -34,17 +44,31 @@ public static class WorkspaceToast
         string message = "",
         InfoBarSeverity severity = InfoBarSeverity.Informational,
         ButtonBase? action = null,
-        int durationMs = 0)
+        int durationMs = 0,
+        Panel? hostContainer = null)
     {
         if (xamlRoot is null) return;
 
-        if (activePopup is not null)
+        var key = new ToastKey(title, message, severity);
+        if (action is null)
         {
-            // Preserve the visible action. Bound bursts of routine import notifications.
-            if (pending.Count < 5 || action is not null || severity == InfoBarSeverity.Error)
-                pending.Enqueue(() => Show(xamlRoot, theme, title, message, severity, action, durationMs));
+            if (activePill is not null && activeKey == key) return;
+            if (lastShownKey == key && lastShownTimestamp != 0 &&
+                System.Diagnostics.Stopwatch.GetElapsedTime(lastShownTimestamp).TotalMilliseconds < ThrottleWindowMs)
+                return;
+        }
+
+        if (activePill is not null)
+        {
+            if (action is null && pending.Any(p => p.Key == key)) return;
+            if (pending.Count < 3)
+                pending.Add(new PendingToast(key, () => Show(xamlRoot, theme, title, message, severity, action, durationMs, hostContainer)));
             return;
         }
+
+        activeKey = key;
+        lastShownKey = key;
+        lastShownTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
 
         var resolvedTheme = theme == ElementTheme.Default
             ? (WorkspaceMaterials.IsActiveLightTheme(App.Preferences.Current) ? ElementTheme.Light : ElementTheme.Dark)
@@ -81,10 +105,14 @@ public static class WorkspaceToast
             }
         };
 
+        bool stackVertically = severity == InfoBarSeverity.Error
+            || message.Contains('\n')
+            || message.Length > 36;
+
         var textPanel = new StackPanel
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Orientation = stackVertically ? Orientation.Vertical : Orientation.Horizontal,
+            Spacing = stackVertically ? 2 : 8,
             VerticalAlignment = VerticalAlignment.Center
         };
 
@@ -98,9 +126,9 @@ public static class WorkspaceToast
                 Foreground = Brush("WorkspaceTextBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxLines = severity == InfoBarSeverity.Error ? 2 : 1,
-                TextWrapping = TextWrapping.Wrap,
-                MaxWidth = 280
+                MaxLines = 1,
+                TextWrapping = TextWrapping.NoWrap,
+                MaxWidth = stackVertically ? 440 : 280
             });
         }
 
@@ -113,9 +141,9 @@ public static class WorkspaceToast
                 Foreground = Brush("WorkspaceSecondaryBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxLines = severity == InfoBarSeverity.Error ? 2 : 1,
+                MaxLines = severity == InfoBarSeverity.Error ? 3 : 2,
                 TextWrapping = TextWrapping.Wrap,
-                MaxWidth = 340
+                MaxWidth = stackVertically ? 440 : 340
             });
         }
 
@@ -129,7 +157,6 @@ public static class WorkspaceToast
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         Grid.SetColumn(textPanel, 1);
-        ToolTipService.SetToolTip(textPanel, string.IsNullOrEmpty(message) ? title : title + "\n" + message);
         row.Children.Add(iconBadge);
         row.Children.Add(textPanel);
 
@@ -161,7 +188,13 @@ public static class WorkspaceToast
         var closeLabel = Features.Settings.InterfaceText.Get("关闭提示", "Dismiss notification");
         AutomationProperties.SetName(closeBtn, closeLabel);
         ToolTipService.SetToolTip(closeBtn, closeLabel);
-        closeBtn.Click += (_, _) => DismissAnimated();
+        closeBtn.Click += (_, _) =>
+        {
+            if (activeKey is { } currentKey)
+                pending.RemoveAll(p => p.Key == currentKey);
+            lastShownTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+            DismissAnimated();
+        };
         Grid.SetColumn(closeBtn, 3);
         row.Children.Add(closeBtn);
 
@@ -169,6 +202,8 @@ public static class WorkspaceToast
         var countdownBar = new Border
         {
             Height = 2.5,
+            CornerRadius = new CornerRadius(1.25),
+            Margin = new Thickness(14, 0, 14, 0),
             Background = new SolidColorBrush(iconColor),
             Opacity = 0.85,
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -199,48 +234,80 @@ public static class WorkspaceToast
         pill.Shadow = new ThemeShadow();
         AutomationProperties.SetLiveSetting(pill, AutomationLiveSetting.Polite);
 
-        var host = new Grid
-        {
-            Width = Math.Max(320, xamlRoot.Size.Width),
-            IsHitTestVisible = true,
-            Padding = new Thickness(16, 0, 16, 0)
-        };
-        host.Children.Add(pill);
-
-        var popup = new Popup
-        {
-            XamlRoot = xamlRoot,
-            IsLightDismissEnabled = false,
-            ShouldConstrainToRootBounds = true,
-            Child = host,
-            HorizontalOffset = 0,
-            VerticalOffset = 56
-        };
-
-        void SyncWidth(XamlRoot sender, XamlRootChangedEventArgs? args)
-        {
-            host.Width = Math.Max(0, sender.Size.Width);
-            textPanel.Orientation = host.Width < 820 ? Orientation.Vertical : Orientation.Horizontal;
-            textPanel.Spacing = host.Width < 820 ? 2 : 8;
-        }
-
-        SyncWidth(xamlRoot, null);
-        xamlRoot.Changed += SyncWidth;
-        detachRoot = () => xamlRoot.Changed -= SyncWidth;
-        popup.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(activePopup, popup)) ShowNext();
-        };
-
-        activePopup = popup;
         activePill = pill;
-        popup.IsOpen = true;
+
+        if (hostContainer is not null)
+        {
+            hostContainer.Children.Clear();
+            hostContainer.Children.Add(pill);
+            activeHostContainer = hostContainer;
+            activeContainerChild = pill;
+
+            void SyncContainerWidth(XamlRoot sender, XamlRootChangedEventArgs? args)
+            {
+                bool vertical = stackVertically || sender.Size.Width < 820;
+                textPanel.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
+                textPanel.Spacing = vertical ? 2 : 8;
+            }
+            SyncContainerWidth(xamlRoot, null);
+            xamlRoot.Changed += SyncContainerWidth;
+            detachRoot = () => xamlRoot.Changed -= SyncContainerWidth;
+        }
+        else
+        {
+            var host = new Grid
+            {
+                Width = Math.Max(320, xamlRoot.Size.Width),
+                Background = null,
+                IsHitTestVisible = true,
+                Padding = new Thickness(16, 0, 16, 0)
+            };
+            host.Children.Add(pill);
+
+            bool hasModalDialog = false;
+            try
+            {
+                hasModalDialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Any(p => p.Child is ContentDialog);
+            }
+            catch { }
+
+            var popup = new Popup
+            {
+                XamlRoot = xamlRoot,
+                IsLightDismissEnabled = false,
+                ShouldConstrainToRootBounds = true,
+                Child = host,
+                HorizontalOffset = 0,
+                VerticalOffset = hasModalDialog ? 10 : 56
+            };
+
+            void SyncWidth(XamlRoot sender, XamlRootChangedEventArgs? args)
+            {
+                host.Width = Math.Max(0, sender.Size.Width);
+                bool vertical = stackVertically || host.Width < 820;
+                textPanel.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
+                textPanel.Spacing = vertical ? 2 : 8;
+            }
+
+            SyncWidth(xamlRoot, null);
+            xamlRoot.Changed += SyncWidth;
+            detachRoot = () => xamlRoot.Changed -= SyncWidth;
+            popup.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(activePopup, popup)) ShowNext();
+            };
+
+            activePopup = popup;
+            popup.IsOpen = true;
+        }
 
         AnimatePill(pill, entering: true);
 
         int delay = durationMs > 0
             ? durationMs
-            : (action is not null || severity is InfoBarSeverity.Error or InfoBarSeverity.Warning ? 4600 : 2800);
+            : severity == InfoBarSeverity.Error
+                ? 6500
+                : (action is not null || severity == InfoBarSeverity.Warning ? 4600 : 2800);
 
         bool hovered = false;
         pill.PointerEntered += (_, _) => hovered = true;
@@ -301,14 +368,15 @@ public static class WorkspaceToast
     {
         dismissTimer?.Stop();
         dismissTimer = null;
-        if (activePopup is not { IsOpen: true } popup || activePill is not { } pill)
+        var pill = activePill;
+        if (pill is null)
         {
             ShowNext();
             return;
         }
         AnimatePill(pill, entering: false, () =>
         {
-            if (ReferenceEquals(activePopup, popup)) ShowNext();
+            if (ReferenceEquals(activePill, pill)) ShowNext();
         });
     }
 
@@ -326,8 +394,18 @@ public static class WorkspaceToast
         detachRoot = null;
         var popup = activePopup;
         activePopup = null;
+        if (activeHostContainer is not null && activeContainerChild is not null)
+            activeHostContainer.Children.Remove(activeContainerChild);
+        activeHostContainer = null;
+        activeContainerChild = null;
         activePill = null;
+        activeKey = null;
         if (popup is { IsOpen: true }) popup.IsOpen = false;
-        if (pending.TryDequeue(out var next)) next();
+        if (pending.Count > 0)
+        {
+            var next = pending[0];
+            pending.RemoveAt(0);
+            next.ShowAction();
+        }
     }
 }

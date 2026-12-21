@@ -18,6 +18,13 @@ public sealed class CleanupViewModel(ICleanupService service, ProcessingJobsView
     public event EventHandler? Changed;
     public event EventHandler? FilesRequested;
     public event EventHandler<IReadOnlyList<string>>? FilesRemoved;
+
+    internal void EmptyItemsRecycled(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return;
+        ApplyPathChanges([], paths);
+        FilesRemoved?.Invoke(this, paths);
+    }
     public event EventHandler? SoftwareChanged;
     public UninstallStep CurrentUninstallStep { get; private set; }
     internal static IEnumerable<InstalledSoftware> SortSoftware(IEnumerable<InstalledSoftware> rows, bool bySize, bool descending)

@@ -123,7 +123,9 @@ internal static partial class UpdateAnnouncementDialog
         titleStack.Children.Add(titleRow);
         titleStack.Children.Add(new TextBlock
         {
-            Text = InterfaceText.Get("GitHub 正式版已发布 · 可拖拽顶栏移动或拉伸边缘调整尺寸", "Official GitHub release is available · Drag header to move or edges to resize"),
+            Text = isNewerRelease
+                ? InterfaceText.Get("GitHub 正式版已发布 · 可拖拽顶栏移动或拉伸边缘调整尺寸", "Official GitHub release is available · Drag header to move or edges to resize")
+                : InterfaceText.Get("当前版本更新说明 · 可拖拽顶栏移动或拉伸边缘调整尺寸", "Current version release notes · Drag header to move or edges to resize"),
             FontSize = 12,
             Foreground = ThemeBrush("WorkspaceSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis

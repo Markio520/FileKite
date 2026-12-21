@@ -79,7 +79,7 @@ public partial class App
         }
     }
 
-    private static string WheelLabel(WheelAction action) => action.Id == "file" || WheelCatalog.IsCustom(action) ? action.Label :
+    private static string WheelLabel(WheelAction action) => action.Id is "file" or "fk-preset" || WheelCatalog.IsCustom(action) ? action.Label :
         InterfaceText.Get(WheelCatalog.Label(action, false), WheelCatalog.Label(action, true));
 
     internal static async Task<WheelAction[]> ReadWheelFavoritesAsync()
@@ -114,7 +114,7 @@ public partial class App
                 else await app.ReleaseUnusedMemoryAsync();
                 return;
             }
-            if (action.Id is "fk-stage" or "fk-convert" or "fk-rename" or "fk-unlock")
+            if (action.Id is "fk-preset" or "fk-stage" or "fk-convert" or "fk-rename" or "fk-unlock")
             {
                 var foreground = GetForegroundWindow();
                 var selected = foreground == WindowHandle ? page?.SelectedWheelPaths() ?? [] :
@@ -134,6 +134,14 @@ public partial class App
                 await page.WaitUntilLoadedAsync(InputStopping);
                 await app.collectionsLoading;
                 if (app.closing) return;
+                if (action.Id == "fk-preset")
+                {
+                    var preset = (await Presets.LoadAsync()).Items.FirstOrDefault(p => p.Id.ToString("N") == action.Value);
+                    if (preset == null) throw new InvalidDataException(InterfaceText.Get("预设已移除或无法读取。", "Preset unavailable or removed."));
+                    if (selected.Length == 0) selected = (await FileInputSources.PickFilesAsync()).ToArray();
+                    if (selected.Length > 0) await Features.Presets.PresetRunDialog.ShowAsync(page, preset, selected);
+                    return;
+                }
                 var kind = action.Id switch { "fk-stage" => ExplorerAction.Stage, "fk-convert" => ExplorerAction.Convert, _ => ExplorerAction.Rename };
                 await page.ImportExplorerAsync(new(kind, selected));
                 return;

@@ -16,7 +16,7 @@ using Windows.Graphics;
 namespace FileAssistant.App.Features.FloatingShelf;
 
 internal enum FloatingShelfSurface { Hand, Dock, Expanded, Indicator }
-internal enum FloatingShelfAction { Expand, Collapse, Pin, Close, Rename, Convert, Copy, Store, Clear, OpenFolder, Remove }
+internal enum FloatingShelfAction { Expand, Collapse, Pin, Close, Rename, Convert, Copy, Preset, Store, Clear, OpenFolder, Remove }
 
 /// <summary>The native, nonactivating view of a shelf. The controller owns references and window lifetime.</summary>
 internal sealed partial class FloatingShelfWindow : IDisposable

@@ -86,7 +86,10 @@ public sealed partial class CleanupView : UserControl
             var uninstallResult = results && !files && !residue && Model.SelectedSoftware is not null;
             UpdateListChrome(files, residue);
             SoftwareTab.IsChecked = !files; FilesTab.IsChecked = files;
-            SoftwareTab.IsEnabled = FilesTab.IsEnabled = Refresh.IsEnabled = !busy;
+            SoftwareTab.IsEnabled = FilesTab.IsEnabled = Refresh.IsEnabled = EmptyItems.IsEnabled = !busy;
+            var emptyLabel = T("空项清理 · 空文件夹、0 字节文件和失效快捷方式", "Clean empty folders, zero-byte files and broken shortcuts");
+            ToolTipService.SetToolTip(EmptyItems, emptyLabel);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EmptyItems, emptyLabel);
             Refresh.Visibility = Visible(!files); SoftwareArea.Visibility = Visible(!files && !residue);
             FilesArea.Visibility = Visible(files); ResidueArea.Visibility = Visible(residue);
             SoftwareOptions.Visibility = Visible(!busy && !files && !results && !residue);

@@ -256,7 +256,7 @@ public sealed partial class SettingsDialog
             button.IsEnabled = false;
             try { await action(); }
             catch (OperationCanceledException) { }
-            catch (Exception error) { Notify(T("操作未完成", "Could not complete the action"), error.Message, InfoBarSeverity.Error); }
+            catch (Exception error) { Notify(T("操作未完成", "Could not complete the action"), FormatActionError(error), InfoBarSeverity.Error); }
             finally { button.IsEnabled = canExecute?.Invoke() ?? true; }
         };
         return button;
@@ -304,7 +304,7 @@ public sealed partial class SettingsDialog
         {
             if (applying || control.SelectedValue < 0) return;
             try { await choose(options[control.SelectedValue].Value); }
-            catch (Exception error) { Notify(T("未能更改此选项", "Could not change this setting"), error.Message, InfoBarSeverity.Error); }
+            catch (Exception error) { Notify(T("未能更改此选项", "Could not change this setting"), FormatActionError(error), InfoBarSeverity.Error); }
             finally { if (opened) Rebind(); }
         };
         return control;

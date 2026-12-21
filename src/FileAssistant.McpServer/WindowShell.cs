@@ -334,7 +334,7 @@ internal sealed partial class WindowShell(string profile, Func<JsonElement, Canc
                 Reply(new { kind = "reply", id, result = new { revealed = true } });
                 return;
             }
-            if (kind is not ("tool" or "submit")) throw new ArgumentException("Unknown workbench request.");
+            if (kind is not ("tool" or "submit" or "llm")) throw new ArgumentException("Unknown workbench request.");
             var answer = await endpoint!.SendAsync(json, lifetime.Token);
             if (answer.TryGetProperty("error", out var error)) Reply(new { kind = "reply", id, error = error.GetString() });
             else Reply(new { kind = "reply", id, result = answer.GetProperty("result") });

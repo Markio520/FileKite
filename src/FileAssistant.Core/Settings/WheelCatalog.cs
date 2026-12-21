@@ -45,6 +45,7 @@ public static class WheelCatalog
         ? english ? e.DetailEn : e.Detail : action.Value;
     public static bool IsCustom(WheelAction? a) => a?.Id?.StartsWith("key-", StringComparison.Ordinal) == true;
     public static bool IsValid(WheelAction? action) => action?.Id != null && (ById.ContainsKey(action.Id) ||
+        action.Id == "fk-preset" && Guid.TryParseExact(action.Value, "N", out var id) && id != Guid.Empty && !string.IsNullOrWhiteSpace(action.Label) ||
         action.Id == "file" && !string.IsNullOrWhiteSpace(action.Value) && Path.IsPathFullyQualified(action.Value) ||
         IsCustom(action) && !string.IsNullOrWhiteSpace(action.Label) && ShortcutChord.TryParse(action.Value, out _));
 

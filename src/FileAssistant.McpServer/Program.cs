@@ -1,5 +1,8 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Win32.SafeHandles;
 
 namespace FileAssistant.McpServer;
@@ -28,6 +31,13 @@ internal static class Program
             {
                 Console.SetOut(Console.Error);
                 await ProfileTransport.RunAsync(Path.GetFullPath(directory));
+                return 0;
+            }
+            if (args is ["--local-workbench"] or ["--local-workbench", "--profile", { Length: > 0 }])
+            {
+                Console.SetOut(Console.Error);
+                var localProfile = args.Length == 3 ? Path.GetFullPath(args[2]) : WorkbenchProfile.DefaultDirectory;
+                await RunLocalWorkbenchAsync(localProfile);
                 return 0;
             }
             using var output = new StreamWriter(OpenProtocolOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
@@ -97,6 +107,64 @@ internal static class Program
         finally { await disconnect.CancelAsync(); }
         await Task.WhenAll(pending);
         await session.WaitForCloseAsync();
+    }
+
+    private static async Task RunLocalWorkbenchAsync(string profile)
+    {
+        var webViewDll = Path.Combine(AppContext.BaseDirectory, "Workbench", "Microsoft.Web.WebView2.Core.dll");
+        if (File.Exists(webViewDll))
+            AssemblyLoadContext.Default.LoadFromAssemblyPath(webViewDll);
+
+        var resolvedProfile = WorkbenchProfile.Resolve(profile);
+        var tools = new ToolService(resolvedProfile);
+        using var agent = new LocalAgentSession(tools);
+        var viewId = Guid.NewGuid().ToString("N");
+        var sessionId = Guid.NewGuid().ToString("N");
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task<object> Dispatch(JsonElement message, CancellationToken token)
+        {
+            if (McpSession.RequiredString(message, "viewId") != viewId)
+                throw new InvalidOperationException("The displayed session changed. Review the current view.");
+            var kind = McpSession.RequiredString(message, "kind");
+            object result = kind switch
+            {
+                "tool" => await tools.CallLocalAsync(McpSession.RequiredString(message, "name"), message.GetProperty("arguments"), token).ConfigureAwait(false),
+                "llm" => await agent.DispatchAsync(message, token).ConfigureAwait(false),
+                "submit" => new { status = "local", saved = false },
+                _ => throw new ArgumentException("Unknown workbench operation.")
+            };
+            return new { result };
+        }
+
+        var localSettings = resolvedProfile.ReadLocalLlm();
+        var location = new WorkbenchLocation("staging", "staging", null, "", "window");
+        var dummySession = new WindowSession("filekite-local", tools, (_, _, _) => new NullWorkbenchWindow());
+        var rawInitial = await tools.InitialAsync(location, dummySession, viewId, CancellationToken.None, wait: false, review: null).ConfigureAwait(false);
+        var initialNode = JsonNode.Parse(JsonSerializer.Serialize(rawInitial, McpSession.Json))!.AsObject();
+        initialNode["sessionId"] = sessionId;
+        initialNode["localMode"] = true;
+        initialNode["localLlm"] = JsonSerializer.SerializeToNode(new
+        {
+            enabled = localSettings.Enabled,
+            provider = localSettings.Provider.ToString(),
+            baseUrl = localSettings.BaseUrl,
+            model = localSettings.Model
+        }, McpSession.Json);
+        var initial = JsonSerializer.SerializeToElement(initialNode, McpSession.Json);
+
+        var shell = new WindowShell(resolvedProfile.ProfileDirectory, Dispatch, _ => finished.TrySetResult());
+        shell.Start(initial);
+        await shell.Ready.ConfigureAwait(false);
+        await finished.Task.ConfigureAwait(false);
+        dummySession.Dispose();
+    }
+
+    private sealed class NullWorkbenchWindow : IWorkbenchWindow
+    {
+        public bool IsOpen => false;
+        public Task ShowAsync(object initial, Action opening, CancellationToken token = default) => Task.CompletedTask;
+        public void Dispose() { }
     }
 
     private static Stream OpenProtocolOutput()

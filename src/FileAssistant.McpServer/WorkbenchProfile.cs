@@ -33,6 +33,27 @@ internal sealed record WorkbenchProfile(string ProfileDirectory, string DefaultP
         return new(mode.ToString().ToLowerInvariant(), palette, icon == null ? defaults.AppIcon : AppIconCatalog.Normalize(icon));
     }
 
+    internal LocalLlmSettings ReadLocalLlm()
+    {
+        var desktop = ReadSettings("settings-v6.json");
+        var primary = ReadSettings("settings.json");
+        var node = ReadProperty(desktop, "LocalLlm");
+        if (node.ValueKind != JsonValueKind.Object) node = ReadProperty(primary, "LocalLlm");
+        if (node.ValueKind != JsonValueKind.Object) return new LocalLlmSettings().Normalize();
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<LocalLlmSettings>(node.GetRawText(), new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            });
+            return (parsed ?? new LocalLlmSettings()).Normalize();
+        }
+        catch (JsonException)
+        {
+            return new LocalLlmSettings().Normalize();
+        }
+    }
+
     private JsonElement ReadSettings(string file)
     {
         try

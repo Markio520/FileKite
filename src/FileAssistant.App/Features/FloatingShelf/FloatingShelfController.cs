@@ -475,7 +475,7 @@ internal sealed partial class FloatingShelfController : IDisposable
                         new WindowsFileInteraction().Open(folder);
                     else SetFeedback(T("此项目的来源文件夹不可访问。", "The containing folder cannot be accessed."));
                     break;
-                case FloatingShelfAction.Rename or FloatingShelfAction.Convert or FloatingShelfAction.Copy or FloatingShelfAction.Store:
+                case FloatingShelfAction.Preset or FloatingShelfAction.Rename or FloatingShelfAction.Convert or FloatingShelfAction.Copy or FloatingShelfAction.Store:
                     await SendAsync(action);
                     break;
             }

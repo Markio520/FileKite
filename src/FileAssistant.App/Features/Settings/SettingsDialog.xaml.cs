@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using FileAssistant.App.Controls;
 using FileAssistant.Core.Settings;
@@ -155,6 +156,7 @@ public sealed partial class SettingsDialog : ContentDialog
         WheelHost.Child = wheelEditor = null;
         EndRecording();
         FinishConfirmation(false);
+        WorkspaceToast.DismissImmediate();
         indexTimer.Stop();
         badgeTimer.Stop();
         App.Preferences.Changed -= PreferencesChanged;
@@ -577,19 +579,7 @@ public sealed partial class SettingsDialog : ContentDialog
             ApplyPreferences();
             wheelEditor?.RefreshSettings();
             if (sequence == saveSequence) SaveBadgeHost.Visibility = Visibility.Collapsed;
-            MessageBar.Title = T("未能保存设置", "Could not save this setting");
-            MessageBar.Severity = InfoBarSeverity.Error;
-            MessageBar.Message = error switch
-            {
-                SettingsFileWriteDeniedException denied =>
-                    T("纸鸢当前无法写入下方文件。请确认文件及所在目录可写。如果从受限位置启动，请从托盘退出，再从正常安装目录打开。",
-                        "FileKite cannot write the file below. Check that the file and its folder are writable. If you launched from a restricted location, quit from the tray and reopen the app from its installation folder.")
-                    + Environment.NewLine + denied.FilePath,
-                UnauthorizedAccessException =>
-                    T("Windows 拒绝了本次设置操作。", "Windows denied this settings change.") + Environment.NewLine + error.Message,
-                _ => error.Message
-            };
-            MessageBar.IsOpen = true;
+            Notify(T("未能保存设置", "Could not save this setting"), FormatActionError(error), InfoBarSeverity.Error);
         }
         finally
         {
@@ -614,8 +604,85 @@ public sealed partial class SettingsDialog : ContentDialog
     {
         if (!opened) return;
         MessageBar.IsOpen = false;
-        WorkspaceToast.Show(XamlRoot, ActualTheme, title, message, severity, action);
+        WorkspaceToast.Show(XamlRoot, ActualTheme, title, message, severity, action, hostContainer: ToastOverlay);
     }
+
+    private string FormatActionError(Exception error)
+    {
+        if (error is SettingsFileWriteDeniedException denied)
+        {
+            return IsLowIntegrityProcess()
+                ? T("当前纸鸢从受限（低完整性）目录启动，无法写入设置。请从托盘退出后，再从正常安装目录打开。",
+                    "FileKite is running from a restricted (low-integrity) folder and cannot write settings. Quit from the tray and reopen from its normal installation folder.")
+                  + Environment.NewLine + denied.FilePath
+                : T("当前无法写入设置文件，请确认文件及所在目录可写。",
+                    "FileKite cannot write the settings file. Check that the file and its folder are writable.")
+                  + Environment.NewLine + denied.FilePath;
+        }
+
+        if (error is UnauthorizedAccessException)
+        {
+            return IsLowIntegrityProcess()
+                ? T("当前纸鸢从受限（低完整性）目录启动，Windows 拒绝写入此路径。请从托盘退出后，再从正常安装目录打开。",
+                    "FileKite is running from a restricted (low-integrity) folder and Windows denied writing this path. Quit from the tray and reopen from its normal installation folder.")
+                  + Environment.NewLine + error.Message
+                : T("Windows 拒绝了本次写入操作，请确认目标文件未被只读或占用。",
+                    "Windows denied this write operation. Check that the target file is not read-only or locked.")
+                  + Environment.NewLine + error.Message;
+        }
+
+        return error.Message;
+    }
+
+    private static bool IsLowIntegrityProcess()
+    {
+        const uint tokenQuery = 0x0008;
+        const int tokenIntegrityLevel = 25;
+        const uint mediumRid = 0x2000;
+        if (!OpenProcessToken(GetCurrentProcess(), tokenQuery, out var token)) return false;
+        try
+        {
+            GetTokenInformation(token, tokenIntegrityLevel, IntPtr.Zero, 0, out var needed);
+            if (needed <= 0) return false;
+            var buffer = Marshal.AllocHGlobal((int)needed);
+            try
+            {
+                if (!GetTokenInformation(token, tokenIntegrityLevel, buffer, needed, out _)) return false;
+                var sid = Marshal.ReadIntPtr(buffer);
+                if (sid == IntPtr.Zero) return false;
+                var countPtr = GetSidSubAuthorityCount(sid);
+                if (countPtr == IntPtr.Zero) return false;
+                byte count = Marshal.ReadByte(countPtr);
+                if (count == 0) return false;
+                var ridPtr = GetSidSubAuthority(sid, (uint)(count - 1));
+                if (ridPtr == IntPtr.Zero) return false;
+                uint rid = unchecked((uint)Marshal.ReadInt32(ridPtr));
+                return rid < mediumRid;
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+        catch { return false; }
+        finally { CloseHandle(token); }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass,
+        IntPtr tokenInformation, uint tokenInformationLength, out uint returnLength);
+
+    [DllImport("advapi32.dll")]
+    private static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+
+    [DllImport("advapi32.dll")]
+    private static extern IntPtr GetSidSubAuthority(IntPtr sid, uint subAuthority);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
 
     private async Task<bool> ConfirmAsync(string title, string details, string accept, bool danger = false)
     {

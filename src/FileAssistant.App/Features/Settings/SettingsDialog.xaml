@@ -659,6 +659,7 @@
             </ScrollViewer>
             <Border x:Name="WheelHost" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed" />
         </Grid>
+        <Grid x:Name="ToastOverlay" Grid.ColumnSpan="2" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16,10,16,0" />
         <Grid x:Name="ConfirmationLayer" Grid.ColumnSpan="2" Background="{ThemeResource SmokeFillColorDefaultBrush}"
               Visibility="Collapsed" Padding="16" CornerRadius="14" XYFocusKeyboardNavigation="Enabled">
             <Border Background="{ThemeResource WorkspaceDialogBrush}" BorderBrush="{ThemeResource WorkspaceBorderBrush}"

@@ -305,9 +305,17 @@ internal sealed partial class FloatingShelfWindow
             quick.Children.Add(commands[i]);
         }
         footer.Children.Add(quick);
-        var staging = LabeledButton(T("存入主暂存区", "Store in main staging"), "\uE896", FloatingShelfAction.Store, primary: true);
+        var staging = LabeledButton(T("存入主暂存区", "Add to staging"), "\uE896", FloatingShelfAction.Store, primary: true);
         staging.IsEnabled = entries.Count != 0;
-        footer.Children.Add(staging);
+        var preset = LabeledButton(T("应用预设", "Apply preset"), "\uE8F1", FloatingShelfAction.Preset);
+        preset.IsEnabled = entries.Count != 0;
+        var bottom = new Grid { ColumnSpacing = 4 };
+        bottom.ColumnDefinitions.Add(new() { Width = StretchLength });
+        bottom.ColumnDefinitions.Add(new() { Width = StretchLength });
+        Grid.SetColumn(staging, 1);
+        bottom.Children.Add(preset);
+        bottom.Children.Add(staging);
+        footer.Children.Add(bottom);
         UpdateSelection();
         Grid.SetRow(footer, 2);
         layout.Children.Add(footer);

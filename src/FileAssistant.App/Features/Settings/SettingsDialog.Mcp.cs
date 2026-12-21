@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FileAssistant.App.Controls;
+using FileAssistant.Core.Settings;
 using FileAssistant.Infrastructure.Mcp;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -221,6 +222,8 @@ public sealed partial class SettingsDialog
             });
         }, showHeading: false);
 
+        BuildLocalLlmSection(integrator, available);
+
         async Task RefreshClientsAsync()
         {
             int revision = ++clientScanRevision;
@@ -278,7 +281,7 @@ public sealed partial class SettingsDialog
             {
                 try { await action(); }
                 catch (OperationCanceledException) { }
-                catch (Exception error) { Notify(T("操作未完成", "Could not complete the action"), error.Message, InfoBarSeverity.Error); }
+                catch (Exception error) { Notify(T("操作未完成", "Could not complete the action"), FormatActionError(error), InfoBarSeverity.Error); }
             };
             return item;
         }
@@ -890,7 +893,7 @@ public sealed partial class SettingsDialog
             button.IsEnabled = false;
             try { await action(); }
             catch (OperationCanceledException) { }
-            catch (Exception error) { Notify(T("操作未完成", "Could not complete the action"), error.Message, InfoBarSeverity.Error); }
+            catch (Exception error) { Notify(T("操作未完成", "Could not complete the action"), FormatActionError(error), InfoBarSeverity.Error); }
             finally { button.IsEnabled = true; }
         };
         return button;
@@ -944,5 +947,218 @@ public sealed partial class SettingsDialog
             ? new { servers = new { filekite = new { type = "stdio", command = exe, args } } }
             : new { mcpServers = new { filekite = new { command = exe, args } } };
         return JsonSerializer.Serialize(config, json);
+    }
+
+    private void BuildLocalLlmSection(McpClientIntegrator integrator, bool serverAvailable)
+    {
+        AddSection("本地离线模型（Ollama）", "Local offline model (Ollama)",
+            "本地模型 离线 Ollama OpenAI LM Studio llama.cpp 工作台 local llm offline model workbench",
+            cards =>
+        {
+            var urlBox = new TextBox
+            {
+                MinWidth = 220,
+                PlaceholderText = LocalLlmSettings.DefaultOllamaUrl
+            };
+            AutomationProperties.SetAutomationId(urlBox, "Settings.Ai.LocalLlm.BaseUrl");
+
+            var modelBox = new ComboBox
+            {
+                IsEditable = true,
+                MinWidth = 220,
+                PlaceholderText = T("例如 qwen3:8b", "e.g. qwen3:8b")
+            };
+            AutomationProperties.SetAutomationId(modelBox, "Settings.Ai.LocalLlm.Model");
+
+            var statusText = Label(
+                T("写操作与删除操作强制走预检确认，模型无法绕过人工审批。",
+                  "All write and delete actions force preview confirmation; local models cannot bypass approval."),
+                "SettingCaption");
+
+            async Task CommitUrlAsync()
+            {
+                if (applying) return;
+                var current = App.Preferences.Current.LocalLlm;
+                var defaultUrl = current.Provider == LocalLlmProvider.Ollama
+                    ? LocalLlmSettings.DefaultOllamaUrl
+                    : LocalLlmSettings.DefaultOpenAiUrl;
+                var normalized = LocalLlmSettings.NormalizeBaseUrl(urlBox.Text, defaultUrl);
+                if (!string.Equals(normalized, current.BaseUrl, StringComparison.Ordinal))
+                    await Save(s => s with { LocalLlm = s.LocalLlm with { BaseUrl = normalized } });
+            }
+
+            async Task CommitModelAsync(string? raw)
+            {
+                if (applying) return;
+                var trimmed = (raw ?? "").Trim();
+                if (!string.Equals(trimmed, App.Preferences.Current.LocalLlm.Model, StringComparison.Ordinal))
+                    await Save(s => s with { LocalLlm = s.LocalLlm with { Model = trimmed } });
+            }
+
+            urlBox.LostFocus += async (_, _) => await CommitUrlAsync();
+            modelBox.LostFocus += async (_, _) => await CommitModelAsync(modelBox.Text);
+            modelBox.SelectionChanged += async (_, _) =>
+            {
+                if (modelBox.SelectedItem is string selected)
+                    await CommitModelAsync(selected);
+            };
+
+            async Task ProbeAndPopulateAsync(bool notifyUser)
+            {
+                await CommitUrlAsync();
+                var cfg = App.Preferences.Current.LocalLlm;
+                statusText.Style = LocalStyle("SettingCaption");
+                statusText.Text = T("正在检测本地模型服务…", "Checking local model service…");
+                using var client = new LocalLlmClient();
+                var probe = await client.ProbeAsync(cfg);
+                if (!opened) return;
+                if (probe.Success)
+                {
+                    var prevModel = App.Preferences.Current.LocalLlm.Model;
+                    applying = true;
+                    try
+                    {
+                        modelBox.Items.Clear();
+                        foreach (var m in probe.Models) modelBox.Items.Add(m.Name);
+                        if (!string.IsNullOrWhiteSpace(prevModel)) modelBox.Text = prevModel;
+                        else if (probe.Models.Count > 0) modelBox.Text = probe.Models[0].Name;
+                    }
+                    finally { applying = false; }
+
+                    if (string.IsNullOrWhiteSpace(prevModel) && probe.Models.Count > 0)
+                        await CommitModelAsync(probe.Models[0].Name);
+
+                    var ver = string.IsNullOrWhiteSpace(probe.ServerVersion) ? "" : $" v{probe.ServerVersion}";
+                    statusText.Style = LocalStyle("SettingSuccess");
+                    statusText.Text = T(
+                        $"已连接{ver} · 检测到 {probe.Models.Count} 个模型（{probe.ElapsedMs} ms）",
+                        $"Connected{ver} · {probe.Models.Count} model(s) found ({probe.ElapsedMs} ms)");
+                    if (notifyUser)
+                    {
+                        Notify(T("本地模型连接正常", "Local model connected"),
+                            statusText.Text, InfoBarSeverity.Success);
+                    }
+                }
+                else
+                {
+                    var host = Uri.TryCreate(cfg.BaseUrl, UriKind.Absolute, out var uri) ? uri.Authority : cfg.BaseUrl;
+                    var detail = probe.ErrorKind switch
+                    {
+                        LocalLlmProbeError.ConnectionRefused when cfg.Provider == LocalLlmProvider.Ollama =>
+                            T($"未检测到本机 Ollama 服务（{host}），请先安装并启动 Ollama 后重试。",
+                              $"Ollama service was not detected at {host}. Install and start Ollama, then try again."),
+                        LocalLlmProbeError.ConnectionRefused =>
+                            T($"无法连接到本地模型服务（{host}），请确认服务已启动且地址正确。",
+                              $"Could not connect to the local model server at {host}. Check that it is running and the URL is correct."),
+                        LocalLlmProbeError.Timeout =>
+                            T("连接超时，请确认本地模型服务已启动。", "Connection timed out. Make sure the local model service is running."),
+                        LocalLlmProbeError.HostNotFound =>
+                            T($"无法解析服务地址（{host}），请检查 URL 拼写。", $"Could not resolve server host ({host}). Check the URL."),
+                        _ => probe.Error ?? T("请确认 Ollama 服务已运行且地址正确。", "Check that Ollama is running and the URL is correct.")
+                    };
+                    statusText.Style = LocalStyle("SettingWarning");
+                    statusText.Text = detail;
+                    if (notifyUser)
+                    {
+                        Notify(T("本地模型连接失败", "Local model connection failed"),
+                            detail,
+                            InfoBarSeverity.Warning);
+                    }
+                }
+            }
+
+            var testBtn = ActionButton(T("测试连通", "Test"), () => ProbeAndPopulateAsync(notifyUser: true));
+            AutomationProperties.SetAutomationId(testBtn, "Settings.Ai.LocalLlm.Test");
+
+            var refreshBtn = ActionButton(T("刷新模型", "Refresh"), () => ProbeAndPopulateAsync(notifyUser: false));
+            AutomationProperties.SetAutomationId(refreshBtn, "Settings.Ai.LocalLlm.Refresh");
+
+            var openLocalBtn = ActionButton(T("打开本地工作台", "Open local workbench"), () =>
+            {
+                var launch = integrator.LaunchLocalWorkbench();
+                if (launch.Success)
+                {
+                    Notify(T("已打开本地离线 AI 工作台", "Local AI workbench opened"),
+                        T("已启动独立本地工作台，所有文件操作均保留预检与人工确认。",
+                          "Started the standalone local workbench with preview confirmation enabled."),
+                        InfoBarSeverity.Success);
+                }
+                else
+                {
+                    Notify(T("打开本地工作台失败", "Could not open local workbench"),
+                        launch.Error ?? T("请检查服务程序与 WebView2 环境。", "Check the server executable and WebView2 runtime."),
+                        InfoBarSeverity.Error);
+                }
+                return Task.CompletedTask;
+            }, canExecute: () => serverAvailable);
+            openLocalBtn.Style = LocalStyle("SettingPrimaryButton");
+            AutomationProperties.SetAutomationId(openLocalBtn, "Settings.Ai.LocalLlm.OpenWorkbench");
+
+            Bind(s =>
+            {
+                urlBox.Text = s.LocalLlm.BaseUrl;
+                modelBox.Text = s.LocalLlm.Model;
+            });
+
+            cards.Children.Add(BentoGroup(g =>
+            {
+                g.SwitchRow(
+                    T("启用本地离线模型工作台", "Enable local offline model workbench"),
+                    s => s.LocalLlm.Enabled,
+                    (s, v) => s with { LocalLlm = s.LocalLlm with { Enabled = v } },
+                    T("开启后可不依赖外部客户端，直接用本机 Ollama 驱动纸鸢工作台；关闭时零后台开销。",
+                      "Run the FileKite workbench directly with local Ollama without external MCP clients; zero overhead when off."),
+                    "\uE99A");
+                var providerRow = g.ChoiceRow(
+                    T("接口类型", "Provider"),
+                    s => s.LocalLlm.Provider,
+                    (s, v) =>
+                    {
+                        var nextUrl = s.LocalLlm.BaseUrl;
+                        if (v == LocalLlmProvider.OpenAiCompatible && nextUrl == LocalLlmSettings.DefaultOllamaUrl)
+                            nextUrl = LocalLlmSettings.DefaultOpenAiUrl;
+                        else if (v == LocalLlmProvider.Ollama && nextUrl == LocalLlmSettings.DefaultOpenAiUrl)
+                            nextUrl = LocalLlmSettings.DefaultOllamaUrl;
+                        return s with { LocalLlm = s.LocalLlm with { Provider = v, BaseUrl = nextUrl } };
+                    },
+                    [
+                        (LocalLlmProvider.Ollama, T("Ollama 本地服务（推荐）", "Ollama local server (Recommended)")),
+                        (LocalLlmProvider.OpenAiCompatible, T("OpenAI 兼容接口（LM Studio / llama.cpp）", "OpenAI-compatible (LM Studio / llama.cpp)"))
+                    ],
+                    T("本地回环地址自动绕过系统代理，避免代理规则干扰。", "Loopback addresses bypass system proxies automatically."),
+                    "\uE774");
+                var urlRow = g.Row(
+                    T("服务地址", "Base URL"),
+                    Horizontal(8, urlBox, testBtn),
+                    T("默认 http://127.0.0.1:11434，数据仅在本机流转。", "Default http://127.0.0.1:11434; data stays on this PC."),
+                    "\uE968");
+                var modelRow = g.Row(
+                    T("默认模型", "Default model"),
+                    Horizontal(8, modelBox, refreshBtn),
+                    T("建议选择支持工具调用（Tool Calling）的 7B–14B 模型，如 qwen3:8b。", "Recommended: 7B-14B model with Tool Calling such as qwen3:8b."),
+                    "\uE950");
+
+                statusText.TextWrapping = TextWrapping.Wrap;
+                var actionGrid = new Grid { ColumnSpacing = 12 };
+                actionGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+                actionGrid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+                Grid.SetColumn(openLocalBtn, 0);
+                Grid.SetColumn(statusText, 1);
+                actionGrid.Children.Add(openLocalBtn);
+                actionGrid.Children.Add(statusText);
+
+                var actionRow = new Border
+                {
+                    Padding = new(16, 10, 16, 12),
+                    Child = actionGrid
+                };
+                var actionDivider = g.AddInlineElement(actionRow, dividerLeft: 16);
+
+                ShowRowWhen(providerRow, s => s.LocalLlm.Enabled);
+                ShowRowWhen(urlRow, s => s.LocalLlm.Enabled);
+                ShowRowWhen(modelRow, s => s.LocalLlm.Enabled);
+                ShowRowWhen((actionRow, actionDivider), s => s.LocalLlm.Enabled);
+            }));
+        });
     }
 }

@@ -174,9 +174,16 @@ public sealed class McpClientIntegrator
         var results = new List<McpClientMutationResult>();
         foreach (var id in Enum.GetValues<McpClientId>())
         {
-            var item = Inspect(id, detectUnconfigured: false);
-            if (item.Status is McpClientStatus.UpdateAvailable or McpClientStatus.NeedsRepair)
-                results.Add(InstallOrUpdate(item.Id));
+            try
+            {
+                var item = Inspect(id, detectUnconfigured: false);
+                if (item.Status is McpClientStatus.UpdateAvailable or McpClientStatus.NeedsRepair)
+                    results.Add(InstallOrUpdate(item.Id));
+            }
+            catch
+            {
+                // Isolate per-client write/parse failures so other connected clients still sync.
+            }
         }
         return results;
     }
@@ -305,6 +312,38 @@ public sealed class McpClientIntegrator
                 }
                 process.Dispose();
             }
+        }
+    }
+
+    public McpServerProbeResult LaunchLocalWorkbench()
+    {
+        var dir = Path.GetDirectoryName(executablePath) ?? AppContext.BaseDirectory;
+        var hostPath = Path.Combine(dir, "FileKite.McpHost.exe");
+        var target = File.Exists(hostPath) ? hostPath : executablePath;
+        if (!File.Exists(target))
+            return new McpServerProbeResult(false, null, null, 0, 0, "FileKite.McpServer.exe was not found.");
+
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = target,
+                WorkingDirectory = dir,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            startInfo.ArgumentList.Add("--local-workbench");
+            startInfo.ArgumentList.Add("--profile");
+            startInfo.ArgumentList.Add(profileDirectory);
+            using var process = Process.Start(startInfo);
+            if (process is null)
+                return new McpServerProbeResult(false, null, null, 0, sw.ElapsedMilliseconds, "Could not start the local AI workbench.");
+            return new McpServerProbeResult(true, "filekite-local", null, 20, sw.ElapsedMilliseconds, null);
+        }
+        catch (Exception ex)
+        {
+            return new McpServerProbeResult(false, null, null, 0, sw.ElapsedMilliseconds, ex.Message);
         }
     }
 
@@ -890,6 +929,13 @@ public sealed class McpClientIntegrator
     {
         if (!File.Exists(path)) return null;
         var backup = path + ".filekite.bak";
+        if (File.Exists(backup))
+        {
+            var attrs = File.GetAttributes(backup);
+            const FileAttributes blocked = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System;
+            if ((attrs & blocked) != 0)
+                File.SetAttributes(backup, attrs & ~blocked);
+        }
         File.Copy(path, backup, overwrite: true);
         return backup;
     }

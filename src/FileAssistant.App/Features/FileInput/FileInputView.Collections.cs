@@ -224,6 +224,10 @@ public sealed partial class FileInputView
             menu.Items.Add(Item(T("快速预览", "Quick Look"), QuickLook_Click));
             menu.Items.Add(new MenuFlyoutSeparator());
         }
+        if (ViewModel.IsStaging && !ViewModel.HasSamples)
+            menu.Items.Add(Item(Presets.PresetDialog.Apply, Presets_Click));
+        if (ViewModel.IsStaging && ViewModel.SelectedEntries.Any(file => !file.IsFolder))
+            menu.Items.Add(Item(Checksums.ChecksumDialog.Title, async (_, _) => await Checksums.ChecksumDialog.ShowAsync(this, ViewModel.SelectedEntries)));
         if (ViewModel.CanRenameFolder)
         {
             menu.Items.Add(Item(WorkspaceLocalization.Translate("打开文件夹"), (_, _) => ViewModel.EnterFolder(ViewModel.SelectedFolderIds.Single())));

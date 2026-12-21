@@ -23,6 +23,7 @@ public partial class App : Application
     public static Core.Settings.AppPreferences Preferences { get; private set; } = null!;
     internal static Infrastructure.FileSystem.CopyService CopyService { get; private set; } = null!;
     internal static Infrastructure.FileSystem.NamingService NamingService { get; private set; } = null!;
+    internal static Infrastructure.Persistence.BatchPresetStore Presets { get; private set; } = null!;
     internal static string ProfileDirectory { get; private set; } = Core.AppProfile.Directory;
     internal static Indexing.Windows.SharedIndexEngine? Index => ((App)Current).indexRuntime;
     private Core.Settings.AppSettings applied = new();
@@ -390,6 +391,7 @@ public partial class App : Application
         Core.Features.SpaceAnalysis.ISpaceScanner scanner)
     {
         ProfileDirectory = profile;
+        Presets = new(Path.Combine(profile, "batch-presets.json"));
         Preferences = new(new Infrastructure.Persistence.JsonSettingsStore(Path.Combine(profile, "settings-v6.json")));
         Appearance = new(new Infrastructure.Persistence.JsonSettingsStore(Path.Combine(profile, "appearance-settings.json")));
         PaneWidths = new(new Infrastructure.Persistence.JsonSettingsStore(Path.Combine(profile, "pane-widths.json")));

@@ -33,10 +33,11 @@ $builds = if ([IO.Directory]::Exists($taskBin)) {
     :build foreach ($exe in (Get-ChildItem -LiteralPath $taskBin -Filter 'FileAssistant.App.exe' -Recurse -File)) {
         $relativePath = $exe.FullName.Substring($taskBin.Length + 1)
         # Parallel test builds must never take over the everyday launch shortcut.
+        $fkops19 = $relativePath -match '^candidates\\fkops19\\x64\\Release\\[^\\]+\\win-x64\\FileAssistant\.App\.exe$'
         $current = $relativePath -match '^fk45-(main|queue)\\x64\\Release\\[^\\]+\\win-x64\\FileAssistant\.App\.exe$'
-        if ($relativePath -match '^tri-(life|shelf|tests|mcp)\\' -or
+        if ($relativePath -match '^(tri-(life|shelf|tests|mcp)|portable-release-[^\\]+)\\' -or
             ($relativePath -like 'fk45-*' -and !$current)) { continue }
-        if ($exe.Length -eq 0 -or $relativePath -match '(^|\\)(candidates|packaged|AppX|AppPackages)(\\|$)' -or
+        if ($exe.Length -eq 0 -or (!$fkops19 -and $relativePath -match '(^|\\)(candidates|packaged|AppX|AppPackages)(\\|$)') -or
             [IO.File]::Exists((Join-Path $exe.DirectoryName 'AppxManifest.xml'))) { continue }
 
         # Incremental builds can keep the old EXE while updating assemblies or XAML resources.
@@ -55,14 +56,24 @@ $builds = if ([IO.Directory]::Exists($taskBin)) {
                 if (-not $file.Exists -or $file.Length -eq 0) { continue build }
             }
         }
-        if ($current -or $relativePath -match '^tri-main\\') {
+        if ($fkops19 -or $current -or $relativePath -match '^tri-main\\') {
             # The development drive can carry a Low integrity label. Only activate
             # this build after the complete Medium-integrity copy matches.
-            if ($current -and $Previous) { continue }
-            $runtime = Join-Path $env:LOCALAPPDATA 'Programs\FileKite-Preview\app\Runtime'
-            $rollback = Join-Path $env:LOCALAPPDATA 'Programs\FileKite-Preview-ThreeStages\app\Runtime'
-            if (!$current -and [IO.Directory]::Exists($rollback)) { $runtime = $rollback }
-            foreach ($name in @('FileKite.McpHost.exe','FileKite.McpServer.exe','Workbench\WebView2Loader.dll','Workbench\Microsoft.Web.WebView2.Core.dll')) {
+            if ($fkops19 -and $Previous) { continue }
+            $runtime = if ($fkops19) {
+                Join-Path $env:LOCALAPPDATA 'Programs\FileKite-Preview-Fkops19\app\Runtime'
+            } elseif ($current) {
+                Join-Path $env:LOCALAPPDATA 'Programs\FileKite-Preview\app\Runtime'
+            } else {
+                $rollback = Join-Path $env:LOCALAPPDATA 'Programs\FileKite-Preview-ThreeStages\app\Runtime'
+                if ([IO.Directory]::Exists($rollback)) { $rollback } else { Join-Path $env:LOCALAPPDATA 'Programs\FileKite-Preview\app\Runtime' }
+            }
+            $mcpFiles = if ($fkops19) {
+                @('FileKite.McpServer.exe','Workbench\WebView2Loader.dll','Workbench\Microsoft.Web.WebView2.Core.dll')
+            } else {
+                @('FileKite.McpHost.exe','FileKite.McpServer.exe','Workbench\WebView2Loader.dll','Workbench\Microsoft.Web.WebView2.Core.dll')
+            }
+            foreach ($name in $mcpFiles) {
                 if (![IO.File]::Exists((Join-Path $exe.DirectoryName $name))) { continue build }
             }
             if (!(Test-DeployedBuild $exe.DirectoryName $runtime)) { continue }

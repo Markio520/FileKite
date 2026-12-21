@@ -219,6 +219,32 @@ public partial class App
     {
         if (release.Notes.Length > 0)
             return release.Notes;
+        if (release.Version == new Version(1, 5, 1))
+            return InterfaceText.Get(
+                """
+                ### 新增
+                - 本地离线模型（Ollama）工作台接入：支持 Ollama 与 OpenAI 兼容接口（LM Studio / llama.cpp），自动绕过系统代理检测模型，独立启动本地 AI 工作台并保留硬安全锁强制预检确认。
+                - 文件校验和计算与比对：暂存区、搜索右键与快速预览新增流式 SHA-256 / MD5 / SHA-1 计算、预期值自动比对及 .sha256 清单导出/批量校验。
+                - 空文件夹 / 0 字节 / 失效快捷方式清理：集成于「卸载与清理」，自动跳过占位文件、网络路径、未挂载盘符与保护目录，默认安全移入回收站。
+                - 可复用批处理预设：支持 1~2 步组合的 JSON 预设保存与管理，支持从暂存区、悬浮文件筐与快捷轮盘调用，应用前必须预览目标。
+
+                ### 优化与修复
+                - 本地模型总开关关闭时自动收起下方配置行；连接失败显示友好的三语提示（不再直接显示底层 Socket 异常原文）。
+                - 设置页错误/警告提示统一使用公共浮动胶囊提示条，挂载于弹窗覆盖层不阻塞周边点击，修复无法点 × 与反复连弹问题（新增去重、3 秒节流与队列上限），优化长文案纵向排布及进度条圆角贴合。
+                - 关于页「更新公告」恢复为独立公共弹窗；新增低完整性启动自动检测与友好权限提示，加固 AI 客户端 `.filekite.bak` 备份覆写与单客户端异常隔离。
+                """,
+                """
+                ### Added
+                - Local offline model (Ollama) workbench: supports Ollama and OpenAI-compatible endpoints (LM Studio / llama.cpp), bypasses system proxy for loopback, launches the standalone local AI workbench with hard safety locks enforcing preview confirmation.
+                - File Checksum calculator & verifier: streaming SHA-256 / MD5 / SHA-1 calculation from Staging, Search context menu, and Quick Look, with paste-to-compare and .sha256 manifest export/batch verification.
+                - Empty Folder / 0-Byte / Broken Shortcut cleanup: integrated into Uninstall & Cleanup with safe exclusions for placeholder files, network/unmounted paths, and protected directories, recycling by default.
+                - Reusable Batch Presets: save and manage 1-2 step JSON presets, invoke them from Staging, Floating File Shelf, or Quick Wheel, always previewing targets before execution.
+
+                ### Fixes & Improvements
+                - Local model configuration rows now collapse when the master toggle is off, and connection errors show friendly localized messages instead of raw socket text.
+                - Unified Settings error/warning notifications onto the shared floating toast mounted inside the dialog overlay so clicks are never blocked, fixed dismissing with × and duplicate error bursts (dedup, 3s throttle, queue cap), improved multi-line layout, and fixed countdown-bar corner clipping.
+                - Restored the About page Release Notes button to open the shared Update Announcement dialog; added low-integrity process detection with localized permission hints, hardened `.filekite.bak` backup overwrites, and isolated per-client AI sync failures.
+                """);
         if (release.Version == new Version(1, 5, 0))
             return InterfaceText.Get(
                 """
